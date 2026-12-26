@@ -428,7 +428,7 @@ const OWN_FLAGS: Record<string, string[]> = {
   "manage.py": ["--settings", "--pythonpath", "-v", "--verbosity"],
   cargo: ["-C", "-Z", "--config", "--color", "--manifest-path"],
   uv: ["-p", "--python", "--project", "--directory", "--config-file", "--cache-dir", "--color",
-    "--allow-insecure-host", "--python-preference"],
+    "--allow-insecure-host", "--python-preference", "--preview-features"],
   poetry: ["-C", "--directory", "-P", "--project"],
   vercel: ["-t", "--token", "-S", "--scope", "-T", "--team", "-A", "--local-config", "-Q", "--global-config", "--cwd"],
   netlify: ["--auth", "--filter", "--http-proxy"],
