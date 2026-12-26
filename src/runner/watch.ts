@@ -251,7 +251,7 @@ function globHits(path: string, protectedPath: (string | null)[]): boolean {
 /** Попадает ли абсолютный путь или glob в защищённое место. */
 function atProtected(path: string, root: string): boolean {
   // Путь внутри проекта берётся от корня: сам проект может лежать внутри .claude/worktrees.
-  const inside = path.startsWith(`${root}/`);
+  const inside = path === root || path.startsWith(`${root}/`);
   const local = inside ? path.slice(root.length + 1) : path;
   const places = inside ? [[".claude"]] : PROTECTED_SEGMENTS;
   return PROTECTED.some((pattern) => pattern.test(local)) || places.some((place) => globHits(local, place));
@@ -630,8 +630,9 @@ function packageDependencies(text: string): string | null {
     return null;
   }
   const fields = Object(json) as Record<string, unknown>;
+  const values = [...PACKAGE_FIELDS.map((name) => fields[name]), Object(fields.pnpm).overrides];
   // Пустая секция — то же, что отсутствующая.
-  return canonical(PACKAGE_FIELDS.map((name) => (canonical(fields[name] ?? {}) === "{}" ? null : fields[name])));
+  return canonical(values.map((value) => (canonical(value ?? {}) === "{}" ? null : value)));
 }
 
 /** Строки, комментарии, пробелы, скобки, перевод строки, прочее. */
@@ -706,10 +707,11 @@ function classifyEdit(tool: string, input: Record<string, unknown>, ctx: WatchCo
 }
 
 /** Пути, которые называет вход инструмента. Содержимое файлов и шаблоны поиска — не пути. */
-function toolPaths(tool: string, input: Record<string, unknown>): string[] {
+function toolPaths(tool: string, input: Record<string, unknown>, cwd: string): string[] {
   const paths = [input.file_path, input.notebook_path, input.path].filter((path) => typeof path === "string");
   if (tool === "Glob" && typeof input.pattern === "string") {
-    paths.push(posix.resolve(typeof input.path === "string" ? input.path : ".", input.pattern));
+    const base = resolveTarget(cwd, typeof input.path === "string" ? input.path : ".");
+    paths.push(resolveTarget(base, input.pattern));
   }
   return paths;
 }
@@ -720,7 +722,7 @@ export const classify: Classify = ({ tool, input }, ctx) => {
     return typeof fields.command === "string" ? classifyScript(fields.command, ctx, ctx.cwd) : null;
   }
   if (tool === "AskUserQuestion") return "question";
-  const hitsProtected = toolPaths(tool, fields).some((path) =>
+  const hitsProtected = toolPaths(tool, fields, ctx.cwd).some((path) =>
     braces(path).some((variant) => atProtected(resolveTarget(ctx.cwd, variant), ctx.cwd)));
   if (hitsProtected) return "irreversible";
   return ["Write", "Edit", "NotebookEdit"].includes(tool) ? classifyEdit(tool, fields, ctx) : null;

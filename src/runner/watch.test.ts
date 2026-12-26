@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, test } from "node:test";
+import { describe, mock, test } from "node:test";
 import type { Category, WatchContext } from "../contract.ts";
 import { classify } from "./watch.ts";
 
@@ -311,6 +311,10 @@ describe("зависимости в package.json (AC-15)", () => {
     assert.equal(edit('"name": "a",', '"name": "a", "overrides": { "x": "1" },'), "dependency");
     assert.equal(edit("^", "~", { replace_all: true }), "dependency");
   });
+  test("pnpm.overrides — решение, другие поля pnpm — нет", () => {
+    assert.equal(edit('"name": "a",', '"name": "a", "pnpm": { "overrides": { "x": "1" } },'), "dependency");
+    assert.equal(edit('"name": "a",', '"name": "a", "pnpm": { "overrides": {}, "neverBuiltDependencies": [] },'), null);
+  });
   test("правка других полей, порядок и пустая секция — не решение", () => {
     assert.equal(edit('"t": "x"', '"t": "y"'), null);
     assert.equal(edit('"name": "a"', '"name": "b"'), null);
@@ -398,5 +402,20 @@ describe("runner и настройки Claude для любого инструм
     const inside = { ...ctx, cwd: "/home/u/.claude/worktrees/a" };
     const input = { file_path: "/home/u/.claude/worktrees/a/README.md", content: "" };
     assert.equal(classify({ tool: "Write", input }, inside), null);
+    for (const tool of ["Grep", "Glob"]) {
+      assert.equal(classify({ tool, input: { pattern: "*.ts", path: inside.cwd } }, inside), null, tool);
+    }
+  });
+  test("путь и шаблон Glob считаются от ctx.cwd, а не от папки процесса", () => {
+    const spy = mock.method(process, "cwd", () => "/opt/deputy");
+    try {
+      assert.equal(call("Glob", { pattern: "**/*.ts" }), null);
+      assert.equal(call("Glob", { pattern: "*.ts", path: "src" }), null);
+      assert.equal(call("Glob", { pattern: "*", path: "../../../opt/deputy" }), "irreversible");
+      assert.equal(call("Glob", { pattern: "../../../opt/deputy/*" }), "irreversible");
+      assert.equal(call("Glob", { pattern: "*.json", path: "~/.claude" }), "irreversible");
+    } finally {
+      spy.mock.restore();
+    }
   });
 });
