@@ -334,6 +334,15 @@ test('после закрывающей кавычки буквальное зн
   for (const [text, clean] of samples) assert.equal(redact(text), clean);
 });
 
+test('кавычка перед `;` закрывает соседнюю строку и значение не прячет', () => {
+  for (const quote of ['"', "'", '`', '\\"']) {
+    for (const value of ['$tr0ng' + 'Pass', '.Secret' + '99', '|hunter' + '2']) {
+      const text = `x=${quote}a${quote};Password=${quote}${value}`;
+      assert.equal(redact(text), `x=${quote}a${quote};Password=${quote}[секрет]`, text);
+    }
+  }
+});
+
 test('много незакрытых кавычек подряд не подвешивают', () => {
   const started = performance.now();
   const units = ['token=" ', 'token=\\" ', 'token=" \n', 'token=\\" \n', 'password="$(\n', 'password=\\"$(', 'password=a\\', 'token=\\"\\\\', '"token=" ', '\\'];
