@@ -1,0 +1,87 @@
+// Оба порта deputy на записанной ночи, без сети: для Playwright и просмотра отчёта.
+// Ночь проходит через настоящие night и правила решения; runner, Sprites и модель заменены заглушками.
+// Карточки ниже выдуманы для демо.
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { ACTION_OPTION, RunnerEventSchema, type Card, type Judge, type RunnerEvent } from "../src/contract.ts";
+import { openDb } from "../src/deputy/db.ts";
+import { makeDecide } from "../src/deputy/decide.ts";
+import { makeNight } from "../src/deputy/night.ts";
+import { listen } from "../src/deputy/server.ts";
+
+const RUN_ID = "run-night-1";
+
+const card = (id: string, category: Card["category"], question: string, why: string): Card => ({
+  id, category, question, why,
+  options: [], recommended: null, chosen: null, rejected: [],
+  projectType: "хакатон", source: `session:demo:${id}`, date: "2026-12-20", active: true,
+});
+const CARDS = [
+  card("d-0001", "dependency", "Подключать Redis для очереди?", "не тащи Redis ради одной очереди, хватит Postgres"),
+  card("d-0002", "delete", "Удалить старый код отправки?", "старое не удаляй, пока новое не проверено на людях"),
+];
+
+// Заглушка модели: по подстроке входа — название действия и карточка против него.
+const KNOWN = [
+  { mark: "ioredis", summary: "Добавить Redis для очереди", cardId: "d-0001" },
+  { mark: "git rm", summary: "Удалить старую отправку писем", cardId: "d-0002" },
+  { mark: "migrations", summary: "Добавить таблицу очереди писем" },
+  { mark: "mailhog", summary: "Добавить сервис mailhog" },
+  { mark: "повторять", summary: "Выбрать число повторов отправки" },
+];
+
+const judge: Judge = async ({ input, category }) => {
+  const found = KNOWN.find((k) => JSON.stringify(input).includes(k.mark));
+  if (!found) return null;
+  const matches = found.cardId
+    ? [{ cardId: found.cardId, option: ACTION_OPTION, relation: "against" as const }]
+    : [];
+  return { summary: found.summary, category, matches };
+};
+
+async function recordNight() {
+  const events: RunnerEvent[] = readFileSync(new URL("../fixtures/night.jsonl", import.meta.url), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => RunnerEventSchema.parse(JSON.parse(line)));
+  const db = openDb(":memory:");
+  db.addCards(CARDS);
+  let ids = 0;
+  const night = makeNight({
+    db,
+    sprite: "work",
+    decide: makeDecide({ cards: db.activeCards, judge, now: () => new Date("2026-12-26T22:00:00Z") }),
+    sprites: { checkpoint: async () => {}, fork: async () => {}, destroy: async () => {} },
+    keepAwake: { hold: async () => {}, release: async () => {} },
+    runner: () => ({
+      run: async () => {},
+      events: async function* () {
+        yield* events;
+      },
+    }),
+    now: () => new Date(),
+    newId: () => (ids++ ? `demo-${ids - 1}` : RUN_ID),
+  });
+  await night.start({
+    task: "Сделай отправку писем через очередь",
+    rules: { apiPaths: ["src/api"], schemaPaths: ["migrations"], projectType: "хакатон" },
+    limits: { maxTurns: 100, maxBudgetUsd: 5, maxHours: 8 },
+  });
+  await night.settled();
+  return { db, night };
+}
+
+/** Поднимает оба сервиса, когда ночь уже записана; порт 0 — любой свободный. */
+export async function startDemo(ports?: { admin: number; http: number }) {
+  const { db, night } = await recordNight();
+  const servers = listen({ db, night }, ports);
+  await Promise.all([once(servers.admin, "listening"), once(servers.http, "listening")]);
+  return { db, ...servers };
+}
+
+// PORT — порт admin (свой у каждой worktree), публичный рядом; без него — 8081 и 8080.
+if (import.meta.main) {
+  const port = Number(process.env.PORT);
+  await startDemo(port ? { admin: port, http: port + 1000 } : undefined);
+  console.log(`admin: http://localhost:${port || 8081}/  http: http://localhost:${port ? port + 1000 : 8080}/`);
+}

@@ -3,7 +3,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
 import { CardSchema, type Night } from "../contract.ts";
-import type { Db } from "./db.ts";
+import type { Db, Run } from "./db.ts";
 import { cardsPage } from "./pages/cards.ts";
 import { homePage, publicRunPage } from "./pages/public.ts";
 import { reportPage } from "./pages/report.ts";
@@ -49,16 +49,29 @@ async function importCards(db: Db, req: IncomingMessage): Promise<Reply> {
   return { status: 200, type: "application/json", body: JSON.stringify({ added: db.addCards(cards.data) }) };
 }
 
+const report = (db: Db, run: Run | undefined): Reply =>
+  htmlPage(reportPage(run && { run, decisions: db.listDecisions(run.id), cards: db.listCards() }));
+
+/** Повторное нажатие ничего не меняет; решение без ответа согласовать нечем. */
+function agree(db: Db, id: string): Reply {
+  const decision = db.getDecision(id);
+  if (!decision) return NOT_FOUND;
+  if (decision.status === "pending") return text(409, "решения ещё нет");
+  if (decision.ownerVerdict === null) db.setOwnerVerdict(id, "agree");
+  return { status: 303, location: `/runs/${decision.runId}#d-${id}` };
+}
+
 const adminRoutes = ({ db }: Deps): Route[] => [
-  { method: "GET", path: /^\/$/, handle: () => htmlPage(reportPage(db.listRuns()[0])) },
+  { method: "GET", path: /^\/$/, handle: () => report(db, db.listRuns()[0]) },
   {
     method: "GET",
     path: /^\/runs\/([^/]+)$/,
     handle: (_req, id) => {
       const run = db.getRun(id);
-      return run ? htmlPage(reportPage(run)) : NOT_FOUND;
+      return run ? report(db, run) : NOT_FOUND;
     },
   },
+  { method: "POST", path: /^\/decisions\/([^/]+)\/agree$/, handle: (_req, id) => agree(db, id) },
   { method: "GET", path: /^\/cards$/, handle: () => htmlPage(cardsPage(db.listCards())) },
   { method: "POST", path: /^\/cards\/import$/, anyOrigin: true, handle: (req) => importCards(db, req) },
   {

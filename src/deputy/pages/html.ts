@@ -19,7 +19,8 @@ export const html = (strings: TemplateStringsArray, ...values: Value[]): Html =>
 export const page = (lang: "ru" | "en", title: string, body: Html): string =>
   html`<!doctype html>
 <html lang="${lang}">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<style>body{overflow-wrap:anywhere}pre{white-space:pre-wrap}button{min-height:44px;min-width:44px}</style></head>
 <body>
 <h1>${title}</h1>
 ${body}
