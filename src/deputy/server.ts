@@ -2,13 +2,13 @@
 // Вход на admin делает Fly.io, не наш код; наш код принимает POST только со своей страницы.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
-import { CardSchema, type Night } from "../contract.ts";
+import { CardSchema, type EvalResults, type Night } from "../contract.ts";
 import { CardIdTaken, type Db, type Run } from "./db.ts";
 import { cardsPage } from "./pages/cards.ts";
 import { homePage, publicRunPage } from "./pages/public.ts";
 import { reportPage } from "./pages/report.ts";
 
-export type Deps = { db: Db; night: Night; videoUrl?: string };
+export type Deps = { db: Db; night: Night; videoUrl?: string; results?: EvalResults };
 
 type Reply = { status: number; type?: string; body?: string; location?: string };
 type Route = {
@@ -104,13 +104,13 @@ const adminRoutes = ({ db }: Deps): Route[] => [
   },
 ];
 
-const publicRoutes = ({ db, videoUrl }: Deps): Route[] => [
+const publicRoutes = ({ db, videoUrl, results }: Deps): Route[] => [
   {
     method: "GET",
     path: /^\/$/,
     handle: () => {
       const nights = db.listRuns().filter((run) => run.public).map((run) => nightData(db, run));
-      return htmlPage(homePage(nights, videoUrl));
+      return htmlPage(homePage(nights, videoUrl, results));
     },
   },
   {

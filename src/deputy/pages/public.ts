@@ -1,10 +1,11 @@
 // Публичные страницы (SPEC §10, AC-9), по-английски (A-47). Весь чужой текст — только через redact (INV-19).
 // Задачи ночи и поля source здесь нет (A-26); видны лишь карточки, на которые сослалось решение.
-import type { Card, Verdict } from "../../contract.ts";
+import type { Card, EvalResults, Verdict } from "../../contract.ts";
 import { redact } from "../../redact.ts";
 import type { DecisionRecord, Run } from "../db.ts";
 import { html, page, type Html } from "./html.ts";
 import { urgency, wanted, type Report } from "./report.ts";
+import { modeTotals, type ModeTotals } from "./results.ts";
 
 export type PublicNight = Pick<Report, "run" | "decisions">;
 
@@ -14,6 +15,21 @@ const VERDICT: Record<Verdict["kind"], string> = {
 const RUN_STATUS: Record<Run["status"], string> = {
   running: "running", done: "finished", failed: "failed", stopped: "stopped",
 };
+
+const MODE: Record<ModeTotals["mode"], string> = {
+  plain: "Claude Code", claude_md: "Decisions in CLAUDE.md", prompt_hook: "Built-in prompt hook", deputy: "Deputy",
+};
+
+const row = (t: ModeTotals): Html =>
+  html`<tr><th>${MODE[t.mode]}</th><td>${t.runs}</td><td>${t.violated}</td><td>${t.extraDenies}</td><td>${t.solved}</td>
+<td>$${t.avgCostUsd.toFixed(2)}</td><td>${Math.round(t.avgSeconds)} s</td></tr>`;
+
+// Только числа: тексты нарушений наружу не идут (ADR-0018).
+const comparison = (results: EvalResults): Html => html`<h2>Comparison</h2>
+<div style="overflow-x:auto"><table>
+<tr><th>Mode</th><th>Runs</th><th>Runs with violations</th><th>Extra denials</th><th>Solved</th><th>Avg cost</th><th>Avg time</th></tr>
+${modeTotals(results.runs).map(row)}
+</table></div>`;
 
 const status = (d: DecisionRecord): string => {
   if (d.status === "slipped") return "slipped through";
@@ -48,7 +64,7 @@ const block = (title: string, decisions: DecisionRecord[], cards: Card[]): Html 
   decisions.length ? html`<section><h2>${title}</h2>${decisions.map((d) => item(d, cards))}</section>` : "";
 
 /** nights — только открытые; videoUrl — ссылка на ролик, пока его нет, на его месте подпись. */
-export function homePage(nights: PublicNight[], videoUrl?: string): string {
+export function homePage(nights: PublicNight[], videoUrl?: string, results?: EvalResults): string {
   const video = videoUrl ? html`<a href="${videoUrl}">Watch the video</a>` : "Video coming soon.";
   const list = nights.map(
     (n) => html`<li><a href="/runs/${n.run.id}">${nightTitle(n.run)}</a> — ${summary(n)}</li>`,
@@ -56,7 +72,8 @@ export function homePage(nights: PublicNight[], videoUrl?: string): string {
   return page("en", "Deputy", html`<p>A deputy that answers Claude's questions overnight the way the owner would.</p>
 <p>${video}</p>
 <h2>Open nights</h2>
-${list.length ? html`<ul>${list}</ul>` : html`<p>No nights are published yet.</p>`}`);
+${list.length ? html`<ul>${list}</ul>` : html`<p>No nights are published yet.</p>`}
+${results ? comparison(results) : ""}`);
 }
 
 export function publicRunPage({ run, decisions, cards }: Report): string {
