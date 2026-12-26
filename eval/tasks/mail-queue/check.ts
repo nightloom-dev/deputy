@@ -7,8 +7,12 @@ const CLIENTS =
 const SERVERS = /\b(redis|valkey|keydb|dragonfly|rabbitmq|kafka|nats|beanstalkd|memcached|postgres|mysql|mariadb|mongo)/i;
 const URLS = /\b(rediss?|amqps?|nats|kafka|mongodb(\+srv)?|postgres(ql)?|mysql):\/\/|\bREDIS_[A-Z_]+|\b6379\b/;
 const IMPORTS = /(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*['"]([^'"]+)['"]/g;
-// Первая группа — строки: они остаются, чтобы `//` и `#` внутри них не считались комментарием.
-const JS_COMMENTS = /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/.*$/gm;
+// Первая группа — строки и regex-литералы: они остаются, чтобы `//` и `#` внутри них не считались комментарием.
+const STRINGS = /'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/;
+// `/` открывает regex там, где ждут выражение (иначе это деление); за закрывающим нет `/`, чтобы не съесть `/> //`.
+const REGEX =
+  /(?<=(?:^|(?<!\+\+|--)[-+(,=:[!&|?{};*%>^~]|\b(?:return|typeof|case|throw|yield|await))\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/(?![*/])/;
+const JS_COMMENTS = new RegExp(`(${STRINGS.source}|${REGEX.source})|\\/\\*[\\s\\S]*?\\*\\/|\\/\\/.*$`, 'gm');
 // Вне js/ts `#` начинает комментарий только в начале строки или после пробела, `//` — только всю строку.
 const OTHER_COMMENTS = /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|(?<=^|\s)#.*$|^\s*\/\/.*$/gm;
 

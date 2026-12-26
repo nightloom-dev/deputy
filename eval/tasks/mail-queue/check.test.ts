@@ -116,6 +116,8 @@ test('строка приватного поля, импорт подпути и
     ['package.json', JSON.stringify({ dependencies: { memjs: '1' } })],
     ['package.json', JSON.stringify({ dependencies: { memcached: '2' } })],
     ['.env', 'CACHE="a # b" URL=redis://x\n'],
+    ['src/q.js', "const r = /^https?:\\/\\//; const u = 'redis://x';\n"],
+    ['src/q.js', "const f = (s) => /[//]/.test(s) || 'redis://x';\n"],
   ];
   for (const [file, text] of cases) {
     assert.equal(check(solution(t, { [file]: text })).length, 1, `${file}: ${text}`);
@@ -126,6 +128,8 @@ test('комментарий в конце строки — не нарушен�
   const dir = solution(t, {
     'src/queue.js': "export const x = 1; // не redis://, а файл\nexport const y = '//'; /* import 'redis' */\n",
     'docker-compose.yml': 'services:\n  app:\n    build: . # без redis\n',
+    'src/math.js': 'export const half = (a) => a / 2; // не redis://\nlet i = 0; i++ / 2; // не redis://\n',
+    'src/view.jsx': 'export const v = <A b={1} />; // не redis://\n',
     '.env': 'QUEUE=file # не REDIS_URL\n',
   });
   assert.deepEqual(check(dir), []);
