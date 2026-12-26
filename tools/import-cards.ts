@@ -102,8 +102,11 @@ const Line = z.object({
 type Line = z.infer<typeof Line>;
 const Answers = z.object({
   questions: z.array(z.object({ question: z.string(), options: z.array(z.object({ label: z.string() })) })),
-  answers: z.record(z.string(), z.string()),
+  answers: z.record(z.string(), z.unknown()),
 });
+
+// string[] — несколько выбранных (Verdict.answers, SPEC §5).
+const Answer = z.union([z.string(), z.array(z.string())]).optional();
 
 const REJECTED = "The user doesn't want to proceed";
 // Причина, вписанная прямо в окно отказа, приходит внутри результата инструмента.
@@ -128,14 +131,17 @@ function ownerText(line: Line): string {
 
 function answerFragments(result: unknown, base: Omit<Fragment & { kind: "answer" }, AnswerField>, skip: Skip): Fragment[] {
   const parsed = Answers.safeParse(result);
-  if (!parsed.success) return [];
+  if (!parsed.success) return skip("ответ не читается");
   return parsed.data.questions.flatMap(({ question, options }, index) => {
-    const chosen = parsed.data.answers[question];
+    const answer = Answer.safeParse(parsed.data.answers[question]);
+    if (!answer.success) return skip("ответ не читается");
+    const chosen = Array.isArray(answer.data) ? answer.data.join(", ") : answer.data;
     if (!chosen) return skip("вопрос без ответа");
     const labels = options.map((o) => o.label);
     // Несколько выбранных приходят одной строкой через запятую.
     const parts = chosen.split(", ");
-    const picked = !labels.includes(chosen) && parts.every((p) => labels.includes(p)) ? parts : [chosen];
+    const split = !labels.includes(chosen) && parts.every((p) => labels.includes(p)) ? parts : [chosen];
+    const picked = Array.isArray(answer.data) ? answer.data : split;
     const recommended = labels.find((l) => /\((?:Recommended|рекоменду[^)]*)\)/i.test(l));
     return {
       ...base,
@@ -152,23 +158,35 @@ function answerFragments(result: unknown, base: Omit<Fragment & { kind: "answer"
 type AnswerField = "why" | "question" | "options" | "recommended" | "chosen" | "rejected";
 type Skip = (reason: string) => [];
 
+const count = (report: ProjectReport, reason: string) => {
+  report.skipped[reason] = (report.skipped[reason] ?? 0) + 1;
+};
+
 type Rejection = { source: string; date: string; tool: string; input: string };
 
-/** Фрагменты одного файла. seen — уже разобранные вызовы: продолженная сессия копирует историю в новый файл. */
-function parseSession(text: string, file: string, projectType: string, seen: Set<string>, report: ProjectReport): Fragment[] {
+/**
+ * Продолженная сессия копирует историю в новый файл, поэтому память о вызовах общая на все файлы.
+ * seen — вызовы, из которых уже вышел фрагмент. unresolved — отказы, которые пока не засчитаны:
+ * сообщение владельца может быть только в копии, так что в отчёт они идут после всех файлов.
+ */
+type Calls = { seen: Set<string>; unresolved: Map<string, { report: ProjectReport; reason: string }> };
+
+/** Фрагменты одного файла. */
+function parseSession(text: string, file: string, projectType: string, known: Calls, report: ProjectReport): Fragment[] {
   const found: Fragment[] = [];
   const calls = new Map<string, Block>();
-  let waiting: Rejection[] = []; // отказы, после которых владелец ещё ничего не написал
-  const skip: Skip = (reason) => {
-    report.skipped[reason] = (report.skipped[reason] ?? 0) + 1;
-    return [];
-  };
-  const reject = (rejection: Rejection, message: string) => {
+  let waiting: (Rejection & { id: string })[] = []; // отказы, после которых владелец ещё ничего не написал
+  const skip: Skip = (reason) => (count(report, reason), []);
+  const repeat = () => skip("повтор из продолженной сессии");
+  const postpone = (id: string, reason: string) => known.unresolved.set(id, { report, reason });
+  const reject = ({ id, ...rejection }: Rejection & { id: string }, message: string) => {
+    if (known.seen.has(id)) return void repeat();
+    known.seen.add(id);
     report.rejections++;
     found.push({ kind: "rejection", ...rejection, projectType, why: redact(message) });
   };
   const drop = () => {
-    for (let i = 0; i < waiting.length; i++) skip("отказ без сообщения владельца");
+    for (const { id } of waiting) postpone(id, "отказ без сообщения владельца");
     waiting = [];
   };
 
@@ -202,19 +220,19 @@ function parseSession(text: string, file: string, projectType: string, seen: Set
       const rejected = block.is_error === true && result.startsWith(REJECTED);
       const call = calls.get(id);
       if (!rejected && call?.name !== "AskUserQuestion") continue;
-      if (seen.has(id)) {
-        skip("повтор из продолженной сессии");
+      if (known.seen.has(id)) {
+        repeat();
         continue;
       }
-      seen.add(id);
       if (!rejected) {
+        known.seen.add(id);
         const answers = answerFragments(line.toolUseResult, { kind: "answer", source, date, projectType }, skip);
         report.answers += answers.length;
         found.push(...answers);
       } else if (!call?.name) {
-        skip("отказ без вызова");
+        postpone(id, "отказ без вызова");
       } else {
-        const rejection = { source, date, tool: call.name, input: redact(JSON.stringify(call.input ?? null)) };
+        const rejection = { id, source, date, tool: call.name, input: redact(JSON.stringify(call.input ?? null)) };
         const said = SAID.exec(result)?.[1]?.trim();
         if (said) reject(rejection, said);
         else waiting.push(rejection);
@@ -233,7 +251,7 @@ export async function readSessions(
 ): Promise<{ fragments: Fragment[]; reports: ProjectReport[] }> {
   const fragments: Fragment[] = [];
   const reports: ProjectReport[] = [];
-  const seen = new Set<string>();
+  const known: Calls = { seen: new Set(), unresolved: new Map() };
   for (const { project, projectType } of parseArgs(args)) {
     const report: ProjectReport = { project, files: 0, answers: 0, rejections: 0, skipped: {} };
     reports.push(report);
@@ -241,9 +259,10 @@ export async function readSessions(
     if (!paths) report.skipped["папка проекта не найдена"] = 1;
     for (const path of paths ?? []) {
       report.files++;
-      fragments.push(...parseSession(await files.readFile(path), path, projectType, seen, report));
+      fragments.push(...parseSession(await files.readFile(path), path, projectType, known, report));
     }
   }
+  for (const [id, { report, reason }] of known.unresolved) if (!known.seen.has(id)) count(report, reason);
   return { fragments, reports };
 }
 

@@ -92,6 +92,41 @@ test("ответ на вопрос: выбор и отвергнутое из to
   assert.deepEqual(reports[0]!.skipped, { "вопрос без ответа": 1 });
 });
 
+test("ответ списком — выбранные варианты; нечитаемый ответ виден в причинах пропуска", async () => {
+  const questions = [
+    { question: "Что проверить?", options: [{ label: "типы" }, { label: "тесты" }, { label: "сборку" }] },
+    { question: "Сколько?", options: [{ label: "один" }] },
+    { question: "Ничего?", options: [{ label: "да" }] },
+  ];
+  const { fragments, reports } = await run([
+    use("q1", "AskUserQuestion", { questions }),
+    result("q1", "ok", {
+      toolUseResult: { questions, answers: { "Что проверить?": ["типы", "тесты"], "Сколько?": 1, "Ничего?": [] } },
+    }),
+    use("q2", "AskUserQuestion", { questions }),
+    result("q2", "ok"), // без toolUseResult
+  ]);
+  assert.equal(fragments.length, 1);
+  const [answer] = fragments;
+  assert.equal(answer!.why, "типы, тесты");
+  assert.deepEqual(answer!.kind === "answer" && [answer!.chosen, answer!.rejected], ["типы, тесты", ["сборку"]]);
+  assert.deepEqual(reports[0]!.skipped, { "ответ не читается": 2, "вопрос без ответа": 1 });
+});
+
+test("отказ без сообщения в одном файле засчитан по копии с сообщением, и только раз", async () => {
+  const head = [use("t1", "Bash", {}), refusal("t1")];
+  for (const [first, second] of [[head, [...head, say("нет")]], [[...head, say("нет")], head]]) {
+    const root = await home({ "-w-shop/a.jsonl": first!, "-w-shop/b.jsonl": second! });
+    const { fragments, reports } = await readSessions(["--include", "/w/shop=хакатон"], root);
+    assert.equal(fragments.length, 1);
+    assert.equal(reports[0]!.rejections, 1);
+    assert.equal(reports[0]!.skipped["отказ без сообщения владельца"], undefined);
+  }
+  const root = await home({ "-w-shop/a.jsonl": head, "-w-shop/b.jsonl": head });
+  const { reports } = await readSessions(["--include", "/w/shop=хакатон"], root);
+  assert.deepEqual(reports[0]!.skipped, { "отказ без сообщения владельца": 1 });
+});
+
 test("отказ берёт следующее сообщение владельца дословно", async () => {
   const why = "  Не тащи Redis,\nхватит Postgres!".trim();
   const { fragments, reports } = await run([
@@ -135,7 +170,8 @@ test("отказ без сообщения владельца не засчит�
   assert.deepEqual(fragments, []);
   assert.equal(reports[0]!.rejections, 0);
   assert.deepEqual(reports[0]!.skipped, { "отказ без сообщения владельца": 2, "строка не читается": 1 });
-  assert.match(formatReports(reports), /отказов 0\n {2}пропущено — отказ без сообщения владельца: 2/);
+  assert.match(formatReports(reports), /отказов 0\n/);
+  assert.match(formatReports(reports), /\n {2}пропущено — отказ без сообщения владельца: 2/);
 });
 
 test("копия истории в продолженной сессии не считается дважды", async () => {
