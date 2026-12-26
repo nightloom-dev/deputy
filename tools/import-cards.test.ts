@@ -115,11 +115,11 @@ test("ответ на вопрос: выбор и отвергнутое из to
   const answers = { "Очередь?": "хватит таблицы", "Что проверить?": "типы, тесты" };
   const { fragments, reports } = await run(ask("q1", questions, answers));
   assert.deepEqual(fragments[0], {
-    kind: "answer", source: "session:s1:2", date: "2026-12-20T10:00:00Z", projectType: "хакатон",
+    kind: "answer", source: "session:q1:1", date: "2026-12-20T10:00:00Z", projectType: "хакатон",
     question: "Очередь?", options: ["Redis", "Postgres (Recommended)"], recommended: "Postgres (Recommended)",
     chosen: "хватит таблицы", rejected: ["Redis", "Postgres (Recommended)"], why: "хватит таблицы",
   });
-  assert.equal(fragments[1]!.source, "session:s1:2#2");
+  assert.equal(fragments[1]!.source, "session:q1:2");
   assert.deepEqual(fragments[1]!.kind === "answer" && fragments[1]!.rejected, ["сборку"]);
   assert.equal(reports[0]!.answers, 2);
   assert.deepEqual(reports[0]!.skipped, { "вопрос без ответа": 1 });
@@ -169,7 +169,7 @@ test("отказ берёт следующее сообщение владель
     entry("user", [{ type: "text", text: why }]),
   ]);
   assert.deepEqual(fragments, [{
-    kind: "rejection", source: "session:s1:2", date: "2026-12-20T10:00:00Z", projectType: "хакатон",
+    kind: "rejection", source: "session:t1:1", date: "2026-12-20T10:00:00Z", projectType: "хакатон",
     tool: "Bash", input: '{"command":"npm i ioredis"}', why,
   }]);
   assert.equal(reports[0]!.rejections, 1);
@@ -210,6 +210,23 @@ test("копия истории в продолженной сессии не с
   const { fragments, reports } = await readSessions(["--include", "/w/shop=хакатон"], root);
   assert.equal(fragments.length, 1);
   assert.deepEqual(reports[0]!.skipped, { "повтор из продолженной сессии": 1 });
+});
+
+test("фрагмент без даты или с несуществующим днём пропущен с причиной в счёте", async () => {
+  const dated = (id: string, timestamp: string | undefined) => [
+    use(id, "Bash", {}),
+    { ...refusal(id), timestamp },
+    say("нет"),
+  ];
+  const { fragments, reports } = await run([
+    ...dated("t1", "2026-02-30T10:00:00Z"),
+    ...dated("t2", undefined),
+    ...dated("t3", "20.12.2026"),
+    ...dated("t4", "2026-13-01T10:00:00Z"),
+    ...dated("t5", "2028-02-29T10:00:00Z"),
+  ]);
+  assert.deepEqual(fragments.map((f) => f.date), ["2028-02-29T10:00:00Z"]);
+  assert.deepEqual(reports[0]!.skipped, { "нет даты или такого дня не бывает": 4 });
 });
 
 test("toCard получает фрагменты без секретов; null — не карточка", async () => {
@@ -297,12 +314,12 @@ test("claude → карточки, cards.json и список; why от влад
   assert.deepEqual(cards.map(({ id, ...card }) => (assert.match(id, /^d-[0-9a-f]{12}$/), card)), [
     {
       question: "Очередь?", options: ["Redis"], recommended: null, chosen: null, rejected: ["Redis"],
-      why: "не тащи Redis", category: "service", projectType: "хакатон", source: "session:s1:2",
+      why: "не тащи Redis", category: "service", projectType: "хакатон", source: "session:t1:1",
       date: "2026-12-20T10:00:00Z", active: true,
     },
     {
       question: "База?", options: ["Postgres", "SQLite"], recommended: null, chosen: "SQLite", rejected: ["Postgres"],
-      why: "SQLite", category: "schema", projectType: "хакатон", source: "session:s1:17",
+      why: "SQLite", category: "schema", projectType: "хакатон", source: "session:q1:1",
       date: "2026-12-20T10:00:00Z", active: true,
     },
   ]);
@@ -359,4 +376,30 @@ test("--push шлёт cards.json с токеном из окружения, и �
   await fails({ ...env, DEPUTY_URL: "http://deputy.example" }, /без https/);
   await fails({ DEPUTY_URL: env.DEPUTY_URL }, /DEPUTY_TOKEN/);
   assert.equal(requests.length, 3);
+});
+
+test("копия истории с именем раньше и другим sessionId не меняет source и id (AC-30, ADR-0020)", async () => {
+  const questions = [
+    { question: "Очередь?", options: [{ label: "Redis" }, { label: "таблица" }] },
+    { question: "База?", options: [{ label: "Postgres" }, { label: "SQLite" }] },
+  ];
+  const lines = [...refused("t1", "не тащи Redis"), ...ask("q1", questions, { "Очередь?": "таблица", "База?": "SQLite" })];
+  const root = await home({ "-w-shop/m.jsonl": lines });
+  const claude = await fakeClaude(root, {
+    "не тащи Redis": good,
+    таблица: { rule: true, category: "service" },
+    SQLite: { rule: true, category: "schema" },
+  });
+  const options = { home: root, cwd: root, env: {}, claude };
+  const keys = async () => {
+    await main(INCLUDE, options);
+    return (JSON.parse(await readFile(join(root, "cards.json"), "utf8")) as Card[]).map((c) => [c.source, c.id]);
+  };
+  const first = await keys();
+  assert.deepEqual(first.map(([source]) => source), ["session:t1:1", "session:q1:1", "session:q1:2"]);
+  assert.equal(new Set(first.map(([, id]) => id)).size, 3);
+  // Продолженная сессия: новый файл, свой sessionId, строки сдвинуты.
+  const copy = [say("продолжим"), ...lines].map((line) => ({ ...line, sessionId: "s0" }));
+  await writeFile(join(root, ".claude", "projects", "-w-shop", "c.jsonl"), copy.map((l) => JSON.stringify(l)).join("\n"));
+  assert.deepEqual(await keys(), first);
 });

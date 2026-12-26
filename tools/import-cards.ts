@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -96,7 +96,6 @@ const Block = z.object({
 type Block = z.infer<typeof Block>;
 const Line = z.object({
   type: z.string(),
-  sessionId: z.string().optional(),
   cwd: z.string().optional(),
   timestamp: z.string().optional(),
   isSidechain: z.boolean().optional(), // переписка субагента: там пишет не владелец
@@ -138,7 +137,7 @@ function ownerText(line: Line): string {
   return SERVICE.test(text) ? "" : text;
 }
 
-function answerFragments(result: unknown, base: Omit<Fragment & { kind: "answer" }, AnswerField>, skip: Skip): Fragment[] {
+function answerFragments(result: unknown, { call, ...base }: AnswerBase, skip: Skip): Fragment[] {
   const parsed = Answers.safeParse(result);
   if (!parsed.success) return skip("ответ не читается");
   return parsed.data.questions.flatMap(({ question, options }, index) => {
@@ -154,7 +153,7 @@ function answerFragments(result: unknown, base: Omit<Fragment & { kind: "answer"
     const recommended = labels.find((l) => /\((?:Recommended|рекоменду[^)]*)\)/i.test(l));
     return {
       ...base,
-      source: index ? `${base.source}#${index + 1}` : base.source, // source — ключ: у каждого вопроса свой
+      source: sourceOf(call, index + 1),
       why: redact(chosen), // A-21
       question: redact(question),
       options: labels.map(redact),
@@ -164,7 +163,10 @@ function answerFragments(result: unknown, base: Omit<Fragment & { kind: "answer"
     };
   });
 }
+/** Ключ карточки от ID вызова: он один во всех копиях истории (ADR-0020). */
+const sourceOf = (call: string, question: number): string => `session:${call}:${question}`;
 type AnswerField = "why" | "question" | "options" | "recommended" | "chosen" | "rejected";
+type AnswerBase = Omit<Fragment & { kind: "answer" }, AnswerField | "source"> & { call: string };
 type Skip = (reason: string) => [];
 
 const count = (report: ProjectReport, reason: string) => {
@@ -183,7 +185,6 @@ type Calls = { seen: Set<string>; unresolved: Map<string, { report: ProjectRepor
 /** Фрагменты одного файла. project — полный путь проекта из --include. */
 function parseSession(
   text: string,
-  file: string,
   { project, projectType }: Include,
   known: Calls,
   report: ProjectReport,
@@ -205,7 +206,7 @@ function parseSession(
     waiting = [];
   };
 
-  for (const [index, raw] of text.split("\n").entries()) {
+  for (const raw of text.split("\n")) {
     if (!raw.trim()) continue;
     let line: Line;
     try {
@@ -228,7 +229,6 @@ function parseSession(
       waiting = [];
       continue;
     }
-    const source = `session:${line.sessionId ?? basename(file, ".jsonl")}:${index + 1}`;
     const date = line.timestamp ?? "";
     for (const block of blocksOf(line)) {
       if (block.type === "tool_use" && block.id) {
@@ -247,13 +247,13 @@ function parseSession(
       }
       if (!rejected) {
         known.seen.add(id);
-        const answers = answerFragments(line.toolUseResult, { kind: "answer", source, date, projectType }, skip);
+        const answers = answerFragments(line.toolUseResult, { kind: "answer", call: id, date, projectType }, skip);
         report.answers += answers.length;
         found.push(...answers);
       } else if (!call?.name) {
         postpone(id, "отказ без вызова");
       } else {
-        const rejection = { id, source, date, tool: call.name, input: redact(JSON.stringify(call.input ?? null)) };
+        const rejection = { id, source: sourceOf(id, 1), date, tool: call.name, input: redact(JSON.stringify(call.input ?? null)) };
         const said = SAID.exec(result)?.[1]?.trim();
         if (said) reject(rejection, said);
         else waiting.push(rejection);
@@ -262,6 +262,13 @@ function parseSession(
   }
   drop();
   return found;
+}
+
+/** ГГГГ-ММ-ДД в начале и такой день есть: 30 февраля Date.parse молча переносит на март. */
+function realDay(date: string): boolean {
+  const day = /^\d{4}-\d{2}-\d{2}(?=$|T)/.exec(date)?.[0];
+  const time = Date.parse(day ?? "");
+  return !Number.isNaN(time) && new Date(time).toISOString().startsWith(day!);
 }
 
 /** Без --include — ошибка до первого файлового вызова (INV-13). */
@@ -282,7 +289,10 @@ export async function readSessions(
     for (const file of paths ?? []) {
       report.files++;
       const text = await files.readFile(file);
-      fragments.push(...parseSession(text, file, { project: path, projectType }, known, report));
+      for (const fragment of parseSession(text, { project: path, projectType }, known, report)) {
+        if (realDay(fragment.date)) fragments.push(fragment);
+        else count(report, "нет даты или такого дня не бывает");
+      }
     }
   }
   for (const [id, { report, reason }] of known.unresolved) if (!known.seen.has(id)) count(report, reason);
