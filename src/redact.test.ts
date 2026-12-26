@@ -309,3 +309,43 @@ test('много незакрытых кавычек подряд не подв�
   for (const unit of units) redact(unit.repeat(100_000 / unit.length));
   assert.ok(performance.now() - started < 2000);
 });
+
+test('значение после удвоенных и утроенных кавычек вырезается', () => {
+  const cases: [string, string][] = [
+    ['password="""hunter2"""', 'password="""[секрет]"""'],
+    ["token='''hunter2''' x", "token='''[секрет]''' x"],
+    ['password=""" hunter 2 """', 'password="""[секрет]"""'],
+    ['password=""hunter2', 'password=""[секрет]'],
+    ["token = ''hunter2\nдальше", "token = ''[секрет]\nдальше"],
+    ['password == ""hunter2', 'password == ""[секрет]'],
+    ['password="""hunter2', 'password="""[секрет]'],
+  ];
+  for (const [text, expected] of cases) {
+    assert.equal(redact(text), expected, text);
+    assert.equal(redact(expected), expected, expected);
+  }
+});
+
+test('сравнение и пустая строка в коде не меняются', () => {
+  const samples = [
+    'if (password == "")',
+    "if (token === '') {",
+    'if password == "":',
+    'x.password=="" || y',
+    'if (password == \\"\\")',
+    'token = "".join(parts)',
+    '<input password=""/>',
+    'password="""\n',
+    'password=""""""',
+    '"run TOKEN=\'\'"}',
+  ];
+  for (const text of samples) assert.equal(redact(text), text);
+});
+
+test('много удвоенных кавычек подряд не подвешивают', () => {
+  const started = performance.now();
+  for (const unit of ['token=""', 'token=""a', 'token=""" ', 'token=""a\\', '"']) {
+    redact(`token=${unit.repeat(100_000 / unit.length)}`);
+  }
+  assert.ok(performance.now() - started < 2000);
+});
