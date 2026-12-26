@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import type { Server } from "node:http";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { test, type TestContext } from "node:test";
-import type { Card, EvalResults, Night } from "../contract.ts";
+import { fileURLToPath } from "node:url";
+import { ACTION_OPTION, type Card, type EvalResults, type Night, type RunRequest } from "../contract.ts";
 import { openDb } from "./db.ts";
 import { loadResults, modeTotals } from "./pages/results.ts";
 import { listen } from "./server.ts";
@@ -321,4 +324,157 @@ test("results.json: нет файла — тихо пусто, битый — п
   assert.equal(log.mock.callCount(), 2);
   writeFileSync(file, JSON.stringify({ runs: [evalRun("plain", 1)] }));
   assert.deepEqual(loadResults(file), { runs: [evalRun("plain", 1)] });
+});
+
+/** Обещание, которое выполняет поддельный сосед. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+/** Поддельный адрес: сервер на свободном порту. */
+async function fake(t: TestContext, handle: (req: IncomingMessage, body: string, res: ServerResponse) => void) {
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => handle(req, body, res));
+  }).listen(0);
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  await once(server, "listening");
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+const tempDb = (t: TestContext) => {
+  const dir = mkdtempSync(join(tmpdir(), "deputy-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, "data", "deputy.db");
+};
+
+/** `node src/deputy/server.ts`; адреса портов — из того, что процесс печатает о себе. */
+async function startProcess(t: TestContext, env: Record<string, string>) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL("./server.ts", import.meta.url))], {
+    env: { PATH: process.env.PATH, DEPUTY_ADMIN_PORT: "0", DEPUTY_HTTP_PORT: "0", ...env },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const exited = once(child, "exit");
+  t.after(async () => {
+    child.kill();
+    await exited;
+  });
+  const urls: Record<string, string> = {};
+  for await (const line of createInterface({ input: child.stdout })) {
+    const [, name = "", port] = /^(admin|http): порт (\d+)$/.exec(line) ?? [];
+    if (port) urls[name] = `http://127.0.0.1:${port}`;
+    if (urls.admin && urls.http) return { admin: urls.admin, pub: urls.http };
+  }
+  throw new Error("процесс не поднял оба порта");
+}
+
+test("процесс: POST /runs доходит до runner, запрет возвращается с ID карточки", { timeout: 30_000 }, async (t) => {
+  const requests: RunRequest[] = [];
+  const answered = deferred<RunRequest>();
+  const event = (seq: number, runId: string, rest: object) =>
+    `${JSON.stringify({ seq, ts: "2026-12-26T22:00:00.000Z", runId, ...rest })}\n`;
+  const runner = await fake(t, (req, body, res) => {
+    if (req.method === "POST") {
+      const request = JSON.parse(body) as RunRequest;
+      requests.push(request);
+      if (request.mode === "resume") answered.resolve(request);
+      return void res.writeHead(202).end();
+    }
+    const runId = requests[0]?.runId ?? "";
+    if (req.url?.startsWith("/state")) {
+      return void res.end(JSON.stringify({ status: "running", runId, sessionId: "s1", lastSeq: 0 }));
+    }
+    res.write(event(1, runId, { type: "started", sessionId: "s1" }));
+    res.write(event(2, runId, {
+      type: "deferred", sessionId: "s1", toolUseId: "toolu_1", tool: "Bash",
+      input: { command: "npm i ioredis" }, category: "dependency", costUsd: 0.1, turns: 1,
+    }));
+    // соединение держится, как у настоящего runner
+  });
+  const models: string[] = [];
+  const model = await fake(t, (_req, body, res) => {
+    models.push((JSON.parse(body) as { model: string }).model);
+    const judged = {
+      summary: "Добавить Redis", category: "dependency",
+      matches: [{ cardId: "d-0001", option: ACTION_OPTION, relation: "against" }],
+    };
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
+      id: "msg_1", type: "message", role: "assistant", model: "claude-fake", stop_reason: "end_turn",
+      content: [{ type: "text", text: JSON.stringify(judged) }], usage: { input_tokens: 1, output_tokens: 1 },
+    }));
+  });
+  const dbPath = tempDb(t);
+  mkdirSync(dirname(dbPath));
+  const resultsPath = join(dirname(dbPath), "results.json");
+  writeFileSync(resultsPath, JSON.stringify({ runs: [evalRun("plain", 1)] }));
+  const { admin, pub } = await startProcess(t, {
+    DEPUTY_RESULTS: resultsPath, DEPUTY_VIDEO_URL: "https://example.com/v",
+    DEPUTY_DB: dbPath, DEPUTY_RUNNER_URL: runner, ANTHROPIC_BASE_URL: model, ANTHROPIC_API_KEY: "sprites",
+    DEPUTY_MODEL: "claude-fake", DEPUTY_WORK_SPRITE: "work-test",
+  });
+
+  const home = await (await fetch(`${pub}/`)).text();
+  assert.match(home, /href="https:\/\/example\.com\/v"/);
+  assert.match(home, /<table/);
+  assert.equal((await post(`${admin}/cards/import`, undefined, JSON.stringify([card("d-0001")]))).status, 200);
+  const form = new URLSearchParams({
+    task: "сделай очередь писем", apiPaths: "src/api", schemaPaths: "migrations db", projectType: "хакатон",
+    maxTurns: "10", maxBudgetUsd: "2", maxHours: "1",
+  }).toString();
+  assert.equal((await post(`${pub}/runs`, "same-origin", form)).status, 404);
+  const started = await post(`${admin}/runs`, "same-origin", form);
+  assert.equal(started.status, 303);
+
+  const resume = await answered.promise;
+  assert.equal(started.headers.get("location"), `/runs/${resume.runId}`);
+  assert.deepEqual(requests[0], {
+    mode: "start", runId: resume.runId, prompt: "сделай очередь писем",
+    rules: { apiPaths: ["src/api"], schemaPaths: ["migrations", "db"], projectType: "хакатон" },
+    limits: { maxTurns: 10, maxBudgetUsd: 2 },
+  });
+  assert.ok(resume.mode === "resume");
+  assert.equal(resume.verdict.kind, "deny");
+  assert.match(resume.verdict.reason, /d-0001/);
+  assert.deepEqual(models, ["claude-fake"]);
+
+  const db = openDb(dbPath);
+  t.after(() => db.close());
+  const [decision] = db.listDecisions(resume.runId);
+  assert.match(decision?.checkpointError ?? "", /Sprites ещё не написан/);
+  assert.equal(decision?.checkpointId, null);
+  assert.equal(db.getRun(resume.runId)?.sprite, "work-test");
+});
+
+test("процесс: незаконченная ночь из файла базы подхватывается при старте", { timeout: 30_000 }, async (t) => {
+  const asked = deferred<string>();
+  const runner = await fake(t, (req, _body, res) => {
+    asked.resolve(req.url ?? "");
+    res.writeHead(503).end();
+  });
+  const dbPath = tempDb(t);
+  mkdirSync(dirname(dbPath));
+  const db = openDb(dbPath);
+  addRun(db, "r1", "задача");
+  db.close();
+
+  await startProcess(t, { DEPUTY_DB: dbPath, DEPUTY_RUNNER_URL: runner, ANTHROPIC_API_KEY: "sprites" });
+  assert.equal(await asked.promise, "/state");
+});
+
+test("POST /runs: без задачи, с отрицательным лимитом и с чужой страницы ночь не начинается", async (t) => {
+  const { admin } = await start(t); // night здесь бросает при любом вызове: дошло бы — был бы 500
+  const form = (patch: Record<string, string>) =>
+    new URLSearchParams({
+      task: "задача", projectType: "хакатон", maxTurns: "1", maxBudgetUsd: "1", maxHours: "1", ...patch,
+    }).toString();
+  for (const patch of [{ task: "  " }, { maxBudgetUsd: "-1" }, { maxTurns: "" }] as Record<string, string>[]) {
+    assert.equal((await post(`${admin}/runs`, "same-origin", form(patch))).status, 400, JSON.stringify(patch));
+  }
+  assert.equal((await post(`${admin}/runs`, "cross-site", form({}))).status, 403);
 });
