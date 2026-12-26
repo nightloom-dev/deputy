@@ -186,3 +186,20 @@ test('повторный вызов ничего не меняет', () => {
   const once = redact(`password=abc123 token="x y" /home/ivan a@b.io ${keys.jwt}`);
   assert.equal(redact(once), once);
 });
+
+test('длинный хвост пунктуации и eyJ подряд не подвешивают', () => {
+  // `timeout` теста синхронный код не прерывает и не роняет — время меряем сами.
+  const started = performance.now();
+  const tail = `token=${';'.repeat(100_000)}a`;
+  assert.equal(redact(tail), 'token=[секрет]');
+  for (const text of ['eyJ'.repeat(33_000), `${'eyJ'.repeat(33_000)}.a`, `a.${'eyJ'.repeat(33_000)}`]) {
+    assert.equal(redact(text), text);
+  }
+  assert.ok(performance.now() - started < 2000);
+});
+
+test('JWT с eyJ в середине слова вырезается с первого eyJ', () => {
+  assert.equal(redact(`x_eyJeyJab.cd.ef y`), 'x_[секрет] y');
+  assert.equal(redact(`eyJab.eyJcd.ef.gh.ij`), '[секрет]');
+  assert.equal(redact(`eyJab.cd eyJab..ef`), 'eyJab.cd eyJab..ef');
+});

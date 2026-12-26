@@ -5,10 +5,14 @@ const SECRET = '[секрет]';
 // Начало ключа с коротким префиксом: не середина слова (`task-…`), но после `\n` из JSON — можно.
 const START = String.raw`(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))`;
 
+// PEM; обрезанный блок без END вырезается до конца текста.
+const PEM = /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g;
+
+// JWT и JWE. Хвост с точками необязателен: совпадение съедает всё слово после первого `eyJ`, и следующие
+// `eyJ` того же слова не перебираются заново (иначе квадратичное время). Без хвоста это не JWT.
+const JWT = /eyJ[\w-]+(\.[\w-]+\.[\w-]*(?:\.[\w-]+){0,2})?/g;
+
 const KEYS: RegExp[] = [
-  // PEM; обрезанный блок без END вырезается до конца текста
-  /-----BEGIN [A-Z0-9 ]+-----[\s\S]*?(?:-----END [A-Z0-9 ]+-----|$)/g,
-  /eyJ[\w-]+\.[\w-]+\.[\w-]*(?:\.[\w-]+){0,2}/g, // JWT и JWE
   /sk-ant-[\w-]{8,}/g, // Anthropic
   new RegExp(`${START}sk-(?:(?:proj|svcacct|admin)-[\\w-]{20,}|[A-Za-z0-9]{20,})`, 'g'), // OpenAI
   /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}/g, // GitHub
@@ -42,6 +46,13 @@ const PAIR = new RegExp(
 
 // Ссылка на переменную вместо значения. Без скобок — только ЗАГЛАВНЫЕ: `$ecret1` похож на пароль.
 const QUOTED_REF = /^\$(?:[A-Z_][A-Z0-9_]*|env:\w+|\{[\w.]+\}|\{\{[ \w.]+\}\}|\([^)]*\))$/;
+
+// Знаки после значения без кавычек (`token=abc;`). Циклом: `[;,.)}]+$` на длинном ряду знаков квадратичен.
+function trimTail(bare: string): string {
+  let end = bare.length;
+  while (end > 0 && ';,.)}'.includes(bare[end - 1]!)) end--;
+  return bare.slice(0, end);
+}
 
 // Явный код без кавычек. Всё неоднозначное вырезается: утечка хуже лишней замены.
 const CODE = [
@@ -79,7 +90,7 @@ function redactPair(match: string, ...groups: (string | number | undefined)[]): 
     return QUOTED_REF.test(inQuotes) ? match : `${name}${sign}${quote ?? escapedQuote}${SECRET}`;
   }
   const [offset, text] = groups.slice(-2) as [number, string];
-  const value = bare.replace(/[;,.)}]+$/, '');
+  const value = trimTail(bare);
   if (!/^[ \t]*=[ \t]*$/.test(sign!) || !value) return match;
   const end = offset + match.length;
   if (isCode(value, bare, sign !== '=', text.charAt(end), text.slice(end - bare.length))) return match;
@@ -95,6 +106,7 @@ const EMAIL = /(?<![\p{L}\d._%+-])(?!git@)[\p{L}\d._%+-]+@(?:[\p{L}\d-]+\.)+(?!(
 const HOME = /(?:(?<![\w.~-])|(?<=\\[nrt]))(?:\/(?:home|Users)\/|[A-Za-z]:(?:\\{1,2}|\/)Users(?:\\{1,2}|\/))[^/\\\s"'`:;,()<>]+/g;
 
 export function redact(text: string): string {
-  const withoutKeys = KEYS.reduce((result, key) => result.replace(key, SECRET), text);
+  const withoutBlocks = text.replace(PEM, SECRET).replace(JWT, (match, tail?: string) => (tail ? SECRET : match));
+  const withoutKeys = KEYS.reduce((result, key) => result.replace(key, SECRET), withoutBlocks);
   return withoutKeys.replace(PAIR, redactPair).replace(EMAIL, '[почта]').replace(HOME, '~');
 }
