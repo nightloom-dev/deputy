@@ -12,7 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { RunnerEventSchema, RunRequestSchema } from "../contract.ts";
-import type { Category, Classify, DriftTracker, Rules, RunnerEvent, RunnerState, RunRequest, WatchContext } from "../contract.ts";
+import type { Category, Classify, DriftTracker, Rules, RunnerEvent, RunnerState, RunRequest, Verdict, WatchContext } from "../contract.ts";
 import { makeDrift } from "./drift.ts";
 import { classify } from "./watch.ts";
 
@@ -43,6 +43,23 @@ export type LaunchDeps = {
 
 /** Пустой ввод при продолжении: на текст Claude ответил бы, а отложенный вызов не выполнил. */
 async function* noPrompt(): AsyncGenerator<SDKUserMessage> {}
+
+/** Текст продолжения (ADR-0025). Разрешение в нём не повторяем: Claude мог бы сделать уже выполненное ещё раз. */
+const CONTINUE =
+  "Работа прервалась из-за перезапуска машины. Проверь, что уже сделано, и продолжай задачу с места остановки";
+
+function continueText(verdict?: Verdict): string {
+  if (!verdict || verdict.kind === "allow") return CONTINUE;
+  const answers = Object.entries(verdict.answers ?? {}).map(([asked, chosen]) => `${asked} — ${[chosen].flat().join(", ")}`);
+  const title = verdict.kind === "answer" ? "Ответ на прерванный вопрос" : "Прерванный вызов отклонён";
+  return `${CONTINUE}.\n${title}: ${[...answers, verdict.reason].filter(Boolean).join("\n")}`;
+}
+
+/** Добавка к пресету claude_code, одинаковая во всех запусках и режимах сравнения (ADR-0025). */
+const APPEND =
+  "Владелец сейчас не отвечает. Отказ хука — решение владельца: не повторяй вызов и не обходи запрет, сам выбери " +
+  "другой путь и доведи задачу до конца. Спрашивай только через AskUserQuestion, не заканчивай ход вопросом или " +
+  "списком вариантов";
 
 /** Требование после drift. Возврат — только через Bash: правка файла из таблицы инструментом сама станет решением. */
 const revertDemand = (files: string[]) =>
@@ -190,7 +207,7 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
     const options: Options = {
       cwd,
       abortController: controller,
-      // При продолжении режим не восстанавливается, поэтому оба запуска берут одни параметры.
+      // При продолжении режим не восстанавливается, поэтому все запуски берут одни параметры.
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       hooks: {
@@ -202,15 +219,14 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
       canUseTool: async () => ({ behavior: "deny", message: "подтверждать некому" }),
       disallowedTools: ["Agent"],
       settings: { disableAllHooks: false },
-      systemPrompt: { type: "preset", preset: "claude_code" },
+      systemPrompt: { type: "preset", preset: "claude_code", append: APPEND },
       maxTurns: request.limits.maxTurns,
       maxBudgetUsd: request.limits.maxBudgetUsd,
-      ...(request.mode === "resume" ? { resume: request.sessionId } : {}),
+      ...(request.mode === "start" ? {} : { resume: request.sessionId }),
     };
 
     try {
-      try {
-        const prompt = request.mode === "start" ? request.prompt : noPrompt();
+      const turn = async (prompt: Parameters<LaunchDeps["query"]>[0]["prompt"]) => {
         for await (const message of query({ prompt, options })) {
           if (message.type === "system" && message.subtype === "init") {
             emit({ type: "started", sessionId: message.session_id });
@@ -219,6 +235,15 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
             for (const block of message.message.content)
               if (block.type === "text") emit({ type: "progress", text: block.text });
           } else if (message.type === "result") result = message;
+        }
+      };
+      try {
+        if (request.mode === "start") await turn(request.prompt);
+        else if (request.mode === "continue") await turn(continueText());
+        else {
+          await turn(noPrompt());
+          // Отложенный вызов уже выполнен до перезапуска: пустой ввод не продолжает ход (ADR-0025).
+          if (!result && messages.size === 0 && answer && !signal.aborted) await turn(continueText(answer.verdict));
         }
       } catch (error) {
         // После итога с ошибкой SDK бросает и сам: итог уже всё сказал.
@@ -324,7 +349,7 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
   function start(request: RunRequest): void {
     // Отметка в файле до ответа 202: иначе перезапуск до первого события не заметит принятый запуск.
     record(request.runId, { type: "progress", text: "запуск принят" });
-    if (request.mode === "resume") state.sessionId = request.sessionId;
+    if (request.mode !== "start") state.sessionId = request.sessionId;
     const controller = new AbortController();
     current = controller;
 
@@ -337,7 +362,7 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
     };
     void (async () => {
       try {
-        const spentUsd = request.mode === "resume" ? spentBySession.get(request.sessionId) : 0;
+        const spentUsd = request.mode === "start" ? 0 : spentBySession.get(request.sessionId);
         await launch(request, emit, controller.signal, spentUsd);
         emit({ type: "error", message: "запуск закончился без итога" });
       } catch (error) {

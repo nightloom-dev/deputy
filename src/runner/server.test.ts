@@ -66,6 +66,7 @@ const rules = { apiPaths: [], schemaPaths: [], projectType: "хакатон" };
 const limits = { maxTurns: 10, maxBudgetUsd: 1 };
 const start = { runId: "r1", rules, limits, mode: "start", prompt: "добавь Redis" };
 const resume = { runId: "r1", rules, limits, mode: "resume", sessionId: "s1", toolUseId: "t1", verdict: { kind: "allow", reason: "" } };
+const onward = { runId: "r1", rules, limits, mode: "continue", sessionId: "s1" };
 const spent = { costUsd: 0.1, turns: 2 };
 const deferred: NewEvent = { type: "deferred", sessionId: "s1", toolUseId: "t1", tool: "Bash", input: {}, category: "dependency", ...spent };
 
@@ -288,6 +289,115 @@ async function finished(...args: Parameters<typeof segment>) {
   return { ...done, options: done.options(), last: done.events.at(-1)! };
 }
 
+const APPEND =
+  "Владелец сейчас не отвечает. Отказ хука — решение владельца: не повторяй вызов и не обходи запрет, сам выбери " +
+  "другой путь и доведи задачу до конца. Спрашивай только через AskUserQuestion, не заканчивай ход вопросом или " +
+  "списком вариантов";
+const CONTINUE =
+  "Работа прервалась из-за перезапуска машины. Проверь, что уже сделано, и продолжай задачу с места остановки";
+
+/** Первый query отдаёт поток first, второй — обычный ход с итогом. */
+function twoTurns(first: (options: Options) => AsyncIterable<SDKMessage>) {
+  const calls: { prompts: unknown[]; options: Options }[] = [];
+  const query: LaunchDeps["query"] = async function* ({ prompt, options }) {
+    const prompts: unknown[] = [];
+    if (typeof prompt === "string") prompts.push(prompt);
+    else for await (const item of prompt) prompts.push(item);
+    calls.push({ prompts, options });
+    yield { type: "system", subtype: "init", session_id: "s1" } as unknown as SDKMessage;
+    if (calls.length === 1) return yield* first(options);
+    yield { type: "assistant", message: { id: "m2", content: [{ type: "text", text: "продолжаю" }] } } as unknown as SDKMessage;
+    yield {
+      type: "result", subtype: "success", is_error: false, result: "готово", session_id: "s1", total_cost_usd: 0.5,
+      num_turns: 2,
+    } as unknown as SDKMessage;
+  };
+  return { query, calls };
+}
+
+async function* silence(): AsyncGenerator<SDKMessage> {
+  yield* [];
+}
+
+test("resume без сообщений и итога — второй query с текстом и тем же resume в том же отрезке", async () => {
+  const { query, calls } = twoTurns(silence);
+  const { events } = await finished(resume, {}, { query }, 0.2);
+  assert.deepEqual(calls.map((call) => call.prompts), [[], [CONTINUE]]);
+  assert.deepEqual(calls.map((call) => call.options.resume), ["s1", "s1"]);
+  assert.deepEqual(calls.map((call) => call.options.systemPrompt), Array(2).fill({ type: "preset", preset: "claude_code", append: APPEND }));
+  assert.deepEqual(events, [
+    { type: "started", sessionId: "s1" }, { type: "started", sessionId: "s1" }, { type: "progress", text: "продолжаю" },
+    { type: "done", result: "готово", costUsd: 0.3, turns: 2 },
+  ]);
+});
+
+test("текст продолжения: причина и ответ — у deny, hold, answer, у allow нет", async () => {
+  const cases = [
+    [{ kind: "allow", reason: "можно" }, CONTINUE],
+    [{ kind: "deny", reason: "без Redis" }, `${CONTINUE}.\nПрерванный вызов отклонён: без Redis`],
+    [{ kind: "hold", reason: "до утра" }, `${CONTINUE}.\nПрерванный вызов отклонён: до утра`],
+    [
+      { kind: "answer", reason: "по карточке", answers: { "База?": "Postgres", "Кэш?": ["Redis", "Memcached"] } },
+      `${CONTINUE}.\nОтвет на прерванный вопрос: База? — Postgres\nКэш? — Redis, Memcached\nпо карточке`,
+    ],
+  ] as const;
+  for (const [verdict, text] of cases) {
+    const { query, calls } = twoTurns(silence);
+    await finished({ ...resume, verdict }, {}, { query });
+    assert.deepEqual(calls[1]!.prompts, [text]);
+  }
+});
+
+test("второго query нет: хук забрал ответ, пришло сообщение, был /stop или ошибка", async () => {
+  const taken = twoTurns(async function* (options) {
+    yield* [];
+    const hooked = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm i redis" }, tool_use_id: "t1" };
+    await options.hooks!.PreToolUse![0]!.hooks[0]!(hooked as never, "t1", { signal: options.abortController!.signal });
+  });
+  await assert.rejects((await segment(resume, {}, { query: taken.query })).run, /без итога/);
+  const spoke = twoTurns(async function* () {
+    yield { type: "assistant", message: { id: "m1", content: [] } } as unknown as SDKMessage;
+  });
+  await assert.rejects((await segment(resume, {}, { query: spoke.query })).run, /без итога/);
+  const thrown = twoTurns(async function* () {
+    yield* [];
+    throw new Error("обрыв");
+  });
+  await assert.rejects((await segment(resume, {}, { query: thrown.query })).run, /обрыв/);
+  const failed = twoTurns(async function* () {
+    yield { type: "result", subtype: "error_during_execution", errors: ["сбой"] } as unknown as SDKMessage;
+  });
+  assert.equal((await finished(resume, {}, { query: failed.query })).last.type, "error");
+  // POST /stop во время пустого хода.
+  const stop = new AbortController();
+  const stopped = twoTurns(async function* () {
+    yield* [];
+    stop.abort();
+  });
+  const launch = makeLaunch({
+    query: stopped.query, classify, cwd: "/app",
+    context: (given) => ({ cwd: "/app", rules: given, tracked: new Set<string>(), readFile: () => null }),
+    drift: () => ({ changed: () => [], accept: () => {} }),
+  });
+  const events: NewEvent[] = [];
+  await launch(RunRequestSchema.parse(resume), (event) => events.push(event), stop.signal);
+  assert.equal(events.at(-1)!.type, "stopped");
+  for (const { calls } of [taken, spoke, thrown, failed, stopped]) assert.equal(calls.length, 1);
+});
+
+test("continue: один query с текстом и resume, расход — за вычетом прошлых отрезков", async () => {
+  const { prompts, options, last } = await finished(onward, {}, {}, 0.2);
+  assert.deepEqual(prompts, [CONTINUE]);
+  assert.equal(options.resume, "s1");
+  assert.equal(options.permissionMode, "bypassPermissions");
+  assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code", append: APPEND });
+  assert.equal((last as { costUsd: number }).costUsd, 0.3);
+
+  const silent = twoTurns(silence);
+  await assert.rejects((await segment(onward, {}, { query: silent.query })).run, /без итога/);
+  assert.equal(silent.calls.length, 1);
+});
+
 const decisionOf = (output: unknown) => (output as { permissionDecision?: string }).permissionDecision;
 
 test("запуск: параметры SPEC §6 все, лимиты из запроса", async () => {
@@ -299,7 +409,7 @@ test("запуск: параметры SPEC §6 все, лимиты из зап
   assert.equal(options.hooks!.PreToolUse![0]!.onFailure, "block");
   assert.deepEqual(options.disallowedTools, ["Agent"]);
   assert.deepEqual(options.settings, { disableAllHooks: false });
-  assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code" });
+  assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code", append: APPEND });
   assert.equal(options.maxTurns, 10);
   assert.equal(options.maxBudgetUsd, 1);
   assert.equal(options.resume, undefined);
@@ -428,7 +538,7 @@ test("сервис передаёт запуску расход прошлых �
     emit({ type: "started", sessionId: "s1" });
     emit({ type: "done", result: "ок", costUsd: 0.25, turns: 1 });
   };
-  for (const [index, request] of [start, resume, resume].entries()) {
+  for (const [index, request] of [start, resume, onward].entries()) {
     const server = await serve(t, path, launch);
     await server.post("/run", { ...request, runId: `r${index}` });
     assert.deepEqual(await server.state(), { status: "done", runId: `r${index}`, sessionId: "s1", lastSeq: 3 * (index + 1) });
