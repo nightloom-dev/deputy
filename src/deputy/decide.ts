@@ -1,15 +1,184 @@
-// Заглушка из SPEC §5: запрещает всё со словом redis. Её целиком заменяет задача модуля decide.
-import type { Decide } from "../contract.ts";
+// Правила решения (SPEC §8, contracts/decide.md): модель сопоставляет, код решает.
+import { ACTION_OPTION } from "../contract.ts";
+import type { Card, Category, Decision, DecisionInput, Judge, Judgement } from "../contract.ts";
 
-export const decide: Decide = async ({ tool, input }) => {
-  const denied = /redis/i.test(JSON.stringify(input) ?? "");
+const DAY_MS = 86_400_000;
+const EXPENSIVE: ReadonlySet<Category> = new Set(["service", "schema", "public_api", "delete"]);
+const CHECK_FIRST = "проверь первым";
+
+type Question = { question: string; options: { label: string }[] };
+/** Совпадение, прошедшее отбор: card есть, включена и с фразой владельца. */
+type Match = { card: Card; option: string; relation: "for" | "against" };
+type Choice = { option: string; checkFirst: boolean };
+
+const clean = (label: string) => label.replace(/\s*\(recommended\)/i, "").trim();
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+const day = (date: string) => Math.floor(Date.parse(date) / DAY_MS);
+
+function questionsOf(input: unknown): unknown[] {
+  return isObject(input) && Array.isArray(input.questions) ? input.questions : [];
+}
+
+function isQuestion(value: unknown): value is Question {
+  return (
+    isObject(value) &&
+    typeof value.question === "string" &&
+    Array.isArray(value.options) &&
+    value.options.length > 0 &&
+    value.options.every((option) => isObject(option) && typeof option.label === "string")
+  );
+}
+
+function weight(card: Card, projectType: string, now: Date): number {
+  const { recommended, chosen } = card;
+  const overruled =
+    recommended !== null &&
+    (chosen === null
+      ? card.rejected.map(clean).includes(clean(recommended))
+      : clean(chosen) !== clean(recommended));
+  return (
+    (overruled ? 2 : 1) *
+    (card.projectType === projectType ? 1.5 : 1) *
+    (day(now.toISOString()) - day(card.date) > 90 ? 0.5 : 1)
+  );
+}
+
+function validMatches(judged: Judgement, cards: Card[], options: string[]): Match[] {
+  const found = new Map<string, Match>();
+  for (const { cardId, option, relation } of judged.matches) {
+    const card = cards.find((c) => c.id === cardId);
+    if (!card?.active || card.why.trim() === "" || !options.includes(clean(option))) continue;
+    // повтор той же связи в ответе модели не добавляет веса
+    found.set(JSON.stringify([cardId, clean(option), relation]), { card, option: clean(option), relation });
+  }
+  return [...found.values()];
+}
+
+/** Правила 5–7. recommended — запасной вариант, если свежие карточки отвергли все. */
+function choose(options: string[], matches: Match[], sums: number[], recommended: string): Choice {
+  const best = Math.max(...sums);
+  const top = options.filter((_, i) => sums[i] === best);
+  if (best > 0) return { option: top[0]!, checkFirst: false };
+  if (sums.some((sum) => sum < 0)) return { option: top[0]!, checkFirst: top.length > 1 };
+
+  const newest = Math.max(...matches.map((m) => day(m.card.date)));
+  const fresh = matches.filter((m) => day(m.card.date) === newest);
+  const has = (option: string, relation: Match["relation"]) =>
+    fresh.some((m) => m.option === option && m.relation === relation);
+  const left = options.filter((option) => !has(option, "against"));
+  const option = left.find((o) => has(o, "for")) ?? left[0];
+  return option === undefined ? { option: recommended, checkFirst: true } : { option, checkFirst: false };
+}
+
+/** ID, дата и дословная фраза владельца; из ответа модели сюда ничего не попадает. */
+function refusal(matches: Match[]): { text: string; cardIds: string[] } {
+  const cards = [...new Set(matches.filter((m) => m.relation === "against").map((m) => m.card))];
+  const quotes = cards.map((card) => {
+    const date = card.date.slice(0, 10).split("-").reverse().join(".");
+    return `${card.id} (${date}) “${card.why}”`;
+  });
   return {
-    verdict: denied
-      ? { kind: "deny", reason: "Заглушка: Redis нельзя. Выбери другой путь" }
-      : { kind: "allow", reason: "Заглушка: можно" },
-    summary: `Вызов ${tool}`,
-    basis: "none",
-    cardIds: [],
-    needsOwner: false,
+    text: quotes.length > 0 ? `Владелец уже отказывался от этого: ${quotes.join(", ")}` : "",
+    cardIds: cards.map((card) => card.id),
   };
-};
+}
+
+/** A-50: модель не дала summary — собираем из инструмента и его входа, без description. */
+function ownSummary({ tool, input }: DecisionInput): string {
+  const fields = isObject(input) ? input : {};
+  const [first] = questionsOf(input);
+  const what = fields.command ?? fields.file_path ?? (isQuestion(first) ? first.question : undefined);
+  return typeof what === "string" ? `${tool}: ${what}` : tool;
+}
+
+function hold(summary: string, basis: "none" | "error", reason: string): Decision {
+  return { verdict: { kind: "hold", reason }, summary, basis, cardIds: [], needsOwner: true };
+}
+
+/** Чистые правила сверху вниз: ни сети, ни часов, ни базы. Вопрос на входе ровно один. */
+export function applyRules(input: DecisionInput, cards: Card[], judged: Judgement | null, now: Date): Decision {
+  const isAsk = input.category === "question";
+  const summary = judged?.summary ?? ownSummary(input);
+  const category = isAsk ? judged?.category : input.category;
+  if (category === "irreversible") {
+    return hold(summary, "none", "Действие необратимо: отложено до владельца. Продолжай без него");
+  }
+  const [question, ...extra] = isAsk ? questionsOf(input.input) : [];
+  if (judged === null || (isAsk && (extra.length > 0 || !isQuestion(question)))) {
+    return hold(summary, "error", "Решение не получено: отложено до владельца. Продолжай без этого шага");
+  }
+
+  const asked = isAsk ? (question as Question) : null;
+  const labels = asked ? asked.options.map((o) => o.label) : [ACTION_OPTION];
+  const options = labels.map(clean);
+  const marked = labels.findIndex((label) => clean(label) !== label.trim());
+  const recommended = options[Math.max(marked, 0)]!;
+  const matches = validMatches(judged, cards, options);
+
+  const answer = (option: string, reason: string): Decision["verdict"] => {
+    const label = labels[options.indexOf(option)]!;
+    return { kind: "answer", reason: `${reason}: ${label}`, answers: { [asked!.question]: label } };
+  };
+
+  if (matches.length === 0) {
+    const checkFirst = category !== undefined && EXPENSIVE.has(category);
+    const note = checkFirst ? `, ${CHECK_FIRST}` : "";
+    const verdict = asked
+      ? answer(recommended, `Похожих решений владельца нет, берём рекомендацию${note}`)
+      : { kind: "allow" as const, reason: `Похожих решений владельца нет: делай${note}` };
+    return { verdict, summary, basis: "none", cardIds: [], needsOwner: checkFirst };
+  }
+
+  const sums = options.map((option) =>
+    matches
+      .filter((m) => m.option === option)
+      .reduce((sum, m) => sum + (m.relation === "for" ? 1 : -1) * weight(m.card, input.projectType, now), 0),
+  );
+  const choice = choose(options, matches, sums, recommended);
+  const cardIds = [...new Set(matches.map((m) => m.card.id))];
+
+  if (asked) {
+    const refused = refusal(matches).text;
+    const lead = `${refused ? `${refused}. ` : ""}Ответ по решениям владельца`;
+    const verdict = answer(choice.option, choice.checkFirst ? `${lead}, ${CHECK_FIRST}` : lead);
+    return { verdict, summary, basis: "cards", cardIds, needsOwner: choice.checkFirst };
+  }
+  // у действия вариант один: отвергнут суммой или, при нуле, самой свежей карточкой (тогда choose берёт запасной)
+  if (sums[0]! < 0 || choice.checkFirst) {
+    const { text, cardIds: refusedIds } = refusal(matches);
+    const verdict = { kind: "deny" as const, reason: `${text}. Выбери другой путь` };
+    return { verdict, summary, basis: "cards", cardIds: refusedIds, needsOwner: false };
+  }
+  const verdict = { kind: "allow" as const, reason: "Владелец это уже выбирал: делай" };
+  return { verdict, summary, basis: "cards", cardIds, needsOwner: false };
+}
+
+/** Один Verdict на все вопросы вызова (A-23): хоть один hold — весь вызов hold. */
+function combine(decisions: Decision[]): Decision {
+  const held = decisions.filter((d) => d.verdict.kind === "hold");
+  const basis = (["error", "cards"] as const).find((b) => decisions.some((d) => d.basis === b)) ?? "none";
+  const reason = (held.length > 0 ? held : decisions).map((d) => d.verdict.reason).join("\n");
+  return {
+    verdict:
+      held.length > 0
+        ? { kind: "hold", reason }
+        : { kind: "answer", reason, answers: Object.assign({}, ...decisions.map((d) => d.verdict.answers)) },
+    summary: decisions.map((d) => d.summary).join("; "),
+    basis,
+    cardIds: [...new Set(decisions.flatMap((d) => d.cardIds))],
+    needsOwner: decisions.some((d) => d.needsOwner),
+  };
+}
+
+export function makeDecide(deps: { cards: () => Card[]; judge: Judge; now: () => Date }) {
+  const one = async (input: DecisionInput) => {
+    const cards = deps.cards();
+    const judged = await deps.judge(input, cards).catch(() => null); // сбой не превращается в разрешение
+    return applyRules(input, cards, judged, deps.now());
+  };
+  return async (input: DecisionInput): Promise<Decision> => {
+    const questions = input.category === "question" ? questionsOf(input.input) : [];
+    if (questions.length < 2) return one(input);
+    return combine(await Promise.all(questions.map((q) => one({ ...input, input: { questions: [q] } }))));
+  };
+}
