@@ -396,6 +396,9 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
   expect("команды рядом с [[ … ]] и подстановки в нём", "irreversible", [
     "[[ a && b ]] && git push", "[[ a || b ]]; git push", "[[ a && $(git push) ]]", "if [[ a && b ]] then git push; fi", "([[ a && b ]]); git push", "[[ a && b ]]\ngit push",
   ]);
+  expect("`[[` после перенаправления — не ключевое слово и `;` не глотает", "irreversible", [
+    ">/dev/null [[ ; git push", "2>&1 [[ ; git push", "<<<x [[ ; git push", "<<E [[ ; git push\nE", "time >x [[ && git push",
+  ]);
   expect("слова внутри [[ … ]] — не команды", null, ["[[ a && rm = src/app.ts ]]", "\\[[ a", "[[ a && b ]] || echo x"]);
   expect("delete: rm после $( … ) с fi esac", "delete", ["rm $(case a in a) if :; then :; fi esac) src/api/users.ts"]);
   expect("delete: команды веток и подстановки в образцах case", "delete", [
