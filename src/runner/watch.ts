@@ -276,11 +276,34 @@ function isProtected(word: string, dir: string, root: string): boolean {
 /** Удаляют файл; вторые ещё и уносят его или отбирают доступ (важно над защищённым). */
 const REMOVERS = ["rm", "shred", "unlink"];
 const CHANGERS = [...REMOVERS, "mv", "chmod", "chown"];
+const SHELL = /^(ba|z|da)?sh$/;
+/** `{}` или переменная, через которую команда получает найденное; `$HOME` и `$PWD` — известные папки. */
+const PLACEHOLDER = /\{\}|\$(?!\{?(HOME|PWD)\b)/;
+
+/** Вызов `find` и папка, откуда он запущен. */
+type Search = { args: string[]; dir: string };
+
+/** Текст после `-c` у оболочки. */
+function inlineScript(args: string[]): string | null {
+  const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
+  return flag < 0 ? null : (args[flag + 1] ?? "");
+}
+
+/** Кому команда отдаёт найденное: сама или те, что внутри `sh -c` берут его из параметров. */
+function applied(words: string[]): string[] {
+  const [program, args] = unwrap(words);
+  const script = SHELL.test(program) ? inlineScript(args) : null;
+  if (script === null) return [program];
+  return parse(script)
+    .filter((command) => command.words.some((word) => PLACEHOLDER.test(word)))
+    .flatMap((command) => applied(command.words));
+}
 
 /** Делает ли `find` с найденным одно из `programs`: `-delete` или `-exec` с любой обёрткой. */
 function findRuns(args: string[], programs: string[]): boolean {
   return args.includes("-delete") ||
-    args.some((arg, i) => /^-(exec|execdir|ok|okdir)$/.test(arg) && programs.includes(unwrap(args.slice(i + 1))[0]));
+    args.some((arg, i) => /^-(exec|execdir|ok|okdir)$/.test(arg) &&
+      applied(args.slice(i + 1)).some((program) => programs.includes(program)));
 }
 
 /** Стартовые папки `find`. */
@@ -564,6 +587,14 @@ function findsTracked(args: string[], dir: string, ctx: WatchContext): boolean {
   return starts.some((start) => hitsTracked(resolveTarget(dir, start), { ...ctx, tracked }));
 }
 
+/** Что `programs` делают с тем, что нашёл `find`: по конвейеру или через `$( … )`. */
+function consumed(programs: string[], { args, dir }: Search, ctx: WatchContext): Category | null {
+  if (programs.some((program) => CHANGERS.includes(program)) && hitsAbove("find", [...args, "-delete"], dir)) {
+    return "irreversible";
+  }
+  return programs.some((program) => REMOVERS.includes(program)) && findsTracked(args, dir, ctx) ? "delete" : null;
+}
+
 /** Куда перейдёт `cd`; цель, которую не вычислить, — осторожно считаем корнем проекта. */
 function changeDir(args: string[], dir: string, root: string): string {
   if (args.includes("-")) return root;
@@ -586,21 +617,23 @@ function moveDirs(program: string, args: string[], dirs: string[], root: string)
 
 /** Текст, который уходит оболочке на выполнение: `-c`, heredoc, here-string или `echo … |`. */
 function shellInput(args: string[], heredocs: string[], piped: Command | undefined): string[] {
-  const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
-  if (flag >= 0) return [args[flag + 1] ?? ""];
+  const script = inlineScript(args);
+  if (script !== null) return [script];
   if (!piped) return heredocs;
   const [program, text] = unwrap(piped.words);
   return program === "echo" || program === "printf" ? [...heredocs, positional(text).join(" ")] : heredocs;
 }
 
-function classifyScript(script: string, ctx: WatchContext, start: string): Category | null {
+/** `searches` — сюда складываются все `find` скрипта: их вывод может забрать внешняя команда. */
+function classifyScript(script: string, ctx: WatchContext, start: string, searches: Search[] = []): Category | null {
   const found: (Category | null)[] = [];
   let dirs = [start];
   let list = dirs; // папки в начале списка `a && b`: в них вернёт `&`
   const subshells: [string[], string[]][] = [];
-  const compounds: { dirs: string[]; list: string[]; isolated: boolean }[] = [];
+  // `feed` — `find`, чей вывод читает вся составная: `find … | while read f; do … done`.
+  const compounds: { dirs: string[]; list: string[]; isolated: boolean; feed: Search | null }[] = [];
   let previous: Command | undefined;
-  let feed: { args: string[]; dir: string } | null = null; // `find`, чей вывод идёт по конвейеру
+  let feed: Search | null = null; // `find`, чей вывод идёт по конвейеру
   for (const command of parse(script)) {
     const { words, redirects, heredocs, substitutions, open, close, op } = command;
     for (let i = 0; i < open; i++) subshells.push([dirs, list]);
@@ -610,7 +643,9 @@ function classifyScript(script: string, ctx: WatchContext, start: string): Categ
     const code = named ? words.slice(2) : words;
     const [program, args] = unwrap(code);
     const dir = dirs[0] ?? ctx.cwd;
-    for (const inner of substitutions) found.push(classifyScript(inner, ctx, dir));
+    const substituted: Search[] = [];
+    for (const inner of substitutions) found.push(classifyScript(inner, ctx, dir, substituted));
+    for (const search of substituted) found.push(consumed(applied(code), search, ctx));
     if ([...words, ...redirects].some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
     if (hitsAbove(program, args, dir)) found.push("irreversible");
     const targets = removed(program, args, dir);
@@ -619,15 +654,17 @@ function classifyScript(script: string, ctx: WatchContext, start: string): Categ
     if (!piped) feed = null;
     if (feed && code.some((word) => posix.basename(word) === "xargs")) {
       // `find … | xargs rm`: найденное получает программа после `xargs`.
-      if (CHANGERS.includes(program) && hitsAbove("find", [...feed.args, "-delete"], feed.dir)) {
-        found.push("irreversible");
-      }
-      if (REMOVERS.includes(program) && findsTracked(feed.args, feed.dir, ctx)) found.push("delete");
+      found.push(consumed(applied(code), feed, ctx));
     }
-    if (program === "find") feed = { args, dir };
+    const looped = compounds.findLast((compound) => compound.feed)?.feed;
+    if (looped && code.some((word) => PLACEHOLDER.test(word))) found.push(consumed(applied(code), looped, ctx));
+    if (program === "find") {
+      feed = { args, dir };
+      searches.push(feed);
+    }
     found.push(inspect(code));
 
-    if (/^(ba|z|da)?sh$/.test(program)) {
+    if (SHELL.test(program)) {
       for (const inner of shellInput(args, heredocs, piped)) found.push(classifyScript(inner, ctx, dir));
     } else if (program === "eval") found.push(classifyScript(args.join(" "), ctx, dir));
     else if (/^(python[\d.]*|node|ruby|perl)$/.test(program) &&
@@ -640,7 +677,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string): Categ
     for (const word of code) {
       if (OPENERS.has(word)) {
         grouped = true;
-        compounds.push({ dirs, list, isolated: !!piped || body });
+        compounds.push({ dirs, list, isolated: !!piped || body, feed: piped ? feed : null });
       } else if (CLOSERS.has(word)) {
         const before = compounds.pop();
         if (before && (before.isolated || op === "|" || op === "&")) ({ dirs, list } = before);
