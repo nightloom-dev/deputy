@@ -25,8 +25,8 @@ class LimitReached extends Error {}
 /** HTTP-клиент runner одного Sprite (contracts/runner.md). */
 export type Runner = {
   run: (request: RunRequest) => Promise<void>;
-  /** События после номера after; соединение держится, пока потребитель не выйдет из цикла. */
-  events: (after: number) => AsyncIterable<RunnerEvent>;
+  /** События после номера after; соединение держится, пока потребитель не выйдет из цикла или не сработает signal. */
+  events: (after: number, signal?: AbortSignal) => AsyncIterable<RunnerEvent>;
   state: () => Promise<RunnerState>;
   /** Прервать идущий ход: придёт stopped. */
   stop: () => Promise<void>;
@@ -43,7 +43,7 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
       });
       if (response.status !== 202) throw new Error(`runner: POST /run ответил ${response.status}`);
     },
-    events: async function* (after) {
+    events: async function* (after, signal) {
       const silent = new AbortController();
       /** Ждём только сеть: пока потребитель занят событием, тишина не считается. */
       const heard = async <T>(pending: Promise<T>) => {
@@ -54,7 +54,8 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
           clearTimeout(timer);
         }
       };
-      const response = await heard(fetcher(`${base}/events?after=${after}`, { signal: silent.signal }));
+      const aborts = signal ? AbortSignal.any([silent.signal, signal]) : silent.signal;
+      const response = await heard(fetcher(`${base}/events?after=${after}`, { signal: aborts }));
       if (!response.ok || !response.body) throw new Error(`runner: GET /events ответил ${response.status}`);
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       try {
@@ -129,7 +130,7 @@ export type NightDeps = {
 };
 
 /** Ночь в памяти: всё остальное берётся из базы, поэтому переживает перезапуск. */
-type Watch = { runId: string; runner: Runner; continued: boolean; turns?: number };
+type Watch = { runId: string; runner: Runner; continued: boolean; turns?: number; expired: AbortController };
 
 /** settled — дождаться конца всех начатых ночей. */
 export function makeNight(deps: NightDeps): Night & { settled: () => Promise<void> } {
@@ -195,18 +196,34 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
   }
 
   /**
+   * Номера событий на work только растут. Меньше прочитанного — файл потерян или откатан: новые события
+   * придут под уже прочитанными номерами, дочитать запуск нечем.
+   */
+  async function checkLog({ runId, runner }: Watch, state: RunnerState) {
+    const { lastSeq } = load(runId);
+    if (state.lastSeq >= lastSeq) return;
+    if (state.runId === runId && state.status === "running") await runner.stop().catch(() => {});
+    throw new Error(`work потерял события: у runner последний ${state.lastSeq}, прочитано ${lastSeq}`);
+  }
+
+  /**
    * Ходы прошлых отрезков. В базе их нет, поэтому после перезапуска считаются по событиям runner
    * до last_seq; дальше их прибавляет follow.
    */
-  async function countTurns({ runId, runner }: Watch) {
+  async function countTurns(night: Watch) {
+    const { runId, runner, expired } = night;
     const { lastSeq } = load(runId);
     if (!lastSeq) return 0;
     for (let attempt = 1; ; attempt++) {
+      // runner не отвечает — поток ниже оборвётся сам
+      const state = await runner.state().catch(() => null);
+      if (state) await checkLog(night, state);
       let turns = 0;
-      for await (const event of untilBroken(runner.events(0))) {
+      for await (const event of untilBroken(runner.events(0, expired.signal))) {
         if (event.runId === runId && event.seq <= lastSeq && "turns" in event) turns += event.turns;
         if (event.seq >= lastSeq) return turns;
       }
+      expired.signal.throwIfAborted();
       if (attempt === ATTEMPTS) throw new Error("ходы прошлых отрезков не посчитать: поток событий обрывается");
       await pause(backoff(attempt));
     }
@@ -236,14 +253,24 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     return { ...(await segment(night)), mode: "resume", sessionId, toolUseId, verdict };
   }
 
-  /** Время ночи вышло — прерываем идущий ход, и повторяем, пока ночь не кончится. Возвращает отмену. */
-  function watchClock({ runId, runner }: Watch) {
+  /**
+   * Время ночи вышло — прерываем идущий ход, и повторяем, пока ночь не кончится. Хода нет и с прошлой проверки
+   * ничего не прочитано — ждать нечего: обрываем чтение, запуск завершается по времени. Возвращает отмену.
+   */
+  function watchClock({ runId, runner, expired }: Watch) {
+    let idleSeq: number | undefined;
     let timer: NodeJS.Timeout;
     let over = false;
     const stop = async () => {
       const state = await runner.state();
       // чужой ход на том же Sprite не трогаем
-      if (state.runId === runId && state.status === "running") await runner.stop();
+      if (state.runId === runId && state.status === "running") {
+        idleSeq = undefined;
+        return runner.stop();
+      }
+      const { lastSeq } = load(runId);
+      if (idleSeq === lastSeq) expired.abort(new LimitReached("time"));
+      idleSeq = lastSeq;
     };
     const tick = (delay: number) => {
       timer = setTimeout(() => {
@@ -302,6 +329,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
 
   /** Сверка с /state после обрыва, сбоя или перезапуска: чего runner ждёт от deputy. */
   async function reconcile(night: Watch, state: RunnerState) {
+    await checkLog(night, state);
     const run = load(night.runId);
     const ours = state.runId === run.id;
     // есть непрочитанные события или ход идёт — достаточно читать дальше
@@ -335,7 +363,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
 
   /** Читает события до конца ночи, переподключаясь с последнего номера. */
   async function follow(night: Watch, lost: boolean) {
-    const { runId, runner } = night;
+    const { runId, runner, expired } = night;
     let failures = 0;
     for (;;) {
       // null — runner не отвечает: ждём и спрашиваем снова
@@ -344,7 +372,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
         if (state) await reconcile(night, state);
         if (state?.runId === runId && state.status === "running") failures = 0;
         // файл событий на work общий для всех ночей: чужие runId пропускаем
-        for await (const event of untilBroken(runner.events(load(runId).lastSeq))) {
+        for await (const event of untilBroken(runner.events(load(runId).lastSeq, expired.signal))) {
           if (event.runId !== runId) continue;
           let decisionId: string | undefined;
           // повтор уже обработанного события ничего не пишет и ответа не требует
@@ -364,6 +392,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
             await reconcile(night, after);
           }
         }
+        expired.signal.throwIfAborted();
       }
       if (++failures > ATTEMPTS) throw new Error("поток событий закрылся до конца ночи");
       await pause(backoff(failures));
@@ -378,7 +407,9 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     let stopClock: (() => void) | undefined;
     try {
       await hold();
-      const night: Watch = { runId, runner: deps.runner(load(runId).sprite), continued: false };
+      const night: Watch = {
+        runId, runner: deps.runner(load(runId).sprite), continued: false, expired: new AbortController(),
+      };
       // новый запуск: событий ещё нет, считать нечего
       if (!recovering) night.turns = 0;
       stopClock = watchClock(night);
