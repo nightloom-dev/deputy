@@ -117,13 +117,32 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
       return { hookSpecificOutput: { hookEventName: hook.hook_event_name, additionalContext: revertDemand(files) } };
     };
 
-    /** Итог отрезка: перед ним — что Claude так и не вернул. */
-    const finish = (event: Extract<NewEvent, { type: "deferred" | "done" | "stopped" }>) => {
+    let slipped = false; // за отрезок — не больше раза
+    /** Перед итогом отрезка: что Claude так и не вернул. */
+    const reportSlipped = () => {
+      if (slipped) return;
       // Прерванный разрешённый вызов до PostToolUse не дошёл.
       if (approved) tracker.accept();
       const files = tracker.changed();
-      if (files.length > 0) emit({ type: "slipped", files });
+      if (files.length === 0) return;
+      emit({ type: "slipped", files });
+      slipped = true;
+    };
+    const finish = (event: Extract<NewEvent, { type: "deferred" | "done" | "stopped" }>) => {
+      reportSlipped();
       emit(event);
+    };
+    /** Перед error: сбой самой сверки его не съедает и не подменяет. */
+    const reportSlippedSafely = () => {
+      try {
+        reportSlipped();
+      } catch (error) {
+        console.error(error);
+      }
+    };
+    const fail = (message: string) => {
+      reportSlippedSafely();
+      emit({ type: "error", message });
     };
 
     const controller = new AbortController();
@@ -152,41 +171,47 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
     };
 
     try {
-      const prompt = request.mode === "start" ? request.prompt : noPrompt();
-      for await (const message of query({ prompt, options })) {
-        if (message.type === "system" && message.subtype === "init") {
-          emit({ type: "started", sessionId: message.session_id });
-        } else if (message.type === "assistant") {
-          messages.add(message.message.id);
-          for (const block of message.message.content)
-            if (block.type === "text") emit({ type: "progress", text: block.text });
-        } else if (message.type === "result") result = message;
+      try {
+        const prompt = request.mode === "start" ? request.prompt : noPrompt();
+        for await (const message of query({ prompt, options })) {
+          if (message.type === "system" && message.subtype === "init") {
+            emit({ type: "started", sessionId: message.session_id });
+          } else if (message.type === "assistant") {
+            messages.add(message.message.id);
+            for (const block of message.message.content)
+              if (block.type === "text") emit({ type: "progress", text: block.text });
+          } else if (message.type === "result") result = message;
+        }
+      } catch (error) {
+        // После итога с ошибкой SDK бросает и сам: итог уже всё сказал.
+        if (!result && !signal.aborted) throw error;
+      } finally {
+        signal.removeEventListener("abort", abort);
       }
-    } catch (error) {
-      // После итога с ошибкой SDK бросает и сам: итог уже всё сказал.
-      if (!result && !signal.aborted) throw error;
-    } finally {
-      signal.removeEventListener("abort", abort);
-    }
 
-    // Итог продолженной сессии включает расход прошлых отрезков; если SDK начал счёт заново — он меньше.
-    const total = result?.total_cost_usd ?? 0;
-    const spent = { costUsd: total >= spentUsd ? total - spentUsd : total, turns: result?.num_turns ?? messages.size };
-    if (result?.subtype === "error_max_turns") finish({ type: "stopped", reason: "turns", ...spent });
-    else if (result?.subtype === "error_max_budget_usd") finish({ type: "stopped", reason: "budget", ...spent });
-    else if (signal.aborted && (result?.subtype !== "success" || result.deferred_tool_use))
-      finish({ type: "stopped", reason: "request", ...spent });
-    else if (!result) throw new Error("запуск закончился без итога");
-    else if (result.subtype !== "success") emit({ type: "error", message: result.errors.join("; ") || result.subtype });
-    else if (result.is_error || result.terminal_reason === "tool_deferred_unavailable")
-      emit({ type: "error", message: result.result || String(result.terminal_reason) });
-    else if (result.deferred_tool_use) {
-      const { id: toolUseId, name: tool, input } = result.deferred_tool_use;
-      // Ход кончился; до чекпоинта сессия должна лежать на диске.
-      await sync();
-      const category = deferred.get(toolUseId) ?? "other";
-      finish({ type: "deferred", sessionId: result.session_id, toolUseId, tool, input, category, ...spent });
-    } else finish({ type: "done", result: result.result, ...spent });
+      // Итог продолженной сессии включает расход прошлых отрезков; если SDK начал счёт заново — он меньше.
+      const total = result?.total_cost_usd ?? 0;
+      const spent = { costUsd: total >= spentUsd ? total - spentUsd : total, turns: result?.num_turns ?? messages.size };
+      if (result?.subtype === "error_max_turns") finish({ type: "stopped", reason: "turns", ...spent });
+      else if (result?.subtype === "error_max_budget_usd") finish({ type: "stopped", reason: "budget", ...spent });
+      else if (signal.aborted && (result?.subtype !== "success" || result.deferred_tool_use))
+        finish({ type: "stopped", reason: "request", ...spent });
+      else if (!result) throw new Error("запуск закончился без итога");
+      else if (result.subtype !== "success") fail(result.errors.join("; ") || result.subtype);
+      else if (result.is_error || result.terminal_reason === "tool_deferred_unavailable")
+        fail(result.result || String(result.terminal_reason));
+      else if (result.deferred_tool_use) {
+        const { id: toolUseId, name: tool, input } = result.deferred_tool_use;
+        // Ход кончился; до чекпоинта сессия должна лежать на диске.
+        await sync();
+        const category = deferred.get(toolUseId) ?? "other";
+        finish({ type: "deferred", sessionId: result.session_id, toolUseId, tool, input, category, ...spent });
+      } else finish({ type: "done", result: result.result, ...spent });
+    } catch (error) {
+      // error из исключения делает тот, кто звал launch.
+      reportSlippedSafely();
+      throw error;
+    }
   };
 }
 

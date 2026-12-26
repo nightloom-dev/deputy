@@ -216,7 +216,7 @@ test("итог не по схеме — событие error и статус err
 // --- запуск Claude на поддельном query
 
 type Call = { id: string; name: string; input: unknown };
-type Script = { calls?: Call[]; result?: Record<string, unknown>; fail?: Error; stop?: boolean };
+type Script = { calls?: Call[]; result?: Record<string, unknown>; fail?: Error; stop?: boolean; reject?: string };
 
 const bash = (id: string, command: string): Call => ({ id, name: "Bash", input: { command } });
 const question: Call = { id: "q1", name: "AskUserQuestion", input: { questions: [{ question: "База?" }] } };
@@ -274,6 +274,7 @@ async function segment(request: object, script: Script = {}, deps: Partial<Launc
     ...deps,
   });
   const emit = (event: NewEvent) => {
+    if (event.type === script.reject) throw new Error("событие не записалось");
     events.push(event);
     order.push(event.type);
   };
@@ -491,7 +492,7 @@ function gitProject(t: TestContext) {
   execFileSync("git", ["init", "-q"], { cwd });
   execFileSync("git", ["add", "-A"], { cwd });
 
-  return async (steps: Step[], request: object = start, result: object = {}) => {
+  return async (steps: Step[], request: object = start, result: object = {}, fail?: Error) => {
     const events: NewEvent[] = [];
     const demands: (string | undefined)[] = [];
     const query: LaunchDeps["query"] = async function* ({ options }) {
@@ -516,6 +517,7 @@ function gitProject(t: TestContext) {
         const after = early ?? (await hook(status === 0 ? "PostToolUse" : "PostToolUseFailure"));
         demands.push((after as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext);
       }
+      if (fail) throw fail;
       yield {
         type: "result", subtype: "success", is_error: false, result: "готово", session_id: "s1", total_cost_usd: 0,
         num_turns: 1, deferred_tool_use, ...result,
@@ -523,8 +525,10 @@ function gitProject(t: TestContext) {
     };
     const launch = makeProjectLaunch({ query, cwd, sync: async () => {} });
     const guarded = { ...rules, schemaPaths: ["migrations"] };
-    await launch(RunRequestSchema.parse({ ...request, rules: guarded }), (event) => events.push(event), new AbortController().signal);
-    return { events, demands, types: events.map((event) => event.type) };
+    const thrown: unknown = await launch(
+      RunRequestSchema.parse({ ...request, rules: guarded }), (event) => events.push(event), new AbortController().signal,
+    ).then(() => undefined, (error: unknown) => error);
+    return { events, demands, thrown, types: events.map((event) => event.type) };
   };
 }
 
@@ -579,6 +583,59 @@ test("AC-20: slipped уходит перед deferred и stopped", async (t) => 
   assert.deepEqual(paused.types, ["drift", "slipped", "deferred"]);
   const limited = await gitProject(t)([sneaky], start, { subtype: "error_max_turns", errors: [] });
   assert.deepEqual(limited.types, ["drift", "slipped", "stopped"]);
+});
+
+test("AC-20: итог SDK с ошибкой — drift, slipped, error; следующий отрезок о том же не сообщает", async (t) => {
+  for (const result of [{ subtype: "error_during_execution", errors: ["сбой"] }, { is_error: true, result: "сбой" },
+    { terminal_reason: "tool_deferred_unavailable", result: "сбой" }]) {
+    const run = gitProject(t);
+    const { events, types } = await run([sneaky], start, result);
+    assert.deepEqual(types, ["drift", "slipped", "error"]);
+    assert.deepEqual(events.slice(1), [{ type: "slipped", files: ["migrations/001.sql"] }, { type: "error", message: "сбой" }]);
+    assert.deepEqual((await run([{ id: "t4", command: "ls" }])).types, ["done"]);
+  }
+});
+
+test("AC-20: исключение из query — slipped уходит, исключение доходит до звавшего", async (t) => {
+  const run = gitProject(t);
+  const fail = new Error("обрыв");
+  const { types, thrown } = await run([sneaky], start, {}, fail);
+  assert.deepEqual(types, ["drift", "slipped"]); // error из исключения делает сервис
+  assert.equal(thrown, fail);
+  assert.deepEqual((await run([{ id: "t4", command: "ls" }])).types, ["done"]);
+});
+
+/** Сверка, которой есть о чём сообщить. */
+const dirty = (): LaunchDeps["drift"] => () => ({ changed: () => ["a.sql"], accept: () => {} });
+
+test("AC-20: конец потока без итога — slipped перед исключением", async () => {
+  const silent: LaunchDeps["query"] = async function* () {};
+  const { run, events } = await segment(start, {}, { query: silent, drift: dirty() });
+  await assert.rejects(run, /без итога/);
+  assert.deepEqual(events, [{ type: "slipped", files: ["a.sql"] }]);
+});
+
+test("AC-20: сбой сверки не съедает error и не меняет его текст", async (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  const broken: LaunchDeps["drift"] = () => ({
+    changed: () => {
+      throw new Error("git сломан");
+    },
+    accept: () => {},
+  });
+  const api = await finished(start, { result: { is_error: true, result: "API 529" } }, { drift: broken });
+  assert.deepEqual(api.last, { type: "error", message: "API 529" });
+  const cut: LaunchDeps["query"] = () => {
+    throw new Error("обрыв");
+  };
+  await assert.rejects((await segment(start, {}, { query: cut, drift: broken })).run, /обрыв/);
+  assert.equal(logged.mock.callCount(), 2);
+});
+
+test("AC-20: сбой после slipped не повторяет его", async () => {
+  const { run, events } = await segment(start, { reject: "done" }, { drift: dirty() });
+  await assert.rejects(run, /не записалось/);
+  assert.deepEqual(events.filter((event) => event.type === "slipped"), [{ type: "slipped", files: ["a.sql"] }]);
 });
 
 test("процесс: node src/runner/server.ts слушает порт и пишет в файл из окружения", async (t) => {
