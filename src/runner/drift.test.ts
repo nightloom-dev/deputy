@@ -154,3 +154,23 @@ test("AC-20: папка target внутри пути из таблицы и чу
   sh("echo x > src/api/target/route.ts && echo 'services: {}' > targets/compose.yaml");
   assert.deepEqual(drift.changed(), ["src/api/target/route.ts", "targets/compose.yaml"]);
 });
+
+test("AC-20: .gitignore не прячет новые зависимости в package.json и Cargo.toml", (t) => {
+  const { sh, drift } = repo(t);
+  sh("echo hidden/ >> .gitignore && mkdir -p hidden/js hidden/rs hidden/empty");
+  sh(`echo '{"dependencies":{"ioredis":"5"}}' > hidden/js/package.json`);
+  sh(`printf '[dependencies]\\nserde = "1"\\n' > hidden/rs/Cargo.toml`);
+  sh(`echo '{"type":"commonjs"}' > hidden/empty/package.json`);
+  assert.deepEqual(drift.changed(), ["hidden/js/package.json", "hidden/rs/Cargo.toml"]);
+});
+
+test("AC-20: игнорируемые манифесты в .venv, venv, vendor и target — не изменение, в путях из таблицы — изменение", (t) => {
+  const { sh, drift } = repo(t);
+  sh("printf '.venv\\nvenv\\nvendor\\ntarget\\n' >> .gitignore");
+  sh("mkdir -p .venv/lib/x venv/x vendor/x target/package/demo src/api/vendor");
+  sh(`for d in .venv/lib/x venv/x vendor/x; do echo '{"dependencies":{"a":"1"}}' > $d/package.json; done`);
+  sh(`printf '[dependencies]\\nserde = "1"\\n' > target/package/demo/Cargo.toml`);
+  assert.deepEqual(drift.changed(), []);
+  sh(`echo '{"dependencies":{"a":"1"}}' > src/api/vendor/package.json`);
+  assert.deepEqual(drift.changed(), ["src/api/vendor/package.json"]);
+});
