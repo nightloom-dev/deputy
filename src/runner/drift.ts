@@ -12,12 +12,12 @@ const NPM_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "op
   "bundleDependencies", "bundledDependencies"];
 const CARGO_SECTION = /(^|\.)(dev-|build-)?dependencies(\.|$)/;
 
+/** `./migrations/` → `migrations`; корень проекта → `.`. */
+const clean = (root: string) => root.replace(/^\.\//, "").replace(/\/+$/, "") || ".";
+
 /** Путь лежит в одной из папок (или сам назван) из списка. */
 function under(path: string, roots: string[]): boolean {
-  return roots.some((root) => {
-    const clean = root.replace(/^\.\//, "").replace(/\/+$/, "");
-    return clean === "" || clean === "." || path === clean || path.startsWith(`${clean}/`);
-  });
+  return roots.map(clean).some((root) => root === "." || path === root || path.startsWith(`${root}/`));
 }
 
 function npmDependencies(text: string): string {
@@ -72,8 +72,20 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
     }
   };
 
-  /** Файлы под git (удаление любого — решение) и новые файлы из таблицы, кроме игнорируемых. */
-  const present = () => [...listed("--cached"), ...listed("--others", "--exclude-standard").filter(inTable)];
+  // Где `.gitignore` не действует: Claude дописывает его сам. Манифестов здесь нет — их полно в чужих папках зависимостей.
+  const unhideable = [
+    ...[...rules.schemaPaths, ...rules.apiPaths].map((root) => `:(literal)${clean(root)}`),
+    ":(glob)**/docker-compose*",
+    ":(glob)**/compose*.yml",
+    ":(glob)**/compose*.yaml",
+  ];
+  const ignored = () =>
+    listed("--others", "--ignored", "--exclude-standard", "--", ...unhideable)
+      .filter((path) => inTable(path) && !/(^|\/)__pycache__\//.test(path));
+
+  /** Файлы под git (удаление любого — решение) и новые файлы из таблицы. */
+  const present = () =>
+    [...listed("--cached"), ...listed("--others", "--exclude-standard").filter(inTable), ...ignored()];
 
   /** Разрешённое состояние: только существующие файлы. */
   const allowed = new Map<string, string>();
