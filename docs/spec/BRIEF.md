@@ -44,8 +44,7 @@ Sprite (SPEC §1). Он:
 
 TypeScript на Node 24, `.ts` запускается напрямую, без сборки. Зависимостей три: `@anthropic-ai/claude-agent-sdk`,
 `@anthropic-ai/sdk`, `zod`. HTTP — `node:http`, база — `node:sqlite`, тесты — `node:test` рядом с файлом, страницы —
-обычный HTML с сервера. Шаблон проекта настроен иначе (vitest, `tests/`, `src/contracts/`): перенастройка — **первая
-задача M0**, список в ADR-0004.
+обычный HTML с сервера. Проверки настроены под это по ADR-0004, контракт — `src/contract.ts` (ADR-0015).
 
 ## Приоритеты
 

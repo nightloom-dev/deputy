@@ -34,4 +34,10 @@ jobs:
           tar -xzf /tmp/gitleaks.tgz -C ~/.local/bin gitleaks
       - name: Playwright browsers (only if e2e specs exist)
         run: if ls e2e/*.spec.ts >/dev/null 2>&1; then npx playwright install --with-deps chromium; fi
+      - name: Postgres для тестов demo-app (ADR-0016)
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createuser --superuser "$USER"
+          createdb demo
+          echo "DATABASE_URL=postgresql:///demo?host=/var/run/postgresql" >> "$GITHUB_ENV"
       - run: scripts/verify

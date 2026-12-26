@@ -16,7 +16,7 @@
 
 ## Зависит от
 
-Node 24 и Postgres. Клиент Postgres — новая зависимость: сначала ADR (A-19).
+Node 24 и Postgres. Клиент Postgres — `pg`, тесты — `demo-app/test/*.test.ts` (ADR-0016).
 
 ## Заметки для воркера
 

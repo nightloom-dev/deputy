@@ -6,12 +6,14 @@ eslint ADR-0002
 @eslint/js ADR-0002
 typescript-eslint ADR-0002
 dependency-cruiser ADR-0002
-vitest ADR-0002
 @playwright/test ADR-0002
 jscpd ADR-0002
 knip ADR-0002
 # Приложение: ровно три зависимости (SPEC §3). @modelcontextprotocol/sdk Agent SDK требует сам: если npm впишет его в
-# package.json, нужна строка и здесь. Строку vitest лид убирает вместе с пакетом (ADR-0004).
+# package.json, нужна строка и здесь.
 @anthropic-ai/claude-agent-sdk ADR-0003
 @anthropic-ai/sdk ADR-0003
 zod ADR-0003
+# Клиент Postgres: только demo-app/ и его тесты
+pg ADR-0016
+@types/pg ADR-0016

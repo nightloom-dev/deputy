@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default [
-  { ignores: ['node_modules/', 'dist/', '.longhaul/', '.claude/', 'test-results/', 'playwright-report/'] },
+  { ignores: ['node_modules/', 'dist/', '.longhaul/', '.claude/', 'test-results/', 'playwright-report/', 'eval/tasks/'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

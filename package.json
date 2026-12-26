@@ -5,20 +5,29 @@
   "scripts": {
     "build": "tsc --noEmit",
     "lint": "eslint .",
-    "arch": "depcruise src --config .dependency-cruiser.cjs",
-    "test": "vitest run --passWithNoTests",
+    "arch": "depcruise src tools eval --config .dependency-cruiser.cjs",
+    "test": "node --test \"src/**/*.test.ts\" \"tools/**/*.test.ts\" \"eval/*.test.ts\" \"eval/tasks/*/check.test.ts\" \"demo-app/test/*.test.ts\"",
     "e2e": "playwright test"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
     "dependency-cruiser": "^18.9.1",
     "eslint": "^10.17.0",
     "jscpd": "^5.4.4",
     "knip": "^6.58.0",
+    "pg": "^8.23.1",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.77.0",
-    "vitest": "^5.1.2"
+    "typescript-eslint": "^8.77.0"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.358",
+    "@anthropic-ai/sdk": "^1.25.0",
+    "zod": "^4.6.7"
   }
 }

@@ -3,13 +3,15 @@
 Поставщик `sprites`. Потребитель: `night`. SPEC §7: три функции.
 
 ~~~ts
-checkpoint(sprite, id)
-fork(sprite, checkpointId, name)
-destroy(sprite)
+type Sprites = {
+  checkpoint: (sprite: string, id: string) => Promise<void>;
+  fork: (sprite: string, checkpointId: string, name: string) => Promise<void>;
+  destroy: (sprite: string) => Promise<void>;
+};
 ~~~
 
-Возвращают промис. `checkpoint` и `fork` после пяти неудачных повторов отклоняют его с кодом причины: `night` пишет её в
-отчёт. Типы и способ вызова — после проверки №3 (A-3).
+После пяти неудачных повторов промис отклоняется, `message` — причина: `night` пишет её в `checkpoint_error`. Способ
+вызова платформы — после проверки №3 (A-3).
 
 ## Правила (SPEC §7)
 
