@@ -13,6 +13,7 @@ import type { Db } from "./db.ts";
 const AWAKE_MINUTES = 15;
 const RENEW_MS = 10 * 60_000;
 const SILENCE_MS = 60_000; // runner шлёт пустую строку каждые 15 с (contracts/runner.md): четыре пропущены — соединения нет
+const REQUEST_TIMEOUT_MS = 30_000; // POST /run и GET /state: ответ целиком, вместе с телом
 const LEASE_TIMEOUT_MS = 30_000; // зависшая команда не должна держать очередь вызовов
 const ATTEMPTS = 8; // подряд без толку: с паузами это около двух минут
 const backoff = (attempt: number) => Math.min(1000 * 2 ** (attempt - 1), 30_000);
@@ -34,15 +35,22 @@ export type Runner = {
 
 export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runner {
   const base = `http://runner--${sprite}.sprite.internal`;
+  /** Запрос с коротким ответом: при полуоткрытом соединении не ждём дефолтного таймаута fetch. */
+  async function ask<T>(method: string, path: string, init: RequestInit, read: (response: Response) => T | Promise<T>) {
+    const late = new AbortController();
+    const reason = new Error(`runner: ${method} ${path} не ответил`);
+    const timer = setTimeout(() => late.abort(reason), REQUEST_TIMEOUT_MS);
+    try {
+      return await read(await fetcher(`${base}${path}`, { ...init, method, signal: late.signal }));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   return {
-    run: async (request) => {
-      const response = await fetcher(`${base}/run`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(request),
-      });
-      if (response.status !== 202) throw new Error(`runner: POST /run ответил ${response.status}`);
-    },
+    run: (request) =>
+      ask("POST", "/run", { headers: { "content-type": "application/json" }, body: JSON.stringify(request) }, (response) => {
+        if (response.status !== 202) throw new Error(`runner: POST /run ответил ${response.status}`);
+      }),
     events: async function* (after, signal) {
       const silent = new AbortController();
       /** Ждём только сеть: пока потребитель занят событием, тишина не считается. */
@@ -72,11 +80,11 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
         await reader.cancel().catch(() => {}); // после обрыва поток уже с ошибкой
       }
     },
-    state: async () => {
-      const response = await fetcher(`${base}/state`);
-      if (!response.ok) throw new Error(`runner: GET /state ответил ${response.status}`);
-      return RunnerStateSchema.parse(await response.json());
-    },
+    state: () =>
+      ask("GET", "/state", {}, async (response) => {
+        if (!response.ok) throw new Error(`runner: GET /state ответил ${response.status}`);
+        return RunnerStateSchema.parse(await response.json());
+      }),
     stop: async () => {
       const response = await fetcher(`${base}/stop`, { method: "POST" });
       if (response.status !== 202) throw new Error(`runner: POST /stop ответил ${response.status}`);
