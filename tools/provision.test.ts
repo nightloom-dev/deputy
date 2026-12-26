@@ -185,35 +185,45 @@ test("код, не доехавший до перезапуска сервиса
   assert.equal(count(resumed.state.changes, "sprites services restart -o test-org work runner"), 1);
 });
 
-test("results.json из корня едет вместе с кодом и меняет контрольную сумму", async () => {
-  // Свой корень репо: настоящий трогать нельзя.
-  const root = await mkdtemp(join(tmpdir(), "provision-root-"));
-  dirs.push(root);
-  await mkdir(join(root, "tools"));
-  await mkdir(join(root, "src"));
-  await copyFile(script, join(root, "tools", "provision.sh"));
-  for (const name of ["package.json", "package-lock.json", "src/a.ts"]) await writeFile(join(root, name), "{}");
-  const run = await stand(join(root, "tools", "provision.sh"));
+for (const name of ["results.json", "translations.json"]) {
+  test(`${name} из корня едет вместе с кодом и меняет контрольную сумму`, async () => {
+    // Свой корень репо: настоящий трогать нельзя.
+    const root = await mkdtemp(join(tmpdir(), "provision-root-"));
+    dirs.push(root);
+    await mkdir(join(root, "tools"));
+    await mkdir(join(root, "src"));
+    await copyFile(script, join(root, "tools", "provision.sh"));
+    for (const name of ["package.json", "package-lock.json", "src/a.ts"]) await writeFile(join(root, name), "{}");
+    const run = await stand(join(root, "tools", "provision.sh"));
 
-  const bare = await run();
-  assert.equal(bare.code, 0, bare.output);
-  assert.ok(!(await run.pushed("deputy")).includes("results.json"));
+    const bare = await run();
+    assert.equal(bare.code, 0, bare.output);
+    assert.ok(!(await run.pushed("deputy")).includes(name));
 
-  await writeFile(join(root, "results.json"), '{"runs":[]}');
-  const added = await run();
-  assert.equal(added.code, 0, added.output);
-  assert.equal(count(added.state.changes, "sprites file push -o test-org -s deputy"), 1);
-  assert.ok((await run.pushed("deputy")).includes("results.json"));
-  // Старый файл на Sprite убирается до распаковки.
-  const unpack = added.state.changes.find((line) => line.includes("-s deputy") && line.includes("tar --no-same-owner")) ?? "";
-  assert.match(unpack, /rm -rf [^\n]*"\$1\/results\.json"[\s\S]*tar --no-same-owner/);
+    await writeFile(join(root, name), '{"runs":[]}');
+    const added = await run();
+    assert.equal(added.code, 0, added.output);
+    assert.equal(count(added.state.changes, "sprites file push -o test-org -s deputy"), 1);
+    assert.ok((await run.pushed("deputy")).includes(name));
+    // Старый файл на Sprite убирается до распаковки.
+    const unpack = added.state.changes.find((line) => line.includes("-s deputy") && line.includes("tar --no-same-owner")) ?? "";
+    assert.match(unpack, new RegExp(`rm -rf [^\\n]*"\\$1/${name}"[\\s\\S]*tar --no-same-owner`));
 
-  const repeated = await run();
-  assert.equal(count(repeated.state.changes, "sprites file push"), 0);
+    const repeated = await run();
+    assert.equal(count(repeated.state.changes, "sprites file push"), 0);
 
-  await writeFile(join(root, "results.json"), '{"runs":[1]}');
-  assert.equal(count((await run()).state.changes, "sprites file push -o test-org -s deputy"), 1);
-});
+    await writeFile(join(root, name), '{"runs":[1]}');
+    assert.equal(count((await run()).state.changes, "sprites file push -o test-org -s deputy"), 1);
+
+    // Файла в корне больше нет: копия на Sprite удаляется и новая не едет.
+    await rm(join(root, name));
+    const removed = await run();
+    assert.equal(removed.code, 0, removed.output);
+    assert.ok(!(await run.pushed("deputy")).includes(name));
+    const cleanup = removed.state.changes.find((line) => line.includes("-s deputy") && line.includes("tar --no-same-owner")) ?? "";
+    assert.ok(cleanup.includes(`"$1/${name}"`), cleanup);
+  });
+}
 
 test("ключи из окружения не попадают ни в вывод, ни в вызовы fly", async () => {
   const run = await stand();

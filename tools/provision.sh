@@ -21,6 +21,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BASE_URL="http://sprite.internal/v1/gateway/$CLAUDE_PROVIDER/$CLAUDE_CONNECTION_ID"
 APP=/opt/deputy
 RUN_AS=deputyd # не root: иначе Claude Code может отказать в bypassPermissions (A-9)
+# Данные публичной страницы из корня репо: едут с кодом, если есть (ADR-0018, ADR-0021).
+PAGE_DATA=(results.json translations.json)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -120,7 +122,10 @@ ensure_runtime() {
 
 pack_code() {
   local -a files=(package.json package-lock.json src)
-  if [[ -f $ROOT/results.json ]]; then files+=(results.json); fi # таблица для публичной страницы (ADR-0018)
+  local data
+  for data in "${PAGE_DATA[@]}"; do
+    if [[ -f $ROOT/$data ]]; then files+=("$data"); fi
+  done
   CODE_SUM=$(cd "$ROOT" && find "${files[@]}" -type f | LC_ALL=C sort |
     while IFS= read -r file; do echo "$file $(cksum <"$file")"; done | cksum | tr ' ' '-')
   COPYFILE_DISABLE=1 tar -C "$ROOT" -czf "$TMP/code.tgz" "${files[@]}"
@@ -134,12 +139,13 @@ read_code_sum() {
 
 # shellcheck disable=SC2016
 push_code() {
-  local name=$1
+  local name=$1 stale
+  stale=$(printf ' "$1/%s"' "${PAGE_DATA[@]}")
   say "код в $name:$APP: копирую"
   fly sprites file push -o "$FLY_ORG" -s "$name" "$TMP/code.tgz" /tmp/deputy-code.tgz
   remote "$name" '
     sudo mkdir -p "$1/data"
-    sudo rm -rf "$1/src" "$1/node_modules" "$1/results.json"
+    sudo rm -rf "$1/src" "$1/node_modules"'"$stale"'
     sudo tar --no-same-owner -xzf /tmp/deputy-code.tgz -C "$1"
     cd "$1"
     sudo /usr/bin/npm ci --omit=dev --no-audit --no-fund
