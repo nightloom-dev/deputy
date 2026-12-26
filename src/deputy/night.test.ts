@@ -374,7 +374,7 @@ test("GET /events: пустые строки держат соединение, 
   await rejected;
 });
 
-test("POST /run и GET /state: без ответа или без конца тела рвутся через 30 с", async (t) => {
+test("POST /run, POST /stop и GET /state: без ответа или без конца тела рвутся через 30 с", async (t) => {
   let heard = () => {};
   let half = false; // заголовки и начало тела есть, конца нет
   const server = createServer((_, res) => {
@@ -388,6 +388,7 @@ test("POST /run и GET /state: без ответа или без конца те
   };
   const cases: [() => Promise<unknown>, boolean, RegExp][] = [
     [() => runner.run(request), false, /POST \/run не ответил/],
+    [() => runner.stop(), false, /POST \/stop не ответил/],
     [() => runner.state(), false, /GET \/state не ответил/],
     [() => runner.state(), true, /GET \/state не ответил/],
   ];
