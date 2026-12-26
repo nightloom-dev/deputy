@@ -187,17 +187,27 @@ const WRAPPERS: Record<string, string[]> = {
   npx: ["-p", "--package"], bunx: [],
 };
 
-/**
- * Слитная группа xargs со значением следующим словом (`-0n 1`): его флаг стоит последним. Раньше в группе
- * такой же флаг или `-i`, `-e`, `-l` забрали бы остаток группы себе.
- */
-const XARGS_CLUSTER = /^-[^-InPLdEasiel]*[InPLdEas]$/;
+/** Буквы, чьё значение бывает только слитным: остаток группы они забирают, а следующее слово — нет. */
+const ATTACHED_ONLY: Record<string, string> = { xargs: "iel" };
 
-/** Отбрасывает ведущие флаги вместе с их значениями. */
-function skipFlags(args: string[], withValue: string[], cluster?: RegExp): string[] {
+/**
+ * Слитная группа обёртки со значением следующим словом (`-Eu root`, `-0n 1`): первый в ней флаг, берущий
+ * значение, стоит последним. Иначе остаток группы — уже его значение.
+ */
+function endsWithFlag(group: string, withValue: string[], attachedOnly: string): boolean {
+  if (!/^-[^-]/.test(group)) return false;
+  const letters = [...group.slice(1)];
+  const at = letters.findIndex((letter) => withValue.includes(`-${letter}`) || attachedOnly.includes(letter));
+  return at === letters.length - 1 && withValue.includes(`-${letters[at]}`);
+}
+
+/** Отбрасывает ведущие флаги вместе с их значениями; `attachedOnly` задан там, где флаги пишут слитно. */
+function skipFlags(args: string[], withValue: string[], attachedOnly?: string): string[] {
   let i = 0;
   while (i < args.length && args[i]!.startsWith("-")) {
-    i += withValue.includes(args[i]!) || cluster?.test(args[i]!) ? 2 : 1;
+    const takesNext = withValue.includes(args[i]!) ||
+      (attachedOnly !== undefined && endsWithFlag(args[i]!, withValue, attachedOnly));
+    i += takesNext ? 2 : 1;
   }
   return args.slice(i);
 }
@@ -223,7 +233,7 @@ function unwrap(words: string[]): [string, string[], string[]] {
     const name = posix.basename(first).replace(/(?<=.)@.*$/, ""); // `npx prisma@5`
     if (KEYWORDS.has(first) || /^\w+\+?=/.test(first)) rest = rest.slice(1);
     else if (Object.hasOwn(WRAPPERS, name)) {
-      rest = skipFlags(rest.slice(1), WRAPPERS[name]!, name === "xargs" ? XARGS_CLUSTER : undefined);
+      rest = skipFlags(rest.slice(1), WRAPPERS[name]!, ATTACHED_ONLY[name] ?? "");
       if (name === "timeout") rest = rest.slice(1); // длительность
     } else if (/^python[\d.]*$/.test(name) && rest[1] === "-m") rest = rest.slice(2);
     else {
