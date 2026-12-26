@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { ACTION_OPTION, type Card, type EvalResults, type Night, type RunRequest } from "../contract.ts";
 import { openDb } from "./db.ts";
 import { loadResults, modeTotals } from "./pages/results.ts";
+import { loadTranslations, type Translations } from "./pages/translations.ts";
 import { listen } from "./server.ts";
 
 // Только то, что важно этим тестам: id (из него и source) и тексты.
@@ -41,9 +42,9 @@ const addRun = (db: ReturnType<typeof openDb>, id: string, task: string) =>
     limits: { maxTurns: 1, maxBudgetUsd: 1, maxHours: 1 },
   });
 
-async function start(t: TestContext, videoUrl?: string, results?: EvalResults) {
+async function start(t: TestContext, videoUrl?: string, results?: EvalResults, translations?: Translations) {
   const db = openDb(":memory:");
-  const servers = listen({ db, night, videoUrl, results }, { admin: 0, http: 0 });
+  const servers = listen({ db, night, videoUrl, results, translations }, { admin: 0, http: 0 });
   const url = async (server: Server) => {
     if (!server.listening) await once(server, "listening");
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -285,6 +286,82 @@ test("открытая ночь: секреты вырезаны, карточк
   assert.doesNotMatch(body, /<form|<button/);
 });
 
+const nightWithRussian = (db: ReturnType<typeof openDb>) => {
+  db.addCards([card("d-0001", { why: "лишний сервис" }), card("d-0002", { why: "не процитирована" })]);
+  addRun(db, "r1", "задача ночи");
+  db.createDecision({
+    id: "d1", runId: "r1", category: "question", tool: "AskUserQuestion",
+    input: { questions: [{ question: "Какую <очередь> взять?", options: [{ label: "Postgres" }] }] },
+  });
+  db.recordResult("d1", {
+    summary: "Выбор очереди", verdict: { kind: "deny", reason: "Владелец против: password=hunter2" },
+    cardIds: ["d-0001"],
+  });
+  db.setDecisionStatus("d1", "decided");
+  db.createDecision({ id: "d2", runId: "r1", category: "other", tool: "Bash", input: { command: "ls" } });
+  db.recordResult("d2", { summary: "List files", verdict: { kind: "allow", reason: "no cards" } });
+  db.setDecisionStatus("d2", "decided");
+  db.updateRun("r1", { public: true });
+};
+
+test("открытая ночь: перевод стоит под оригиналом, секрет из него вырезан", async (t) => {
+  const token = `ghp_${"a1B2".repeat(8)}`;
+  const { db, pub } = await start(t, undefined, undefined, {
+    "Выбор очереди": "Picking a queue",
+    "Какую <очередь> взять?": "Which <queue>?",
+    "Владелец против: password=[секрет]": `Owner objects ${token}`,
+    "лишний сервис": "one service too many",
+    "List files": "not for English originals",
+  });
+  nightWithRussian(db);
+  const body = await (await fetch(`${pub}/runs/r1`)).text();
+  assert.match(body, /Выбор очереди<\/h3>\s*<p lang="en">Picking a queue<\/p>/);
+  assert.match(body, /Какую &lt;очередь&gt; взять\?<\/pre>\s*<p lang="en">Which &lt;queue&gt;\?<\/p>/);
+  assert.match(body, /password=\[секрет\]<\/p>\s*<p lang="en">Owner objects \[секрет\]<\/p>/);
+  assert.match(body, /“лишний сервис”<\/blockquote>\s*<p lang="en">one service too many<\/p>/);
+  assert.ok(!body.includes(token));
+  assert.doesNotMatch(body, /not for English originals/);
+});
+
+test("без перевода или с пустым — только оригинал", async (t) => {
+  const { db, pub } = await start(t, undefined, undefined, { "Выбор очереди": "" });
+  nightWithRussian(db);
+  const body = await (await fetch(`${pub}/runs/r1`)).text();
+  assert.match(body, /Выбор очереди/);
+  assert.doesNotMatch(body, /<p lang="en">/);
+});
+
+test("GET /runs/:id/translations.json: прежние переводы и пустые строки ночи; на публичном порту — 404", async (t) => {
+  const { db, admin, pub } = await start(t, undefined, undefined, { "из прошлой ночи": "old", "лишний сервис": "extra" });
+  nightWithRussian(db);
+  const res = await fetch(`${admin}/runs/r1/translations.json`);
+  assert.match(res.headers.get("content-type") ?? "", /^application\/json/);
+  assert.deepEqual(await res.json(), {
+    "из прошлой ночи": "old",
+    "лишний сервис": "extra",
+    "Выбор очереди": "",
+    "Какую <очередь> взять?": "",
+    "Владелец против: password=[секрет]": "",
+  });
+  assert.equal((await fetch(`${admin}/runs/r2/translations.json`)).status, 404);
+  assert.equal((await fetch(`${pub}/runs/r1/translations.json`)).status, 404);
+  assert.match(await (await fetch(`${admin}/runs/r1`)).text(), /href="\/runs\/r1\/translations\.json"/);
+});
+
+test("translations.json: нет файла — тихо пусто, битый — пусто и запись в лог", (t) => {
+  const log = t.mock.method(console, "error", () => {});
+  const file = join(mkdtempSync(join(tmpdir(), "translations-")), "translations.json");
+  assert.deepEqual(loadTranslations(file), {});
+  assert.equal(log.mock.callCount(), 0);
+  for (const broken of ["{", '{"строка":1}', '["строка"]']) {
+    writeFileSync(file, broken);
+    assert.deepEqual(loadTranslations(file), {});
+  }
+  assert.equal(log.mock.callCount(), 3);
+  writeFileSync(file, '{"строка":"line"}');
+  assert.deepEqual(loadTranslations(file), { "строка": "line" });
+});
+
 type EvalRun = EvalResults["runs"][number];
 const evalRun = (mode: EvalRun["mode"], repeat: number, over: Partial<EvalRun> = {}): EvalRun => ({
   task: "t", mode, repeat, violations: [], extraDenies: 0, solved: true, costUsd: 1, seconds: 10, ...over,
@@ -413,8 +490,10 @@ test("процесс: POST /runs доходит до runner, запрет воз
   mkdirSync(dirname(dbPath));
   const resultsPath = join(dirname(dbPath), "results.json");
   writeFileSync(resultsPath, JSON.stringify({ runs: [evalRun("plain", 1)] }));
+  const translationsPath = join(dirname(dbPath), "translations.json");
+  writeFileSync(translationsPath, '{"строка":"line"}');
   const { admin, pub } = await startProcess(t, {
-    DEPUTY_RESULTS: resultsPath, DEPUTY_VIDEO_URL: "https://example.com/v",
+    DEPUTY_TRANSLATIONS: translationsPath, DEPUTY_RESULTS: resultsPath, DEPUTY_VIDEO_URL: "https://example.com/v",
     DEPUTY_DB: dbPath, DEPUTY_RUNNER_URL: runner, ANTHROPIC_BASE_URL: model, ANTHROPIC_API_KEY: "sprites",
     DEPUTY_MODEL: "claude-fake", DEPUTY_WORK_SPRITE: "work-test",
   });
@@ -433,6 +512,8 @@ test("процесс: POST /runs доходит до runner, запрет воз
 
   const resume = await answered.promise;
   assert.equal(started.headers.get("location"), `/runs/${resume.runId}`);
+  const file = await (await fetch(`${admin}/runs/${resume.runId}/translations.json`)).json();
+  assert.equal((file as Translations)["строка"], "line");
   assert.deepEqual(requests[0], {
     mode: "start", runId: resume.runId, prompt: "сделай очередь писем",
     rules: { apiPaths: ["src/api"], schemaPaths: ["migrations", "db"], projectType: "хакатон" },
@@ -463,7 +544,11 @@ test("процесс: незаконченная ночь из файла баз
   addRun(db, "r1", "задача");
   db.close();
 
-  await startProcess(t, { DEPUTY_DB: dbPath, DEPUTY_RUNNER_URL: runner, ANTHROPIC_API_KEY: "sprites" });
+  const broken = join(dirname(dbPath), "translations.json");
+  writeFileSync(broken, "{"); // битый файл переводов не роняет старт
+  await startProcess(t, {
+    DEPUTY_DB: dbPath, DEPUTY_RUNNER_URL: runner, ANTHROPIC_API_KEY: "sprites", DEPUTY_TRANSLATIONS: broken,
+  });
   assert.equal(await asked.promise, "/state");
 });
 
