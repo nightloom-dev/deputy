@@ -579,6 +579,11 @@ test("различает порт и пароль перед ' в адресе, 
     "x='http://h:80'&&'a@b'",
     "urls = ['http://h:80',admin@x]",
     "urls = ['http://h:port','@scope']",
+    "a='http://h:${PORT}')||'a@b'",
+    "urls = ['http://h:${PORT}',admin@x]",
+    "urls = ['http://h:$PORT',admin@x]",
+    "x='http://h:80'||mail=='a@b'",
+    "<a href='http://h:80'>me@x.com's page</a>",
   ];
   // Почту вырезает своё правило, адрес и порт остаются.
   for (const text of kept) assert.equal(redact(text), text.replace('me@x.com', '[почта]'), text);
@@ -587,6 +592,15 @@ test("различает порт и пароль перед ' в адресе, 
     ["'postgres://u:pa',ss@db'", "'postgres://u:[секрет]@db'"],
     ["'postgres://u:pa')ss@db'", "'postgres://u:[секрет]@db'"],
     ["'postgres://u:1234'ss@db'", "'postgres://u:[секрет]@db'"],
+    ["'postgres://u:2024'.x@db'", "'postgres://u:[секрет]@db'"],
+    ...[...'<>&|.:=%'].map((sign): [string, string] => [
+      `'postgres://u:7'${sign}x@db:5432/app'`,
+      "'postgres://u:[секрет]@db:5432/app'",
+    ]),
+    ["'postgres://u:$abc'.x@db'", "'postgres://u:[секрет]@db'"],
+    ["'postgres://u:$Pa'=ss@db:5432/app'", "'postgres://u:[секрет]@db:5432/app'"],
+    ["'postgres://u:${a}'&x@db'", "'postgres://u:[секрет]@db'"],
+    ["'postgres://u:$abc'+x@db'", "'postgres://u:[секрет]@db'"],
   ];
   for (const [text, expected] of cut) assert.equal(redact(text), expected, text);
 });
@@ -612,7 +626,7 @@ test('вырезает Bearer из заголовка, записанного п
 
 test('много заголовков и адресов подряд не подвешивают', () => {
   const started = performance.now();
-  for (const unit of ['authorization"', 'authorization",\\n', "'a://b:'", "a://b:'", ':\\/\\/', '\\']) {
+  for (const unit of ['authorization"', 'authorization",\\n', "'a://b:'", "a://b:'", "'a://b:1'.@", "'a://b:${", ':\\/\\/', '\\']) {
     redact(unit.repeat(100_000 / unit.length));
     redact(`authorization"${unit.repeat(100_000 / unit.length)}`);
   }
