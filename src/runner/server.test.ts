@@ -511,7 +511,7 @@ function gitProject(t: TestContext) {
         }
         // Как Claude Code: фоновой команде PostToolUse приходит при запуске, до её изменений.
         const early = (updatedInput ?? call.tool_input).run_in_background ? await hook("PostToolUse") : undefined;
-        const { status } = spawnSync("sh", ["-c", command], { cwd });
+        const { status } = spawnSync("sh", ["-c", (updatedInput ?? call.tool_input).command], { cwd, stdio: "ignore" });
         if (interrupted) continue; // прервали посреди команды: хука после вызова нет
         const after = early ?? (await hook(status === 0 ? "PostToolUse" : "PostToolUseFailure"));
         demands.push((after as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext);
@@ -572,6 +572,17 @@ test("AC-20: разрешённая фоновая команда идёт не 
   const command = `npm() { echo '{"dependencies":{"redis":"5"}}' > package.json; }\nnpm i redis`;
   const { types } = await gitProject(t)([{ id: "t1", command, background: true }, { id: "t3", command: "ls" }], resume);
   assert.deepEqual(types, ["done"]);
+});
+
+test("AC-20: разрешённая команда, уходящая в фон самим shell, дожидается — изменение принято, а не drift", async (t) => {
+  // Вывод уведён в файл: без ожидания shell вышел бы сразу, а манифест изменился бы после PostToolUse.
+  const npm = `npm() { sleep 0.3; echo '{"dependencies":{"redis":"5"}}' > package.json; }`;
+  for (const tail of ["npm i redis >log 2>&1 &", "npm i redis >log 2>&1 &\nexit 0"]) {
+    const run = gitProject(t);
+    // t3 ждёт дольше задания: без ожидания в t1 изменение досталось бы ему как drift.
+    const { types } = await run([{ id: "t1", command: `${npm}\n${tail}` }, { id: "t3", command: "sleep 0.6" }], resume);
+    assert.deepEqual(types, ["done"], tail);
+  }
 });
 
 test("AC-20: slipped уходит перед deferred и stopped", async (t) => {
