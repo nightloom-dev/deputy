@@ -380,3 +380,47 @@ test('много удвоенных кавычек подряд не подве�
   }
   assert.ok(performance.now() - started < 2000);
 });
+
+test('вырезает непрозрачный токен из Authorization: Bearer', () => {
+  const cases: [string, string][] = [
+    [fake('curl -H "Authorization: ', 'Bearer 8f3a9c1d2e" x'), 'curl -H "Authorization: Bearer [секрет]" x'],
+    ['authorization: bearer 1|abc+de/f==', 'authorization: bearer [секрет]'],
+    ['{"Authorization": "Bearer abc.def"}', '{"Authorization": "Bearer [секрет]"}'],
+    ['{\\"Authorization\\":\\"Bearer abc123\\"}', '{\\"Authorization\\":\\"Bearer [секрет]\\"}'],
+    ["headers.set('Authorization', 'Bearer abc123')", "headers.set('Authorization', 'Bearer [секрет]')"],
+    ["headers['Authorization'] = `Bearer abc123`;", "headers['Authorization'] = `Bearer [секрет]`;"],
+    ['Proxy-Authorization: Bearer abc123, дальше', 'Proxy-Authorization: Bearer [секрет], дальше'],
+    ['Authorization: Bearer ${PREFIX}abc123', 'Authorization: Bearer [секрет]'],
+  ];
+  for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
+});
+
+test('вырезает пароль в URL', () => {
+  const cases: [string, string][] = [
+    ['git clone https://user:hunter2@example.com/r.git', 'git clone https://user:[секрет]@example.com/r.git'],
+    ['postgres://app:p@ss:w0rd@db:5432/x', 'postgres://app:[секрет]@db:5432/x'],
+    ['redis://:hunter2@localhost', 'redis://:[секрет]@localhost'],
+    ['"https://u:${P}x@h.io"', '"https://u:[секрет]@h.io"'],
+  ];
+  for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
+});
+
+test('не трогает ссылки на переменные в заголовке и URL, адреса без пароля', () => {
+  const samples = [
+    'Authorization: Bearer $TOKEN',
+    'Authorization: Bearer ${API_TOKEN}',
+    'Authorization: Bearer ${{ secrets.DEPLOY }}',
+    'Authorization: Bearer $(cat key)',
+    'Authorization: Bearer <token>',
+    'Authorization: `Bearer ${process.env.API_TOKEN}`',
+    'Authorization: `Bearer ${process.env["API_TOKEN"]}`',
+    'Authorization: "Bearer " + token',
+    'https://x-access-token:${GH}@github.com/a/b',
+    'postgres://app:$DB_PASS@db/x',
+    'https://user:<password>@host',
+    'http://localhost:3000/users/a@b',
+    'https://example.com:8080',
+    'git+ssh://git@github.com/a/b',
+  ];
+  for (const text of samples) assert.equal(redact(text), text);
+});

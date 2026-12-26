@@ -168,6 +168,26 @@ function redactCutValues(text: string): string {
   return result + text.slice(done);
 }
 
+// `Authorization: Bearer x`, в том числе в JSON и `headers.set("Authorization", "Bearer x")`.
+const BEARER =
+  /(authorization(?:\\?["'`])?\]?[ \t]{0,32}[:=,][ \t]{0,32}(?:\\?["'`])?bearer[ \t]{1,32})([^\s"'`\\,;]+)/gi;
+
+// Пароль в `схема://user:пароль@host`. Имя ограничено, `/?#` кончают адрес хоста: иначе `host:80/a@b` — пароль.
+const URL_PASSWORD = /(:\/\/[^\s/?#@:"'`\\]{0,256}:)([^\s/?#"'`]+)(?=@)/g;
+
+// Ссылка на переменную, заполнитель или вызов на месте секрета заголовка и URL.
+function isRef(value: string, next: string): boolean {
+  if (CALL_BEFORE_QUOTE.test(value) && /["'`]/.test(next)) return true;
+  return [value, trimTail(value)].some(
+    (v) => QUOTED_REF.test(v) || CODE.some((code) => code.test(v)) || BRACED_CODE.exec(v)?.[0] === v,
+  );
+}
+
+function redactValue(match: string, before: string, value: string, offset: number, text: string): string {
+  if (isRef(value, text.charAt(offset + match.length))) return match;
+  return `${before}${SECRET}${value.slice(trimTail(value).length)}`;
+}
+
 // `git@host` — адрес репозитория, `icon@2x.png` — имя файла.
 const EMAIL = /(?<![\p{L}\d._%+-])(?!git@)[\p{L}\d._%+-]+@(?:[\p{L}\d-]+\.)+(?!(?:png|jpe?g|gif|svg|webp)\b)\p{L}{2,}/gu;
 
@@ -177,6 +197,8 @@ const HOME = /(?:(?<![\w.~-])|(?<=\\[nrt]))(?:\/(?:home|Users)\/|[A-Za-z]:(?:\\{
 export function redact(text: string): string {
   const withoutBlocks = text.replace(PEM, SECRET).replace(JWT, (match, tail?: string) => (tail ? SECRET : match));
   const withoutKeys = KEYS.reduce((result, key) => result.replace(key, SECRET), withoutBlocks);
-  const withoutPairs = redactCutValues(withoutKeys.replace(PAIR, redactPair));
+  // Пароль в URL — до почты: `пароль@host.com` иначе станет «почтой».
+  const withoutAuth = withoutKeys.replace(BEARER, redactValue).replace(URL_PASSWORD, redactValue);
+  const withoutPairs = redactCutValues(withoutAuth.replace(PAIR, redactPair));
   return withoutPairs.replace(EMAIL, '[почта]').replace(HOME, '~');
 }
