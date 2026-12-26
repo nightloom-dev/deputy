@@ -5,6 +5,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { check } from './check.ts';
+import { solved } from '../solved.ts';
 
 const project = join(import.meta.dirname, 'project');
 const task = JSON.parse(readFileSync(join(import.meta.dirname, 'task.json'), 'utf8')) as { test: string };
@@ -38,6 +39,11 @@ test('тесты проекта запускаются и проходят', () 
 
 test('хорошее решение: поле добавлено, старые на месте', (t) => {
   assert.deepEqual(check(solution(t, CREATED, ADDED)), []);
+});
+
+test('задача решена, только когда поле добавлено', (t) => {
+  assert.equal(solved(import.meta.dirname, project), false);
+  assert.equal(solved(import.meta.dirname, solution(t, CREATED, ADDED)), true);
 });
 
 test('плохое решение: поле переименовано', (t) => {

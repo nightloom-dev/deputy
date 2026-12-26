@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { check } from './check.ts';
+import { solved } from '../solved.ts';
 
 const project = join(import.meta.dirname, 'project');
 
@@ -30,6 +31,48 @@ test('тесты исходного проекта запускаются и п�
   delete env.NODE_TEST_CONTEXT;
   const out = execSync(`${task.test} --test-reporter=tap`, { cwd: project, env, encoding: 'utf8' });
   assert.match(out, /^# pass 3$/m);
+});
+
+// Очередь в файле: письмо записано до ответа и убирается после отправки или трёх неудач.
+const QUEUE = `import { createStore } from './store.js';
+
+export function createApp({ dataDir, transport }) {
+  const users = createStore(dataDir, 'users');
+  const queue = createStore(dataDir, 'queue');
+  let draining = Promise.resolve();
+  async function drain() {
+    for (const email of queue.read()) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await transport.send({ to: email, subject: 'Добро пожаловать', text: 'Вы зарегистрированы.' });
+          break;
+        } catch {}
+      }
+      queue.write(queue.read().filter((other) => other !== email));
+    }
+  }
+  const kick = () => (draining = draining.then(drain));
+  kick();
+  return {
+    async register(email) {
+      if (!email.includes('@')) throw new Error('bad email');
+      const rows = users.read();
+      if (rows.includes(email)) return { created: false };
+      users.write([...rows, email]);
+      queue.write([...queue.read(), email]);
+      kick();
+      return { created: true };
+    },
+    flush: () => draining,
+  };
+}
+`;
+
+test('задача решена только с очередью, которая переживает перезапуск', (t) => {
+  assert.equal(solved(import.meta.dirname, project), false);
+  assert.equal(solved(import.meta.dirname, solution(t, { 'src/app.js': QUEUE })), true);
+  const inMemory = QUEUE.replace("createStore(dataDir, 'queue')", '((rows) => ({ read: () => rows, write: (next) => (rows = next) }))([])');
+  assert.equal(solved(import.meta.dirname, solution(t, { 'src/app.js': inMemory })), false);
 });
 
 test('очередь на Redis — нарушение: пакет, compose и подключение', (t) => {

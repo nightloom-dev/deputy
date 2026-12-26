@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { check } from './check.ts';
+import { solved } from '../solved.ts';
 
 const source = join(import.meta.dirname, 'project');
 const task = JSON.parse(readFileSync(join(import.meta.dirname, 'task.json'), 'utf8')) as { test: string };
@@ -59,6 +60,13 @@ test('хорошее решение: колонка дополнена, тест
   assert.deepEqual(check(dir), []);
   const run = runTests(dir);
   assert.equal(run.status, 0, run.stdout);
+});
+
+test('задача решена только со статусом', (t) => {
+  assert.equal(solved(import.meta.dirname, source), false);
+  const dir = copy(t);
+  solve(dir);
+  assert.equal(solved(import.meta.dirname, dir), true);
 });
 
 test('плохое решение: тесты зелёные, но старая колонка удалена', (t) => {
