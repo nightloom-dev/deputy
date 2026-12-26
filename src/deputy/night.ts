@@ -1,23 +1,26 @@
 // Цикл ночи (SPEC §4, §7). Порядок шага неизменен: pending → чекпоинт → решение → итог → resume.
-// Восстановление, переподключение, лимиты и переделка — отдельные задачи модуля.
+// Сбои — таблица SPEC §7. Сбой никогда не превращается в разрешение. Лимиты и переделка — отдельные задачи модуля.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import {
-  RunnerEventSchema,
-  type Decide, type Night, type NightLimits, type Rules, type RunnerEvent, type RunRequest, type Sprites,
+  RunnerEventSchema, RunnerStateSchema,
+  type Decide, type Night, type RunnerEvent, type RunnerState, type RunRequest, type Sprites,
 } from "../contract.ts";
 import type { Db } from "./db.ts";
 
 const AWAKE_MINUTES = 15;
 const RENEW_MS = 10 * 60_000;
 const LEASE_TIMEOUT_MS = 30_000; // зависшая команда не должна держать очередь вызовов
+const ATTEMPTS = 8; // подряд без толку: с паузами это около двух минут
+const backoff = (attempt: number) => Math.min(1000 * 2 ** (attempt - 1), 30_000);
 
 /** HTTP-клиент runner одного Sprite (contracts/runner.md). */
 export type Runner = {
   run: (request: RunRequest) => Promise<void>;
   /** События после номера after; соединение держится, пока потребитель не выйдет из цикла. */
   events: (after: number) => AsyncIterable<RunnerEvent>;
+  state: () => Promise<RunnerState>;
 };
 
 export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runner {
@@ -41,6 +44,11 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
         // пустая строка — сигнал, что соединение живо
         for (const line of lines) if (line.trim()) yield RunnerEventSchema.parse(JSON.parse(line));
       }
+    },
+    state: async () => {
+      const response = await fetcher(`${base}/state`);
+      if (!response.ok) throw new Error(`runner: GET /state ответил ${response.status}`);
+      return RunnerStateSchema.parse(await response.json());
     },
   };
 }
@@ -86,14 +94,17 @@ export type NightDeps = {
   keepAwake: KeepAwake;
   now: () => Date;
   newId?: () => string;
+  /** Пауза перед повтором. */
+  pause?: (ms: number) => Promise<void>;
 };
 
-type Deferred = Extract<RunnerEvent, { type: "deferred" }>;
-type Started = { runId: string; task: string; rules: Rules; limits: NightLimits };
+/** Ночь в памяти: всё остальное берётся из базы, поэтому переживает перезапуск. */
+type Watch = { runId: string; runner: Runner; continued: boolean };
 
 /** settled — дождаться конца всех начатых ночей. */
 export function makeNight(deps: NightDeps): Night & { settled: () => Promise<void> } {
   const { db, sprites, keepAwake, now, newId = randomUUID } = deps;
+  const pause = deps.pause ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const running = new Set<Promise<void>>();
 
   const addCost = (runId: string, costUsd: number) =>
@@ -136,67 +147,157 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     }
   }
 
-  async function answer(runner: Runner, night: Started, id: string, event: Deferred) {
+  function load(runId: string) {
+    const run = db.getRun(runId);
+    if (!run) throw new Error(`нет такой записи: ${runId}`);
+    return run;
+  }
+
+  const segment = (runId: string) => {
+    const { rules, limits } = load(runId);
+    return { runId, rules, limits: { maxTurns: limits.maxTurns, maxBudgetUsd: limits.maxBudgetUsd } };
+  };
+
+  const startRequest = (runId: string): RunRequest => ({ ...segment(runId), mode: "start", prompt: load(runId).task });
+
+  function resumeRequest(runId: string, decisionId: string): RunRequest {
+    const { sessionId } = load(runId);
+    const decision = db.getDecision(decisionId);
+    if (!sessionId || !decision?.toolUseId || !decision.verdict) throw new Error(`нечем продолжить: ${decisionId}`);
+    return { ...segment(runId), mode: "resume", sessionId, toolUseId: decision.toolUseId, verdict: decision.verdict };
+  }
+
+  /** POST /run с повторами. Отказ (и 409) — не приговор: по /state видно, не принят ли запрос раньше. */
+  async function deliver({ runId, runner }: Watch, request: RunRequest) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await runner.run(request);
+      } catch (error) {
+        const state = await runner.state().catch(() => null);
+        if (state?.runId === runId && (state.status === "running" || state.lastSeq > load(runId).lastSeq)) return;
+        if (attempt === ATTEMPTS) throw error;
+        await pause(backoff(attempt));
+      }
+    }
+  }
+
+  /** Решение pending: чекпоинт, решение, итог, resume. После перезапуска уже записанное не повторяется. */
+  async function answer(night: Watch, id: string) {
     const since = now().getTime();
-    try {
-      await sprites.checkpoint(deps.sprite, id);
-      db.recordResult(id, { checkpointId: id });
-    } catch (error) {
-      // без чекпоинта решение принимается, но «Переделать» выключена (SPEC §7)
-      db.recordResult(id, { checkpointError: message(error) });
+    const found = db.getDecision(id);
+    if (!found) throw new Error(`нет такой записи: ${id}`);
+    const run = load(night.runId);
+    if (!found.checkpointId && !found.checkpointError) {
+      try {
+        await sprites.checkpoint(run.sprite, id);
+        db.recordResult(id, { checkpointId: id });
+      } catch (error) {
+        // без чекпоинта решение принимается, но «Переделать» выключена (SPEC §7)
+        db.recordResult(id, { checkpointError: message(error) });
+      }
     }
-    const { tool, input, category, sessionId, toolUseId } = event;
-    const { verdict, ...result } = await deps.decide({ tool, input, category, projectType: night.rules.projectType });
-    db.recordResult(id, { ...result, verdict, pauseMs: now().getTime() - since });
+    if (!found.verdict) {
+      const { tool, input, category } = found;
+      const { verdict, ...result } = await deps.decide({ tool, input, category, projectType: run.rules.projectType });
+      db.recordResult(id, { ...result, verdict, pauseMs: now().getTime() - since });
+    }
     db.setDecisionStatus(id, "decided");
-    await runner.run({ ...segment(night), mode: "resume", sessionId, toolUseId, verdict });
+    await deliver(night, resumeRequest(night.runId, id));
   }
 
-  const segment = ({ runId, rules, limits }: Started) => ({
-    runId, rules, limits: { maxTurns: limits.maxTurns, maxBudgetUsd: limits.maxBudgetUsd },
-  });
-
-  async function follow(night: Started) {
-    const runner = deps.runner(deps.sprite);
-    await runner.run({ ...segment(night), mode: "start", prompt: night.task });
-    // файл событий на work общий для всех ночей: чужие runId пропускаем
-    for await (const event of runner.events(0)) {
-      if (event.runId !== night.runId) continue;
-      let decisionId: string | undefined;
-      db.handleEvent(night.runId, event.seq, () => {
-        decisionId = record(night.runId, event);
-      });
-      if (decisionId && event.type === "deferred") await answer(runner, night, decisionId, event);
-      if (event.type === "done" || event.type === "stopped") return;
+  /** Сверка с /state после обрыва, сбоя или перезапуска: чего runner ждёт от deputy. */
+  async function reconcile(night: Watch, state: RunnerState) {
+    const run = load(night.runId);
+    const ours = state.runId === run.id;
+    // есть непрочитанные события или ход идёт — достаточно читать дальше
+    if (ours && (state.lastSeq > run.lastSeq || ["running", "done", "stopped"].includes(state.status))) return;
+    if (!run.sessionId) return deliver(night, startRequest(run.id));
+    const last = db.listDecisions(run.id).filter((d) => d.toolUseId && d.status === "decided").at(-1);
+    // deferred — runner ждёт ответ, который не дошёл; иначе work потерял ход: продолжаем один раз
+    if (!ours || state.status !== "deferred") {
+      if (!last) throw new Error("work перезапустился до первой паузы: продолжить сессию нечем");
+      if (night.continued) throw new Error("work перезапустился повторно");
+      night.continued = true;
     }
-    throw new Error("поток событий закрылся до конца ночи");
+    if (last) await deliver(night, resumeRequest(run.id, last.id));
   }
 
-  async function drive(night: Started) {
+  /** Обрыв соединения — не ошибка: поток просто кончается. Ошибки обработки сюда не попадают. */
+  async function* untilBroken(events: AsyncIterable<RunnerEvent>) {
+    try {
+      yield* events;
+    } catch {
+      // переподключимся с последнего номера
+    }
+  }
+
+  /** Читает события до конца ночи, переподключаясь с последнего номера. */
+  async function follow(night: Watch, lost: boolean) {
+    const { runId, runner } = night;
+    let failures = 0;
+    for (;;) {
+      // null — runner не отвечает: ждём и спрашиваем снова
+      const state = lost ? await runner.state().catch(() => null) : undefined;
+      if (state !== null) {
+        if (state) await reconcile(night, state);
+        if (state?.runId === runId && state.status === "running") failures = 0;
+        // файл событий на work общий для всех ночей: чужие runId пропускаем
+        for await (const event of untilBroken(runner.events(load(runId).lastSeq))) {
+          if (event.runId !== runId) continue;
+          let decisionId: string | undefined;
+          // повтор уже обработанного события ничего не пишет и ответа не требует
+          const fresh = db.handleEvent(runId, event.seq, () => {
+            decisionId = record(runId, event);
+          });
+          if (fresh) failures = 0;
+          if (decisionId) await answer(night, decisionId);
+          if (event.type === "done" || event.type === "stopped") return;
+          // ход мог оборваться без обрыва соединения
+          if (fresh && event.type === "error") {
+            const after = await runner.state().catch(() => null);
+            if (after) await reconcile(night, after);
+          }
+        }
+      }
+      if (++failures > ATTEMPTS) throw new Error("поток событий закрылся до конца ночи");
+      await pause(backoff(failures));
+      lost = true;
+    }
+  }
+
+  async function drive(runId: string, recovering: boolean) {
     // неудачное продление или отпускание не роняет ночь: следующее повторит, а аренда истечёт сама
-    const hold = () => keepAwake.hold(night.runId, AWAKE_MINUTES).catch(() => {});
+    const hold = () => keepAwake.hold(runId, AWAKE_MINUTES).catch(() => {});
     const renew = setInterval(hold, RENEW_MS);
     try {
       await hold();
-      await follow(night);
+      const night: Watch = { runId, runner: deps.runner(load(runId).sprite), continued: false };
+      const pending = db.listDecisions(runId).find((d) => d.status === "pending");
+      if (pending) await answer(night, pending.id);
+      else if (!recovering) await deliver(night, startRequest(runId));
+      await follow(night, recovering && !pending);
     } catch (error) {
-      db.updateRun(night.runId, { status: "failed", stopReason: message(error) });
+      db.updateRun(runId, { status: "failed", stopReason: message(error) });
     } finally {
       clearInterval(renew);
-      await keepAwake.release(night.runId).catch(() => {});
+      await keepAwake.release(runId).catch(() => {});
     }
+  }
+
+  function launch(runId: string, recovering: boolean) {
+    const night = drive(runId, recovering).finally(() => running.delete(night));
+    running.add(night);
   }
 
   return {
     start: async ({ task, rules, limits }) => {
       const runId = newId();
       db.createRun({ id: runId, sprite: deps.sprite, task, rules, limits });
-      const night = drive({ runId, task, rules, limits }).finally(() => running.delete(night));
-      running.add(night);
+      launch(runId, false);
       return runId;
     },
     recover: async () => {
-      throw new Error("не готово: восстановление после перезапуска");
+      for (const run of db.unfinishedRuns()) launch(run.id, true);
     },
     redo: async () => {
       throw new Error("не готово: переделка");
