@@ -1,18 +1,139 @@
-// HTTP-сервис runner на work: маршруты SPEC §6 и файл событий (docs/architecture/contracts/runner.md).
-// Сам запуск Claude приходит аргументом.
+// HTTP-сервис runner на work: маршруты SPEC §6 и файл событий (docs/architecture/contracts/runner.md) — и один
+// отрезок запуска Claude (makeLaunch): query из Agent SDK приходит аргументом, его же зовёт eval без HTTP.
+import type { HookCallback, Options, SDKMessage, SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname } from "node:path";
-import { RunnerEventSchema, RunRequestSchema, type RunnerEvent, type RunnerState, type RunRequest } from "../contract.ts";
+import { promisify } from "node:util";
+import { RunnerEventSchema, RunRequestSchema } from "../contract.ts";
+import type { Category, Classify, Rules, RunnerEvent, RunnerState, RunRequest, WatchContext } from "../contract.ts";
 
 type WithoutStamp<E> = E extends unknown ? Omit<E, "seq" | "ts" | "runId"> : never;
 /** Событие без номера, времени и ID запуска: их ставит сервер. */
 export type NewEvent = WithoutStamp<RunnerEvent>;
 /**
  * Один отрезок: до события deferred, done, stopped или error. signal прерывает ход (POST /stop),
- * тогда запуск сам отдаёт stopped с расходом.
+ * тогда запуск сам отдаёт stopped с расходом. spentUsd — сколько сессия потратила на прошлых отрезках.
  */
-export type Launch = (request: RunRequest, emit: (event: NewEvent) => void, signal: AbortSignal) => Promise<void>;
+export type Launch = (
+  request: RunRequest,
+  emit: (event: NewEvent) => void,
+  signal: AbortSignal,
+  spentUsd?: number,
+) => Promise<void>;
+
+export type LaunchDeps = {
+  query: (params: { prompt: string | AsyncIterable<SDKUserMessage>; options: Options }) => AsyncIterable<SDKMessage>;
+  classify: Classify;
+  cwd: string; // корень проекта
+  /** Состояние проекта для classify: собирается перед каждым вызовом инструмента. */
+  context: (rules: Rules) => WatchContext | Promise<WatchContext>;
+  sync?: () => Promise<unknown>;
+};
+
+/** Пустой ввод при продолжении: на текст Claude ответил бы, а отложенный вызов не выполнил. */
+async function* noPrompt(): AsyncGenerator<SDKUserMessage> {}
+
+export function makeLaunch({ query, classify, cwd, context, sync = () => promisify(execFile)("sync") }: LaunchDeps): Launch {
+  return async (request, emit, signal, spentUsd = 0) => {
+    const deferred = new Map<string, Category>(); // toolUseId → категория
+    const messages = new Set<string>(); // ходы, если прерванный запуск не даст итога
+    let answer = request.mode === "resume" ? request : null; // одноразовый
+    let result: SDKResultMessage | undefined;
+
+    const decide = (permissionDecision: "allow" | "deny" | "defer", permissionDecisionReason?: string) => ({
+      hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision, permissionDecisionReason },
+    });
+    const hold = (tool: string, input: unknown, reason: string) => {
+      emit({ type: "held", tool, input, reason });
+      return decide("deny", reason);
+    };
+
+    const preToolUse: HookCallback = async (hook) => {
+      if (hook.hook_event_name !== "PreToolUse") return {};
+      const { tool_name: tool, tool_input: input, tool_use_id: toolUseId } = hook;
+      try {
+        const category = classify({ tool, input }, await context(request.rules));
+        // Необратимое не разрешают ни модель, ни карточка (ADR-0008), поэтому проверка раньше ответа.
+        if (category === "irreversible") return hold(tool, input, "отложено до владельца: необратимое действие");
+        if (answer?.toolUseId === toolUseId) {
+          const { kind, reason, answers } = answer.verdict;
+          answer = null;
+          if (kind === "deny" || kind === "hold") return decide("deny", reason);
+          const allow = decide("allow", reason);
+          if (kind === "allow") return allow;
+          const updatedInput = { ...(input as Record<string, unknown>), answers };
+          return { hookSpecificOutput: { ...allow.hookSpecificOutput, updatedInput } };
+        }
+        if (category === null) return {};
+        deferred.set(toolUseId, category);
+        return decide("defer");
+      } catch (error) {
+        console.error(error);
+        return hold(tool, input, "отложено до владельца: сбой проверки вызова");
+      }
+    };
+
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    signal.addEventListener("abort", abort);
+    if (signal.aborted) abort();
+
+    const options: Options = {
+      cwd,
+      abortController: controller,
+      // При продолжении режим не восстанавливается, поэтому оба запуска берут одни параметры.
+      permissionMode: "bypassPermissions",
+      allowDangerouslySkipPermissions: true,
+      hooks: { PreToolUse: [{ hooks: [preToolUse], onFailure: "block" }] },
+      canUseTool: async () => ({ behavior: "deny", message: "подтверждать некому" }),
+      disallowedTools: ["Agent"],
+      settings: { disableAllHooks: false },
+      systemPrompt: { type: "preset", preset: "claude_code" },
+      maxTurns: request.limits.maxTurns,
+      maxBudgetUsd: request.limits.maxBudgetUsd,
+      ...(request.mode === "resume" ? { resume: request.sessionId } : {}),
+    };
+
+    try {
+      const prompt = request.mode === "start" ? request.prompt : noPrompt();
+      for await (const message of query({ prompt, options })) {
+        if (message.type === "system" && message.subtype === "init") {
+          emit({ type: "started", sessionId: message.session_id });
+        } else if (message.type === "assistant") {
+          messages.add(message.message.id);
+          for (const block of message.message.content)
+            if (block.type === "text") emit({ type: "progress", text: block.text });
+        } else if (message.type === "result") result = message;
+      }
+    } catch (error) {
+      // После итога с ошибкой SDK бросает и сам: итог уже всё сказал.
+      if (!result && !signal.aborted) throw error;
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
+
+    // Итог продолженной сессии включает расход прошлых отрезков; если SDK начал счёт заново — он меньше.
+    const total = result?.total_cost_usd ?? 0;
+    const spent = { costUsd: total >= spentUsd ? total - spentUsd : total, turns: result?.num_turns ?? messages.size };
+    if (result?.subtype === "error_max_turns") emit({ type: "stopped", reason: "turns", ...spent });
+    else if (result?.subtype === "error_max_budget_usd") emit({ type: "stopped", reason: "budget", ...spent });
+    else if (signal.aborted && (result?.subtype !== "success" || result.deferred_tool_use))
+      emit({ type: "stopped", reason: "request", ...spent });
+    else if (!result) throw new Error("запуск закончился без итога");
+    else if (result.subtype !== "success") emit({ type: "error", message: result.errors.join("; ") || result.subtype });
+    else if (result.is_error || result.terminal_reason === "tool_deferred_unavailable")
+      emit({ type: "error", message: result.result || String(result.terminal_reason) });
+    else if (result.deferred_tool_use) {
+      const { id: toolUseId, name: tool, input } = result.deferred_tool_use;
+      // Ход кончился; до чекпоинта сессия должна лежать на диске.
+      await sync();
+      const category = deferred.get(toolUseId) ?? "other";
+      emit({ type: "deferred", sessionId: result.session_id, toolUseId, tool, input, category, ...spent });
+    } else emit({ type: "done", result: result.result, ...spent });
+  };
+}
 
 const KEEPALIVE_MS = 15_000;
 
@@ -20,6 +141,7 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
   const events: RunnerEvent[] = [];
   const listeners = new Set<(event: RunnerEvent) => void>();
   const state: RunnerState = { status: "idle", runId: null, sessionId: null, lastSeq: 0 };
+  const spentBySession = new Map<string, number>(); // после перезапуска восстанавливается из файла событий
   let current: AbortController | null = null; // идущий отрезок
 
   function apply(event: RunnerEvent): void {
@@ -28,6 +150,8 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
     state.runId = event.runId;
     state.lastSeq = event.seq;
     if ("sessionId" in event) state.sessionId = event.sessionId;
+    if ("costUsd" in event && state.sessionId)
+      spentBySession.set(state.sessionId, (spentBySession.get(state.sessionId) ?? 0) + event.costUsd);
     state.status = isFinal(event) ? event.type : "running";
   }
 
@@ -72,7 +196,8 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
     };
     void (async () => {
       try {
-        await launch(request, emit, controller.signal);
+        const spentUsd = request.mode === "resume" ? spentBySession.get(request.sessionId) : 0;
+        await launch(request, emit, controller.signal, spentUsd);
         emit({ type: "error", message: "запуск закончился без итога" });
       } catch (error) {
         emit({ type: "error", message: error instanceof Error ? error.message : String(error) });
