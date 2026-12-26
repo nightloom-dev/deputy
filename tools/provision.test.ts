@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const script = fileURLToPath(new URL("./provision.sh", import.meta.url));
+const secrets = { FLY_API_TOKEN: "fo1_secret-token", ANTHROPIC_API_KEY: "sk-ant-secret" };
+const dirs: string[] = [];
+after(() => Promise.all(dirs.map((dir) => rm(dir, { recursive: true }))));
+
+// Подставной fly: помнит состояние организации и пишет каждый вызов, который что-то меняет.
+const fakeFly = `#!/usr/bin/env node
+const fs = require("node:fs");
+const file = process.env.FAKE_STATE;
+const state = JSON.parse(fs.readFileSync(file, "utf8"));
+const args = process.argv.slice(2);
+const line = args.join(" ");
+if (process.env.FAIL_ON && line.startsWith(process.env.FAIL_ON)) { console.error("отказ: " + line); process.exit(1); }
+const after = (flag) => args[args.indexOf(flag) + 1];
+const change = () => state.changes.push(line);
+const [, group, verb] = args;
+if (args[0] === "version") console.log("fly v0.5.34 linux/amd64");
+else if (group === "list") console.log(Object.keys(state.sprites).join("\\n"));
+else if (group === "create") { change(); state.sprites[args[4]] = { labels: [after("--label")], services: {} }; }
+else if (group === "api") {
+  const [kind, ...rest] = args[4].split("/").slice(2);
+  const found = kind === "sprites" ? state.sprites[rest[0]] : state.grants[rest.join("/")];
+  if (!found) process.exit(22);
+  console.log(JSON.stringify(found));
+} else if (group === "spend-limit") { change(); state.sprites[args[5]].spend_limit = { amount_cents: args[6] * 100 }; }
+else if (group === "grants") { change(); state.grants[after("--service") + "/" + args[5]] = {}; }
+else if (group === "exec") {
+  const name = after("-s");
+  const command = args[args.indexOf("-lc") + 1];
+  if (command.includes('cat "$1/.provision-sum"')) process.stdout.write(state.sums[name] ?? "");
+  else { change(); if (command.includes('tee "$1/.provision-sum"')) state.sums[name] = args.at(-1); }
+} else if (group === "file") change();
+else if (group === "services") {
+  change();
+  if (verb === "register") state.sprites[args[5]].services[args[6]] = { description: after("--description"), exposure: "authenticated" };
+} else if (group === "config") {
+  change();
+  if (args.includes("--url-auth")) state.sprites[args[5]].services.http.exposure = "public";
+} else { console.error("подставной fly не знает: " + line); process.exit(2); }
+fs.writeFileSync(file, JSON.stringify(state));
+`;
+
+type State = { sprites: Record<string, unknown>; grants: Record<string, unknown>; changes: string[] };
+
+async function stand() {
+  const dir = await mkdtemp(join(tmpdir(), "provision-"));
+  dirs.push(dir);
+  const file = join(dir, "state.json");
+  await writeFile(join(dir, "fly"), fakeFly);
+  await chmod(join(dir, "fly"), 0o755);
+  await writeFile(file, JSON.stringify({ sprites: {}, grants: {}, sums: {}, changes: [] }));
+
+  const run = async (env: Record<string, string> = {}) => {
+    const full = {
+      PATH: `${dir}${delimiter}${process.env.PATH}`,
+      FAKE_STATE: file,
+      FLY_ORG: "test-org",
+      CLAUDE_CONNECTION_ID: "conn_123",
+      ...secrets,
+      ...env,
+    };
+    const result = await promisify(execFile)("bash", [script], { env: full }).then(
+      ({ stdout, stderr }) => ({ code: 0, output: stdout + stderr }),
+      (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, output: error.stdout + error.stderr }),
+    );
+    const state = JSON.parse(await readFile(file, "utf8")) as State;
+    await writeFile(file, JSON.stringify({ ...state, changes: [] }));
+    return { ...result, state };
+  };
+  return run;
+}
+
+const count = (changes: string[], start: string) => changes.filter((line) => line.startsWith(start)).length;
+
+test("первый запуск создаёт весь стенд, второй ничего не меняет", async () => {
+  const run = await stand();
+  const first = await run();
+  assert.equal(first.code, 0, first.output);
+  const { changes, grants, sprites } = first.state;
+  assert.deepEqual(Object.keys(sprites).sort(), ["deputy", "work"]);
+  assert.deepEqual(Object.keys(grants).sort(), [
+    "runner/deputy-work-runner",
+    "sprite.checkpoint/deputy-work-checkpoint",
+    "sprite.destroy/deputy-work-destroy",
+    "sprite.fork/deputy-work-fork",
+    "sprite.start/deputy-work-start",
+  ]);
+  assert.equal(count(changes, "sprites spend-limit set"), 2);
+  assert.equal(count(changes, "sprites services register"), 3);
+  assert.deepEqual(
+    changes.filter((line) => line.startsWith("sprites config update")),
+    ["sprites config update -o test-org deputy --url-auth public"],
+  );
+  const runner = changes.find((line) => line.includes("register -o test-org work runner"));
+  assert.match(runner ?? "", /ANTHROPIC_BASE_URL=http:\/\/sprite\.internal\/v1\/gateway\/claude\/conn_123 /);
+  assert.match(runner ?? "", /\/opt\/deputy\/src\/runner\/server\.ts$/);
+
+  const second = await run();
+  assert.equal(second.code, 0, second.output);
+  // Остаётся только проверка окружения внутри каждого Sprite: она сама смотрит, что уже стоит.
+  assert.deepEqual(
+    second.state.changes.filter((line) => !line.includes("useradd")),
+    [],
+  );
+  assert.match(second.output, /Sprite work: есть[\s\S]*грант deputy-work-runner: есть[\s\S]*сервис admin на deputy: есть/);
+});
+
+test("сбой шага останавливает скрипт, повторный запуск доделывает", async () => {
+  const run = await stand();
+  const failed = await run({ FAIL_ON: "sprites grants create" });
+  assert.notEqual(failed.code, 0);
+  assert.equal(count(failed.state.changes, "sprites exec"), 0);
+  assert.equal(count(failed.state.changes, "sprites services"), 0);
+
+  const resumed = await run();
+  assert.equal(resumed.code, 0, resumed.output);
+  assert.equal(count(resumed.state.changes, "sprites create"), 0);
+  assert.equal(count(resumed.state.changes, "sprites grants create"), 5);
+});
+
+test("код, не доехавший до перезапуска сервиса, копируется снова", async () => {
+  const run = await stand();
+  const failed = await run({ FAIL_ON: "sprites services restart" });
+  assert.notEqual(failed.code, 0);
+  const resumed = await run();
+  assert.equal(count(resumed.state.changes, "sprites file push -o test-org -s work"), 1);
+  assert.equal(count(resumed.state.changes, "sprites services restart -o test-org work runner"), 1);
+});
+
+test("ключи из окружения не попадают ни в вывод, ни в вызовы fly", async () => {
+  const run = await stand();
+  const { output, state } = await run();
+  for (const secret of Object.values(secrets)) {
+    assert.ok(!output.includes(secret));
+    assert.ok(!state.changes.join("\n").includes(secret));
+  }
+});
+
+test("ключ вместо connection_id отвергается до первого вызова и не печатается", async () => {
+  const run = await stand();
+  const result = await run({ CLAUDE_CONNECTION_ID: secrets.ANTHROPIC_API_KEY });
+  assert.notEqual(result.code, 0);
+  assert.ok(!result.output.includes(secrets.ANTHROPIC_API_KEY));
+  assert.deepEqual(result.state.changes, []);
+});

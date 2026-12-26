@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# Стенд одной командой (SPEC §14 A1, AC-39). Повторный запуск ничего не создаёт заново.
+#
+#   FLY_ORG=<организация> CLAUDE_CONNECTION_ID=<id коннектора> tools/provision.sh
+#
+# Необязательные: SPEND_LIMIT_USD (на каждый Sprite в месяц, по умолчанию 5), CLAUDE_PROVIDER (claude).
+# Нужны на машине: flyctl от 0.5.34 (после `fly auth login`, админ организации), node, tar.
+# Ключей скрипт не читает и не печатает: на Sprites уходит только адрес шлюза и заглушка (ADR-0011).
+# Команды fly — из docs.fly.io/flyctl/cmd, поля ответов — из Sprites API 2026-12-01.
+set -euo pipefail
+
+: "${FLY_ORG:?задайте FLY_ORG — имя организации Fly.io}"
+: "${CLAUDE_CONNECTION_ID:?задайте CLAUDE_CONNECTION_ID — id коннектора Claude (шаг H-1)}"
+SPEND_LIMIT_USD=${SPEND_LIMIT_USD:-5}
+CLAUDE_PROVIDER=${CLAUDE_PROVIDER:-claude}
+[[ $CLAUDE_CONNECTION_ID =~ ^[A-Za-z0-9_-]+$ && $CLAUDE_CONNECTION_ID != sk-* ]] ||
+  { echo "CLAUDE_CONNECTION_ID — это id коннектора, а не ключ и не адрес" >&2; exit 1; }
+[[ $SPEND_LIMIT_USD =~ ^[1-9][0-9]*$ ]] || { echo "SPEND_LIMIT_USD — целое число долларов" >&2; exit 1; }
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BASE_URL="http://sprite.internal/v1/gateway/$CLAUDE_PROVIDER/$CLAUDE_CONNECTION_ID"
+APP=/opt/deputy
+RUN_AS=deputyd # не root: иначе Claude Code может отказать в bypassPermissions (A-9)
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+say() { echo "== $*"; }
+
+# field k1 k2 ... — значение из JSON на stdin; массив — по элементу в строке, нет значения — пусто.
+field() {
+  node -e 'let v = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+    for (const k of process.argv.slice(1)) v = v?.[k];
+    console.log(Array.isArray(v) ? v.join("\n") : v ?? "");' "$@"
+}
+
+api() { fly sprites api -o "$FLY_ORG" "$1" -H 'Sprites-Api-Version: 2026-12-01'; }
+sprite() { api "/v1/sprites/$1"; }
+# remote <sprite> <bash-скрипт> [аргументы скрипта...]
+remote() {
+  local name=$1 script=$2
+  shift 2
+  fly sprites exec -o "$FLY_ORG" -s "$name" --no-stdin --timeout 10m -- bash -lc "set -euo pipefail; $script" provision "$@"
+}
+
+check_fly() {
+  local version
+  version=$(fly version)
+  node -e 'const m = process.argv[1].match(/(\d+)\.(\d+)\.(\d+)/);
+    const [a, b, c] = m ? m.slice(1).map(Number) : [0, 0, 0];
+    process.exit(a > 0 || b > 5 || (b === 5 && c >= 34) ? 0 : 1);' "$version" ||
+    { echo "нужен flyctl от 0.5.34, стоит: $version" >&2; return 1; }
+  say "flyctl: $version"
+}
+
+# ensure_sprite <имя> — имя и метка совпадают (SPEC §3).
+ensure_sprite() {
+  local name=$1 names labels
+  names=$(fly sprites list -o "$FLY_ORG" -q)
+  if grep -Fxq "$name" <<<"$names"; then
+    say "Sprite $name: есть"
+  else
+    say "Sprite $name: создаю"
+    fly sprites create -o "$FLY_ORG" "$name" --label "$name" --skip-console
+  fi
+  labels=$(sprite "$name" | field labels)
+  grep -Fxq "$name" <<<"$labels" || {
+    say "Sprite $name: ставлю метку $name"
+    fly sprites labels add -o "$FLY_ORG" "$name" "$name"
+  }
+}
+
+ensure_spend_limit() {
+  local name=$1 cents
+  cents=$(sprite "$name" | field spend_limit amount_cents)
+  if [[ $cents == $((SPEND_LIMIT_USD * 100)) ]]; then
+    say "лимит расходов $name: \$$SPEND_LIMIT_USD"
+  else
+    say "лимит расходов $name: ставлю \$$SPEND_LIMIT_USD"
+    fly sprites spend-limit set -o "$FLY_ORG" "$name" "$SPEND_LIMIT_USD"
+  fi
+}
+
+# Гранты только от метки deputy к метке work (ADR-0005). ensure_grant <id> <сервис>
+ensure_grant() {
+  local id=$1 service=$2
+  if api "/v1/service-grants/$service/$id" >/dev/null 2>&1; then
+    say "грант $id: есть"
+  else
+    say "грант $id: создаю"
+    fly sprites grants create -o "$FLY_ORG" "$id" --service "$service" --source-label deputy --target-label work
+  fi
+}
+
+# Node 24, Claude Code не ниже 2.1.349, пользователь сервиса. Печатает, что нашёл (A-7, A-9, A-10).
+# shellcheck disable=SC2016 # переменные раскрываются внутри Sprite
+ensure_runtime() {
+  local name=$1 sudoer=$2
+  say "окружение $name"
+  remote "$name" '
+    if ! /usr/bin/node -v 2>/dev/null | grep -q "^v24\."; then
+      curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
+      sudo apt-get install -y nodejs
+    fi
+    /usr/bin/node -v | grep "^v24\."
+    claude_version() { claude --version | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1; }
+    old_claude() { [ "$(printf "%s\n" 2.1.349 "$(claude_version)" | sort -V | head -n1)" != 2.1.349 ]; }
+    if old_claude; then claude update; fi
+    if old_claude; then echo "Claude Code ниже 2.1.349" >&2; exit 1; fi
+    echo "Claude Code $(claude_version)"
+    id "$1" >/dev/null 2>&1 || sudo useradd --system --create-home --shell /bin/bash "$1"
+    if [ "$2" = sudo ] && ! sudo test -f "/etc/sudoers.d/$1"; then
+      echo "$1 ALL=(ALL) NOPASSWD:ALL" | sudo tee "/etc/sudoers.d/$1" >/dev/null
+      sudo chmod 440 "/etc/sudoers.d/$1"
+    fi
+    id "$1"
+  ' "$RUN_AS" "$sudoer"
+}
+
+pack_code() {
+  CODE_SUM=$(cd "$ROOT" && find package.json package-lock.json src -type f | LC_ALL=C sort |
+    while IFS= read -r file; do echo "$file $(cksum <"$file")"; done | cksum | tr ' ' '-')
+  COPYFILE_DISABLE=1 tar -C "$ROOT" -czf "$TMP/code.tgz" package.json package-lock.json src
+}
+
+# Метка версии пишется после перезапуска сервисов: сбой на полпути повторится целиком.
+# shellcheck disable=SC2016
+read_code_sum() {
+  FOUND_SUM=$(remote "$1" 'cat "$1/.provision-sum" 2>/dev/null || true' "$APP")
+}
+
+# shellcheck disable=SC2016
+push_code() {
+  local name=$1
+  say "код в $name:$APP: копирую"
+  fly sprites file push -o "$FLY_ORG" -s "$name" "$TMP/code.tgz" /tmp/deputy-code.tgz
+  remote "$name" '
+    sudo mkdir -p "$1/data"
+    sudo rm -rf "$1/src" "$1/node_modules"
+    sudo tar -xzf /tmp/deputy-code.tgz -C "$1"
+    cd "$1"
+    sudo /usr/bin/npm ci --omit=dev --no-audit --no-fund
+    sudo chown -R "$2" "$1/data"
+  ' "$APP" "$RUN_AS"
+}
+
+# ensure_service <sprite> <сервис> <порт> [файл сервера]
+# Без файла — только адрес: admin и http обслуживает один процесс (A-17).
+# Описание несёт контрольную сумму определения: изменилось — регистрируем заново.
+ensure_service() {
+  local name=$1 service=$2 port=$3 server=${4:-} description found
+  local -a command=()
+  if [[ -n $server ]]; then
+    command=(-- sudo -u "$RUN_AS" env "HOME=/home/$RUN_AS" "ANTHROPIC_BASE_URL=$BASE_URL"
+      ANTHROPIC_API_KEY=sprites /usr/bin/node "$APP/$server")
+    [[ -f $ROOT/$server ]] || echo "!! $server ещё не написан: сервис $service не поднимется до его появления"
+  fi
+  description="deputy $service $(echo "$port ${command[*]-}" | cksum | tr ' ' '-')"
+  found=$(sprite "$name" | field services "$service" description)
+  if [[ $found == "$description" ]]; then
+    say "сервис $service на $name: есть"
+  else
+    say "сервис $service на $name: регистрирую"
+    fly sprites services register -o "$FLY_ORG" "$name" "$service" --port "$port" \
+      --description "$description" ${command[@]+"${command[@]}"}
+  fi
+}
+
+restart_service() {
+  say "сервис $2 на $1: перезапускаю с новым кодом"
+  fly sprites services restart -o "$FLY_ORG" "$1" "$2"
+}
+
+# Закрывает адрес сервиса, если он открыт без входа.
+ensure_private() {
+  local name=$1 service=$2 exposure
+  exposure=$(sprite "$name" | field services "$service" exposure)
+  if [[ $exposure == public ]]; then
+    say "сервис $service на $name: закрываю публичный адрес"
+    fly sprites config update -o "$FLY_ORG" "$name" --private-service "$service"
+  fi
+}
+
+ensure_public_http() {
+  local name=$1 exposure
+  exposure=$(sprite "$name" | field services http exposure)
+  if [[ $exposure == public ]]; then
+    say "сервис http на $name: публичный"
+  else
+    say "сервис http на $name: открываю"
+    fly sprites config update -o "$FLY_ORG" "$name" --url-auth public
+  fi
+}
+
+# setup_code <sprite> <сервис> <порт> <файл сервера>
+setup_code() {
+  local name=$1 service=$2 port=$3 server=$4 current=no
+  read_code_sum "$name"
+  if [[ $FOUND_SUM == "$CODE_SUM" ]]; then current=yes; else push_code "$name"; fi
+  ensure_service "$name" "$service" "$port" "$server"
+  if [[ $current == no ]]; then
+    restart_service "$name" "$service"
+    # shellcheck disable=SC2016
+    remote "$name" 'echo "$2" | sudo tee "$1/.provision-sum" >/dev/null' "$APP" "$CODE_SUM"
+  fi
+}
+
+check_fly
+pack_code
+
+# Лимит — сразу после создания, до того как на Sprite что-то запустится.
+for name in work deputy; do
+  ensure_sprite "$name"
+  ensure_spend_limit "$name"
+done
+
+ensure_grant deputy-work-runner runner
+for capability in checkpoint fork start destroy; do
+  ensure_grant "deputy-work-$capability" "sprite.$capability"
+done
+
+ensure_runtime work sudo # SPEC §12: у пользователя на work есть sudo
+ensure_runtime deputy no
+
+setup_code work runner 8090 src/runner/server.ts
+ensure_private work runner
+
+setup_code deputy http 8080 src/deputy/server.ts
+ensure_service deputy admin 8081
+ensure_private deputy admin
+ensure_public_http deputy
+
+say "готово. Адрес шлюза на сервисах: $BASE_URL"
