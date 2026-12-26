@@ -1,6 +1,6 @@
 # Проверка №1: продолжается ли отложенная сессия в форке (H-3)
 
-Нужно: Sprite `work` с меткой `work`, которой разрешён коннектор Claude (H-1, H-2), и flyctl от 0.5.34.
+Нужно: коннектор Claude, доступный всем машинам организации (H-1), Sprite `work` (H-2) и flyctl от 0.5.34.
 Команды `fly sprites` — из [документации](https://docs.fly.io/sprites/concepts/checkpoints.md).
 
 ## 1. Запуск на work
@@ -15,13 +15,14 @@ fly sprites console -o $ORG -s work
 Внутри `work`. Пользователь не должен быть `root` (A-9), Node — от 22.18:
 
 ```bash
-id -un; node -v; sprite-env connectors find claude
+id -un; node -v; sprite-env connectors find anthropic
 ```
 
-Последняя команда печатает адрес шлюза. Подставьте его, ключ — заглушка:
+В ответе последней команды должно быть `match: connected`, адрес шлюза — в `connector.gateway_base_url`.
+`restricted` — коннектору не дан доступ (H-1, Allow all sprites). Подставьте адрес, ключ — заглушка:
 
 ```bash
-export ANTHROPIC_BASE_URL="http://sprite.internal/v1/gateway/claude/<connection_id>"
+export ANTHROPIC_BASE_URL="http://sprite.internal/v1/gateway/anthropic/<connection_id>"
 export ANTHROPIC_API_KEY="sprites"
 git clone https://github.com/nightloom-dev/deputy ~/deputy-probe && cd ~/deputy-probe && npm ci
 mkdir ~/probe-app && cd ~/probe-app && git init -q && npm init -y
@@ -60,7 +61,7 @@ fly sprites console -o $ORG -s work
 ```
 
 ```bash
-export ANTHROPIC_BASE_URL="http://sprite.internal/v1/gateway/claude/<connection_id>"
+export ANTHROPIC_BASE_URL="http://sprite.internal/v1/gateway/anthropic/<connection_id>"
 export ANTHROPIC_API_KEY="sprites"
 cd ~/probe-app
 node ~/deputy-probe/tools/probe/defer.ts resume <session_id> <toolUseId> allow "Redis можно"
@@ -75,7 +76,7 @@ fly sprites console -o $ORG -s fork-probe
 ```
 
 ```bash
-export ANTHROPIC_BASE_URL="http://sprite.internal/v1/gateway/claude/<connection_id>"
+export ANTHROPIC_BASE_URL="http://sprite.internal/v1/gateway/anthropic/<connection_id>"
 export ANTHROPIC_API_KEY="sprites"
 cd ~/probe-app
 node ~/deputy-probe/tools/probe/defer.ts resume <session_id> <toolUseId> deny "Redis не берём, обойдись без новой зависимости"
@@ -113,7 +114,7 @@ fly sprites destroy -o $ORG fork-probe
 На `work` (`fly sprites console -o $ORG -s work`):
 
 ```bash
-export ANTHROPIC_BASE_URL="http://sprite.internal/v1/gateway/claude/<connection_id>"
+export ANTHROPIC_BASE_URL="http://sprite.internal/v1/gateway/anthropic/<connection_id>"
 export ANTHROPIC_API_KEY="sprites"
 claude -p "Ответь одним словом: ок"
 claude --version

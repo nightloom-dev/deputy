@@ -112,7 +112,10 @@ test("первый запуск создаёт весь стенд, второй
     ["sprites config update -o test-org deputy --url-auth public"],
   );
   const runner = changes.find((line) => line.includes("register -o test-org work runner"));
-  assert.match(runner ?? "", /ANTHROPIC_BASE_URL=http:\/\/sprite\.internal\/v1\/gateway\/claude\/conn_123 /);
+  const web = changes.find((line) => line.includes("register -o test-org deputy http"));
+  for (const line of [runner, web]) {
+    assert.match(line ?? "", /ANTHROPIC_BASE_URL=http:\/\/sprite\.internal\/v1\/gateway\/anthropic\/conn_123 /);
+  }
   assert.match(runner ?? "", /\/opt\/deputy\/src\/runner\/server\.ts$/);
 
   const second = await run();
@@ -123,6 +126,15 @@ test("первый запуск создаёт весь стенд, второй
     [],
   );
   assert.match(second.output, /Sprite work: есть[\s\S]*грант deputy-work-runner: есть[\s\S]*сервис admin на deputy: есть/);
+});
+
+test("заданный CLAUDE_PROVIDER попадает в адрес шлюза обоих сервисов", async () => {
+  const run = await stand();
+  const { changes } = (await run({ CLAUDE_PROVIDER: "other" })).state;
+  for (const service of ["work runner", "deputy http"]) {
+    const line = changes.find((change) => change.includes(`register -o test-org ${service}`));
+    assert.match(line ?? "", /\/v1\/gateway\/other\/conn_123 /);
+  }
 });
 
 test("окружение ставится на оба Sprite, sudo у пользователя — только на work", async () => {

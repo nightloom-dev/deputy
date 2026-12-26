@@ -3,7 +3,7 @@
 #
 #   FLY_ORG=<организация> CLAUDE_CONNECTION_ID=<id коннектора> tools/provision.sh
 #
-# Необязательные: SPEND_LIMIT_USD (на каждый Sprite в месяц, по умолчанию 5), CLAUDE_PROVIDER (claude).
+# Необязательные: SPEND_LIMIT_USD (на каждый Sprite в месяц, по умолчанию 5), CLAUDE_PROVIDER (anthropic).
 # Нужны на машине: flyctl от 0.5.34 (после `fly auth login`, админ организации), node, tar.
 # Ключей скрипт не читает и не печатает: на Sprites уходит только адрес шлюза и заглушка (ADR-0011).
 # Команды fly — из docs.fly.io/flyctl/cmd, поля ответов — из Sprites API 2026-12-01.
@@ -12,7 +12,7 @@ set -euo pipefail
 : "${FLY_ORG:?задайте FLY_ORG — имя организации Fly.io}"
 : "${CLAUDE_CONNECTION_ID:?задайте CLAUDE_CONNECTION_ID — id коннектора Claude (шаг H-1)}"
 SPEND_LIMIT_USD=${SPEND_LIMIT_USD:-5}
-CLAUDE_PROVIDER=${CLAUDE_PROVIDER:-claude}
+CLAUDE_PROVIDER=${CLAUDE_PROVIDER:-anthropic}
 [[ $CLAUDE_CONNECTION_ID =~ ^[A-Za-z0-9_-]+$ && $CLAUDE_CONNECTION_ID != sk-* ]] ||
   { echo "CLAUDE_CONNECTION_ID — это id коннектора, а не ключ и не адрес" >&2; exit 1; }
 [[ $SPEND_LIMIT_USD =~ ^[1-9][0-9]*$ ]] || { echo "SPEND_LIMIT_USD — целое число долларов" >&2; exit 1; }
