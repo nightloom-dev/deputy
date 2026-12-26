@@ -443,6 +443,9 @@ test('вырезает пароль в URL', () => {
     ['postgres://app:p@ss:w0rd@db:5432/x', 'postgres://app:[секрет]@db:5432/x'],
     ['redis://:hunter2@localhost', 'redis://:[секрет]@localhost'],
     ['"https://u:${P}x@h.io"', '"https://u:[секрет]@h.io"'],
+    ['redis://a@b:hunter2@localhost', 'redis://a@b:[секрет]@localhost'],
+    ['postgres://app@srv:hunter2@srv.postgres.database.azure.com/x', 'postgres://app@srv:[секрет]@srv.postgres.database.azure.com/x'],
+    ['smtp://ivan@example.com:hunter2@smtp.example.com:587', 'smtp://[почта]:[секрет]@smtp.example.com:587'],
   ];
   for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
 });
@@ -463,6 +466,8 @@ test('не трогает ссылки на переменные в заголо
     'http://localhost:3000/users/a@b',
     'https://example.com:8080',
     'git+ssh://git@github.com/a/b',
+    'ssh://git@example:22/a@b',
+    'redis://a@b:$REDIS_PASS@localhost',
   ];
   for (const text of samples) assert.equal(redact(text), text);
 });
