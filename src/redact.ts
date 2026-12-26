@@ -51,8 +51,10 @@ const BARE_SLASH = String.raw`(?:(?:\\\\)+(?![nrt"'${TICK}\\])|\\(?![nrt\s"'${TI
 // Кавычка после `=` закрывает строку, открытую такой же перед именем (`"token="$TOKEN`, `"?token=".length`), а дальше
 // продолжение кода или шелла. Одного из двух признаков мало: `"token="hunter2` и `don't password='$abc` — значения.
 // Кавычка, за которой `;`, не открывает, а закрывает соседнюю: `x="a";Password="$tr0ng` — значение.
+// Перед `,`, `&`, `|` то же — если до неё в строке есть такая же, открытая после разделителя или пробела: `x="a",`.
 function closesString(quote: string): string {
-  const opened = String.raw`(?<=${quote}(?!;)[^\s"'${TICK}\\]{0,200}(?:${NAMES})${SIGN_PART}${quote})`;
+  const neighbor = String.raw`(?=[,&|])(?<=(?<![^=(\[{:,&| \t\r\n])${quote}(?:(?!${quote})[^\r\n]){0,200}${quote})`;
+  const opened = String.raw`(?<=${quote}(?!;|${neighbor})[^\s"'${TICK}\\]{0,200}(?:${NAMES})${SIGN_PART}${quote})`;
   return String.raw`(?!${opened}(?:\$[\w{(]|\.[A-Za-z_]|[<>|&]))`;
 }
 
