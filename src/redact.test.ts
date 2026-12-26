@@ -373,9 +373,42 @@ test('сравнение и пустая строка в коде не меня�
   for (const text of samples) assert.equal(redact(text), text);
 });
 
+test('удвоенные кавычки внутри JSON-строки и четыре кавычки подряд', () => {
+  const p = ['hun', 'ter2'].join('');
+  for (const [open, close] of [
+    ['\\"\\"', ''],
+    ['\\"\\"', '\\"\\"'],
+    ['\\"\\"\\"', '\\"\\"\\"'],
+    ['\\"\\"\\"\\"', '\\"\\"\\"\\"'],
+    ['\\\\\\"\\\\\\"', '\\\\\\"\\\\\\"'],
+    ['""""', '""""'],
+    ["''''", "''''"],
+  ]) {
+    assert.equal(redact(`password=${open}${p}${close}`), `password=${open}[секрет]${close}`);
+  }
+  assert.equal(redact(`{"cmd":"password=\\"\\"${p}\\"\\""}`), '{"cmd":"password=\\"\\"[секрет]\\"\\""}');
+});
+
+test('пустые удвоенные кавычки внутри JSON-строки и четыре без значения не меняются', () => {
+  for (const text of [
+    'if (password == \\"\\")',
+    'password=\\"\\"',
+    '{"cmd":"password=\\"\\""}',
+    '{"cmd":"password=\\"\\"\\"\\"\\"\\""}',
+    'password=\\"\\"\\nдальше',
+    'password=\\\\\\"\\\\\\"\\\\\\\\nдальше',
+    'x.password==\\"\\" || y',
+    'token = \\"\\".join(parts)',
+    'password=""""',
+    'password=""""\n',
+  ]) {
+    assert.equal(redact(text), text);
+  }
+});
+
 test('много удвоенных кавычек подряд не подвешивают', () => {
   const started = performance.now();
-  for (const unit of ['token=""', 'token=""a', 'token=""" ', 'token=""a\\', '"']) {
+  for (const unit of ['token=""', 'token=""a', 'token=""" ', 'token=""a\\', '"', 'token=\\"\\"', 'token=\\"\\"\\"a', '\\"']) {
     redact(`token=${unit.repeat(100_000 / unit.length)}`);
   }
   assert.ok(performance.now() - started < 2000);
