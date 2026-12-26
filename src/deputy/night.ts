@@ -13,7 +13,7 @@ import type { Db } from "./db.ts";
 const AWAKE_MINUTES = 15;
 const RENEW_MS = 10 * 60_000;
 const SILENCE_MS = 60_000; // runner шлёт пустую строку каждые 15 с (contracts/runner.md): четыре пропущены — соединения нет
-const REQUEST_TIMEOUT_MS = 30_000; // POST /run и GET /state: ответ целиком, вместе с телом
+const REQUEST_TIMEOUT_MS = 30_000; // POST /run, POST /stop и GET /state: ответ целиком, вместе с телом
 const LEASE_TIMEOUT_MS = 30_000; // зависшая команда не должна держать очередь вызовов
 const ATTEMPTS = 8; // подряд без толку: с паузами это около двух минут
 const backoff = (attempt: number) => Math.min(1000 * 2 ** (attempt - 1), 30_000);
@@ -85,10 +85,10 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
         if (!response.ok) throw new Error(`runner: GET /state ответил ${response.status}`);
         return RunnerStateSchema.parse(await response.json());
       }),
-    stop: async () => {
-      const response = await fetcher(`${base}/stop`, { method: "POST" });
-      if (response.status !== 202) throw new Error(`runner: POST /stop ответил ${response.status}`);
-    },
+    stop: () =>
+      ask("POST", "/stop", {}, (response) => {
+        if (response.status !== 202) throw new Error(`runner: POST /stop ответил ${response.status}`);
+      }),
   };
 }
 
