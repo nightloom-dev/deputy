@@ -83,7 +83,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
     if (word === null) return;
     if (target === "delimiter") pending.push({ end: word, literal, into: command });
     else {
-      if (word === "esac" && !literal && command.words.every((before) => KEYWORDS.has(before))) cases.pop();
+      if (word === "esac" && !literal && beforeEsac(command.words)) cases.pop();
       command[target].push(word);
     }
     const header = target === "words" && word === "in" && caseWords()?.length === 3;
@@ -230,6 +230,12 @@ const KEYWORDS = new Set(["{", "}", "!", "if", "then", "else", "elif", "do", "wh
 /** Составные команды: `cd` внутри них в конвейере, фоне и теле функции наружу не выходит. */
 const OPENERS = new Set(["{", "if", "while", "until", "for", "select", "case"]);
 const CLOSERS = new Set(["}", "fi", "done", "esac"]);
+
+/** `esac` — ключевое слово, и после закрытой составной команды тоже: `fi esac`, `]] esac`. */
+function beforeEsac(words: string[]): boolean {
+  const first = words.find((word) => !KEYWORDS.has(word) && !CLOSERS.has(word));
+  return first === undefined || (first === "[[" && words.at(-1) === "]]"); // `! [[ x ]] esac`
+}
 /** Обёртки перед настоящей командой и их флаги со значением. */
 const WRAPPERS: Record<string, string[]> = {
   sudo: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "--user", "--group", "--chdir", "--host",

@@ -328,6 +328,12 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "{ find ~; case a in a) case b in b) :;; esac;; *) :; esac; } | xargs rm", "{ find ~; case a in esac; } | xargs rm",
     "{ find ~; echo $(case a in a) echo;; esac); } | xargs rm", "x=$(case a in a) find ~;; esac); rm $x",
   ]);
+  expect("esac сразу после закрытой составной команды", "irreversible", [
+    "(find ~; x=$(case a in a) if :; then :; fi esac)) | xargs rm", "{ find ~; echo $(case a in a) for i in 1; do :; done esac); } | xargs rm",
+    "{ find ~; echo $(case a in a) case b in b) :; esac esac); } | xargs rm", "{ find ~; echo $(case a in a) { :; } esac); } | xargs rm",
+    "{ find ~; echo $(case a in a) [[ -n x ]] esac); } | xargs rm", "{ find ~; echo $(case a in a) (:) esac); } | xargs rm", "{ find ~; echo $(case a in a) ! [[ -n x ]] esac); } | xargs rm",
+  ]);
+  expect("delete: rm после $( … ) с fi esac", "delete", ["rm $(case a in a) if :; then :; fi esac) src/api/users.ts"]);
   expect("delete: команды веток и подстановки в образцах case", "delete", [
     "case a in a) rm src/api/users.ts;; esac", "case a in $(rm src/api/users.ts)) :;; esac",
     "case a in `rm src/api/users.ts`) :;; esac", "echo $(case a in a) rm src/api/users.ts;; esac)",
