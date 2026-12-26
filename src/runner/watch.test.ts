@@ -190,6 +190,7 @@ describe("флаги со значением и остальные формы (A
   ]);
   expect("irreversible: глобальные флаги перед run и exec", "irreversible", [
     "uv --project x run git push", "uv --directory=x -q run git push", "uv --python-preference system run git push",
+    "uv --preview-features x run git push",
     "poetry -C x run git push", "poetry -P x run git push", "poetry --no-ansi run git push",
   ]);
   expect("schema: глобальные флаги перед run и exec", "schema", [
