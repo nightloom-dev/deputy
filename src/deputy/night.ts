@@ -371,8 +371,9 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     const last = db.listDecisions(run.id).filter((d) => d.toolUseId && d.status === "decided").at(-1);
     // deferred — runner ждёт ответ, который не дошёл; иначе work потерял ход: продолжаем один раз
     if (!ours || state.status !== "deferred") {
-      if (!last) throw new Error("work перезапустился до первой паузы: продолжить сессию нечем");
       once();
+      // отвечать ещё не на что (ADR-0025)
+      if (!last) return deliver(night, { ...(await segment(night)), mode: "continue", sessionId: run.sessionId });
     }
     if (last) await deliver(night, await resumeRequest(night, last.id));
   }

@@ -536,13 +536,34 @@ test("AC-23: признак продолжения записан в базу к
   assert.deepEqual(marks, [false, false, true]);
 });
 
-test("AC-23: work упал до первой паузы — продолжать нечем, запуск failed", async () => {
+test("AC-23: work упал после started до первой паузы — один continue с остатком лимитов, ночь идёт дальше", async () => {
+  const marks: (boolean | undefined)[] = [];
+  const stood = flaky(
+    [{ events: seq(1), broken: true }, { events: [...seq(2, 3), ...done] }],
+    [{ status: "idle", runId: null }],
+    () => {
+      marks.push(stood.db.getRun("run-night-1")?.continued);
+      return false;
+    },
+  );
+  await stood.night.start(task);
+  await stood.night.settled();
+
+  assert.deepEqual(stood.sent.map((r) => r.mode), ["start", "continue", "resume"]);
+  assert.deepEqual(stood.sent[1], {
+    runId: "run-night-1", rules, limits: { maxTurns: 100, maxBudgetUsd: 5 }, mode: "continue", sessionId: "sess-night-1",
+  });
+  assert.deepEqual(marks, [false, true, true]);
+  assert.deepEqual(stood.result(), ["done", null]);
+});
+
+test("AC-23: после continue work упал снова — запуск failed, второго continue нет", async () => {
   const { night, sent, result } = flaky([{ events: seq(1), broken: true }], [{ status: "idle" }]);
   await night.start(task);
   await night.settled();
 
-  assert.equal(sent.length, 1);
-  assert.equal(result()[0], "failed");
+  assert.deepEqual(sent.map((r) => r.mode), ["start", "continue"]);
+  assert.deepEqual(result(), ["failed", "work перезапустился повторно"]);
 });
 
 test("событие error без обрыва: ход потерян — продолжаем, идёт сам — не трогаем", async () => {
