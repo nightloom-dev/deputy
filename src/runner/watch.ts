@@ -227,8 +227,9 @@ function globHits(path: string, protectedPath: (string | null)[]): boolean {
     if (segment === undefined) return false;
     if (name === null || segment === name) return true;
     // Скрытое имя glob находит, только если начат с точки; голое `.*` — скорее регулярное выражение.
-    if (name.startsWith(".") && !(segment.startsWith(".") && /[\w-]/.test(segment))) return false;
-    return /[*?]/.test(segment) && globToRegExp(segment).test(name);
+    // `.[!.]*` — обычный способ назвать все скрытые имена.
+    if (name.startsWith(".") && !(segment.startsWith(".") && /[\w-]|^\.\[[!^]\.\]/.test(segment))) return false;
+    return /[*?[]/.test(segment) && globToRegExp(segment).test(name);
   });
 }
 
@@ -244,10 +245,23 @@ function isProtected(word: string, dir: string, root: string): boolean {
   });
 }
 
-/** `rm`, `mv`, `chmod`, `chown` над папкой, внутри которой лежит защищённое. */
+/** Стартовые папки `find`, который удаляет найденное; у прочих `find` их нет. */
+function findStarts(args: string[]): string[] {
+  const deletes = args.includes("-delete") ||
+    args.some((arg, i) => /^-(exec|execdir)$/.test(arg) && posix.basename(args[i + 1] ?? "") === "rm");
+  if (!deletes) return [];
+  let from = 0; // `find -L ~`: общие флаги стоят перед папками
+  while (/^(--|-[HLP]|-O\d*|-D)$/.test(args[from] ?? "")) from += args[from] === "-D" ? 2 : 1;
+  const rest = args.slice(from);
+  const first = rest.findIndex((arg) => /^[-(!]/.test(arg));
+  return first === 0 ? ["."] : rest.slice(0, first);
+}
+
+/** `rm`, `mv`, `chmod`, `chown` и удаляющий `find` над папкой, внутри которой лежит защищённое. */
 function hitsAbove(program: string, args: string[], dir: string): boolean {
-  if (!["rm", "mv", "chmod", "chown"].includes(program)) return false;
-  const paths = positional(args).flatMap(braces).map((target) => resolveTarget(dir, target));
+  if (!["rm", "mv", "chmod", "chown", "find"].includes(program)) return false;
+  const targets = program === "find" ? findStarts(args) : positional(args);
+  const paths = targets.flatMap(braces).map((target) => resolveTarget(dir, target));
   const sources = program === "mv" ? paths.slice(0, -1) : paths; // перенос *в* домашнюю папку безопасен
   return paths.some((path) => ABOVE_OPT.test(path)) || sources.some((path) => HOME_FOLDER.test(path));
 }
@@ -263,9 +277,29 @@ function braces(path: string): string[] {
   return match[1]!.split(",").flatMap((part) => braces(head + part + tail));
 }
 
+/** `[…]` в glob — класс символов, а в имени из кавычек — сам текст со скобками: ловим оба. */
+function bracket(token: string): string {
+  const literal = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const negated = /^\[[!^]/.test(token);
+  const body = token.slice(negated ? 2 : 1, -1);
+  if (body.includes("[:")) return `(?:${literal}|[^/])`; // `[[:alpha:]]` — берём любой символ
+  const set = `[${negated ? "^/" : ""}${body.replace(/[[\]\\^]/g, "\\$&")}]`;
+  try {
+    new RegExp(set);
+  } catch {
+    return literal; // `[z-a]` — не класс
+  }
+  return `(?:${literal}|${set})`;
+}
+
 function globToRegExp(glob: string): RegExp {
-  const source = glob.replace(/\*\*|\*|\?|[.+^${}()|[\]\\]/g, (token) =>
-    token === "**" ? ".*" : token === "*" ? "[^/]*" : token === "?" ? "[^/]" : `\\${token}`);
+  const tokens = /\*\*|\*|\?|\[[!^]?\]?(?:\[:[a-z]+:\]|[^\]/])*\]|[.+^${}()|[\]\\]/g;
+  const source = glob.replace(tokens, (token) => {
+    if (token === "**") return ".*";
+    if (token === "*") return "[^/]*";
+    if (token === "?") return "[^/]";
+    return token.length > 1 ? bracket(token) : `\\${token}`;
+  });
   return new RegExp(`^${source}(/|$)`);
 }
 
@@ -456,11 +490,7 @@ function removed(program: string, args: string[], dir: string): string[] {
 
 /** `find … -delete` и `find … -exec rm`: задевает ли найденное файлы под git. */
 function findRemoves(args: string[], dir: string, ctx: WatchContext): boolean {
-  const deletes = args.includes("-delete") ||
-    args.some((arg, i) => /^-(exec|execdir)$/.test(arg) && posix.basename(args[i + 1] ?? "") === "rm");
-  if (!deletes) return false;
-  const first = args.findIndex((arg) => /^[-(!]/.test(arg));
-  const starts = first === 0 ? ["."] : args.slice(0, first);
+  const starts = findStarts(args);
   // Имя сужает поиск; с отрицанием и `-o` берётся всё дерево.
   const simple = !args.some((arg) => ["!", "-not", "-o"].includes(arg));
   const name = simple && args.includes("-name") ? globToRegExp(args[args.indexOf("-name") + 1] ?? "*") : null;
