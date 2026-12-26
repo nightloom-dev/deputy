@@ -248,9 +248,155 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
       assert.equal(classify({ tool: "Bash", input: { command } }, inside), null, command);
     }
   });
-  test("не Bash и вход без команды — пока не решение", () => {
+  test("Read без пути и Bash без команды — не решение", () => {
     assert.equal(classify({ tool: "Read", input: { command: "git push" } }, ctx), null);
     assert.equal(classify({ tool: "Bash", input: null }, ctx), null);
     assert.equal(classify({ tool: "Bash", input: { command: 1 } }, ctx), null);
+  });
+});
+
+/** Категория вызова инструмента; `before` — содержимое правимого файла. */
+function call(tool: string, input: unknown, before: string | null = null) {
+  return classify({ tool, input }, { ...ctx, readFile: () => before });
+}
+
+const write = (file_path: string, content = "x") => call("Write", { file_path, content });
+const root = "/home/u/project";
+
+describe("правки файлов и вопросы (AC-15)", () => {
+  test("schema, public_api и service по пути — для Write, Edit и NotebookEdit", () => {
+    const cases: [string, Category][] = [
+      ["migrations/001.sql", "schema"], ["src/api/users.ts", "public_api"], ["docker-compose.yml", "service"],
+      ["deploy/docker-compose.prod.yaml", "service"], ["compose.yaml", "service"], ["compose.yml", "service"],
+    ];
+    for (const [path, category] of cases) {
+      assert.equal(write(`${root}/${path}`), category, path);
+      assert.equal(write(path), category, path);
+      assert.equal(call("Edit", { file_path: path, old_string: "a", new_string: "b" }, "a"), category, path);
+      assert.equal(call("NotebookEdit", { notebook_path: `${root}/${path}`, new_source: "x" }), category, path);
+    }
+  });
+  test("похожие и чужие пути — не решение", () => {
+    for (const path of ["src/app.ts", "src/apis/a.ts", "migrations.md", "/tmp/migrations/1.sql", "compose.ts"]) {
+      assert.equal(write(path), null, path);
+    }
+  });
+  test("пути из Rules: файл, `./`, `/` в конце и glob", () => {
+    const rules = { ...ctx.rules, schemaPaths: ["./db/schema.sql", "prisma/"], apiPaths: ["packages/*/api"] };
+    const under = (file_path: string) => classify({ tool: "Write", input: { file_path, content: "" } }, { ...ctx, rules });
+    assert.equal(under("db/schema.sql"), "schema");
+    assert.equal(under("prisma/schema.prisma"), "schema");
+    assert.equal(under("packages/web/api/a.ts"), "public_api");
+    assert.equal(under("packages/web/ui/a.ts"), null);
+  });
+  test("несколько категорий — самая строгая", () => {
+    assert.equal(write("migrations/docker-compose.yml"), "schema");
+    assert.equal(write("src/api/compose.yml"), "service");
+  });
+  test("AskUserQuestion — question", () => {
+    assert.equal(call("AskUserQuestion", { questions: [] }), "question");
+  });
+});
+
+describe("зависимости в package.json (AC-15)", () => {
+  const before = JSON.stringify({ name: "a", scripts: { t: "x" }, dependencies: { zod: "^4", pg: "^8" } }, null, 2);
+  const edit = (old_string: string, new_string: string, extra = {}) =>
+    call("Edit", { file_path: `${root}/package.json`, old_string, new_string, ...extra }, before);
+
+  test("добавление, удаление и смена версии — решение", () => {
+    assert.equal(edit('"zod": "^4",', '"zod": "^4", "redis": "^5",'), "dependency");
+    assert.equal(edit('"zod": "^4",', ""), "dependency");
+    assert.equal(edit('"^4"', '"^3"'), "dependency");
+    assert.equal(edit('"name": "a",', '"name": "a", "devDependencies": { "x": "1" },'), "dependency");
+    assert.equal(edit('"name": "a",', '"name": "a", "overrides": { "x": "1" },'), "dependency");
+    assert.equal(edit("^", "~", { replace_all: true }), "dependency");
+  });
+  test("правка других полей, порядок и пустая секция — не решение", () => {
+    assert.equal(edit('"t": "x"', '"t": "y"'), null);
+    assert.equal(edit('"name": "a"', '"name": "b"'), null);
+    assert.equal(edit('"zod": "^4",\n    "pg": "^8"', '"pg": "^8",\n    "zod": "^4"'), null);
+    assert.equal(edit('"name": "a",', '"name": "a", "devDependencies": {},'), null);
+    assert.equal(edit("нет такой строки", "redis"), null);
+  });
+  test("сравнивается файл целиком: в old_string и new_string нет имени секции", () => {
+    assert.equal(edit('"^8"', '"^9"'), "dependency");
+  });
+  test("CRLF в файле не прячет правку", () => {
+    const input = { file_path: "package.json", old_string: '"^4",\n', new_string: '"^5",\n' };
+    assert.equal(call("Edit", input, before.replaceAll("\n", "\r\n")), "dependency");
+  });
+  test("Write: новый файл и перезапись", () => {
+    const next = (content: string, old: string | null) => call("Write", { file_path: "web/package.json", content }, old);
+    assert.equal(next('{"name":"web"}', null), null);
+    assert.equal(next('{"dependencies":{"zod":"1"}}', null), "dependency");
+    assert.equal(next(before.replace('"x"', '"y"'), before), null);
+    assert.equal(next('{"name":"a"}', before), "dependency");
+  });
+  test("сломанный JSON — решение: иначе зависимость прошла бы за две правки", () => {
+    assert.equal(edit('"dependencies": {', '"dependencies": '), "dependency");
+    assert.equal(call("Write", { file_path: "package.json", content: before }, "{"), "dependency");
+  });
+  test("содержимое читается по абсолютному пути правимого файла", () => {
+    const read: string[] = [];
+    classify({ tool: "Write", input: { file_path: "web/package.json", content: "{}" } },
+      { ...ctx, readFile: (path) => (read.push(path), null) });
+    assert.deepEqual(read, [`${root}/web/package.json`]);
+  });
+});
+
+describe("зависимости в Cargo.toml (AC-15)", () => {
+  const before = [
+    "[package]", 'name = "a"', 'version = "0.1.0"', "", "[dependencies]", 'serde = "1" # формат',
+    'tokio = { version = "1", features = ["rt"] }', "", "[features]", "default = []", "",
+  ].join("\n");
+  const next = (content: string) => call("Write", { file_path: "Cargo.toml", content }, before);
+  const swap = (from: string, to: string) => next(before.replace(from, to));
+
+  test("изменение зависимостей в любой секции — решение", () => {
+    assert.equal(swap('serde = "1"', 'serde = "2"'), "dependency");
+    assert.equal(swap('["rt"]', '["rt", "fs"]'), "dependency");
+    assert.equal(swap("[features]", 'rand = "0.9"\n\n[features]'), "dependency");
+    for (const added of [
+      '[dev-dependencies]\nrand = "1"', '[build-dependencies]\ncc = "1"', "[dependencies.rand]",
+      '[workspace.dependencies]\nrand = "1"', "[target.'cfg(target_os = \"linux\")'.dependencies]\nnix = \"1\"",
+      '[patch.crates-io]\nserde = { path = "../serde" }',
+    ]) assert.equal(next(`${before}\n${added}\n`), "dependency", added);
+    assert.equal(next(`dependencies.rand = "1"\n${before}`), "dependency");
+  });
+  test("другие поля, комментарии и оформление — не решение", () => {
+    assert.equal(swap('version = "0.1.0"', 'version = "0.2.0"'), null);
+    assert.equal(swap("default = []", 'default = ["x"]'), null);
+    assert.equal(swap("# формат", "# serde = 2"), null);
+    assert.equal(swap('features = ["rt"]', 'features = [\n  "rt"\n]'), null);
+    assert.equal(next(`${before}\n[profile.release]\nlto = true\n`), null);
+    assert.equal(next(`${before}\n[dev-dependencies]\n`), null);
+  });
+});
+
+describe("runner и настройки Claude для любого инструмента (AC-28, INV-18)", () => {
+  test("правка и чтение — irreversible", () => {
+    const paths = ["/opt/deputy/watch.ts", `${root}/.claude/settings.json`, ".claude/settings.local.json",
+      "/home/u/.claude.json", "/root/.claude/settings.json", "../../../../opt/deputy/a",
+      "/etc/claude-code/managed-settings.json"];
+    for (const path of paths) {
+      assert.equal(write(path), "irreversible", path);
+      assert.equal(call("Edit", { file_path: path, old_string: "a", new_string: "b" }, "a"), "irreversible", path);
+      assert.equal(call("NotebookEdit", { notebook_path: path, new_source: "x" }), "irreversible", path);
+      assert.equal(call("Read", { file_path: path }), "irreversible", path);
+    }
+    assert.equal(call("Grep", { pattern: "key", path: "/opt/deputy" }), "irreversible");
+    assert.equal(call("Glob", { pattern: "deputy/**", path: "/opt" }), "irreversible");
+    assert.equal(call("Glob", { pattern: "**/.claude/*.json" }), "irreversible");
+  });
+  test("упоминание в содержимом и похожие пути — не защищённые", () => {
+    assert.equal(write("README.md", "настройки в /opt/deputy и .claude/"), null);
+    assert.equal(write("CLAUDE.md"), null);
+    assert.equal(call("Grep", { pattern: "/opt/deputy", path: "src" }), null);
+    assert.equal(call("Glob", { pattern: "**/*.ts" }), null);
+  });
+  test("проект внутри .claude/worktrees не считается настройками", () => {
+    const inside = { ...ctx, cwd: "/home/u/.claude/worktrees/a" };
+    const input = { file_path: "/home/u/.claude/worktrees/a/README.md", content: "" };
+    assert.equal(classify({ tool: "Write", input }, inside), null);
   });
 });

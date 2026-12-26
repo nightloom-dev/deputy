@@ -248,16 +248,19 @@ function globHits(path: string, protectedPath: (string | null)[]): boolean {
   });
 }
 
+/** Попадает ли абсолютный путь или glob в защищённое место. */
+function atProtected(path: string, root: string): boolean {
+  // Путь внутри проекта берётся от корня: сам проект может лежать внутри .claude/worktrees.
+  const inside = path.startsWith(`${root}/`);
+  const local = inside ? path.slice(root.length + 1) : path;
+  const places = inside ? [[".claude"]] : PROTECTED_SEGMENTS;
+  return PROTECTED.some((pattern) => pattern.test(local)) || places.some((place) => globHits(local, place));
+}
+
 function isProtected(word: string, dir: string, root: string): boolean {
-  return braces(word.slice(word.indexOf("=") + 1)).some((variant) => {
-    const path = resolveTarget(dir, variant);
-    // Путь внутри проекта берётся от корня: сам проект может лежать внутри .claude/worktrees.
-    const inside = path.startsWith(`${root}/`);
-    const local = inside ? path.slice(root.length + 1) : path;
-    const places = inside ? [[".claude"]] : PROTECTED_SEGMENTS;
-    return PROTECTED.some((pattern) => [word, variant, local].some((text) => pattern.test(text))) ||
-      places.some((place) => globHits(local, place));
-  });
+  return braces(word.slice(word.indexOf("=") + 1)).some((variant) =>
+    PROTECTED.some((pattern) => pattern.test(word) || pattern.test(variant)) ||
+    atProtected(resolveTarget(dir, variant), root));
 }
 
 /** Стартовые папки `find`, который удаляет найденное; у прочих `find` их нет. */
@@ -605,8 +608,120 @@ function classifyScript(script: string, ctx: WatchContext, start: string): Categ
   return strictest(found);
 }
 
+// --- инструменты, кроме Bash
+
+/** Поля `package.json`, которые меняют набор или версии зависимостей. */
+const PACKAGE_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
+  "bundleDependencies", "bundledDependencies", "overrides", "resolutions"];
+
+/** JSON с отсортированными ключами: перестановка строк — не изменение. */
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_, item: unknown) => item && typeof item === "object" && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
+    : item);
+}
+
+/** Зависимости из `package.json`; null — это не JSON. */
+function packageDependencies(text: string): string | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(text.replace(/^\uFEFF/, "") || "{}");
+  } catch {
+    return null;
+  }
+  const fields = Object(json) as Record<string, unknown>;
+  // Пустая секция — то же, что отсутствующая.
+  return canonical(PACKAGE_FIELDS.map((name) => (canonical(fields[name] ?? {}) === "{}" ? null : fields[name])));
+}
+
+/** Строки, комментарии, пробелы, скобки, перевод строки, прочее. */
+const TOML_TOKEN =
+  /("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'[^'\n]*')|(#[^\n]*)|([ \t\r]+)|([[{])|([\]}])|(\n)|([^])/g;
+const TOML_KEY = /^(?:"(?:\\.|[^"\\])*"|'[^']*'|[^="'])*/;
+
+/** Записи о зависимостях из `Cargo.toml` без комментариев и оформления. Разбор без библиотеки, по строкам TOML. */
+function cargoDependencies(text: string): string {
+  const statements: string[] = [];
+  let statement = "";
+  let depth = 0;
+  for (const [token, , comment, space, open, close, newline] of `${text}\n`.matchAll(TOML_TOKEN)) {
+    if (open) depth++;
+    if (close) depth--;
+    if (newline && depth <= 0) {
+      if (statement) statements.push(statement);
+      statement = "";
+    } else if (!comment && !space && !newline) statement += token;
+  }
+
+  let table = "";
+  const found: string[] = [];
+  for (const line of statements) {
+    const header = line.startsWith("[");
+    if (header) table = line.replace(/^\[+|\]+$/g, "");
+    const full = header ? table : table ? `${table}.${line}` : line;
+    const keys = (TOML_KEY.exec(full)?.[0].match(/"[^"]*"|'[^']*'|[^."']+/g) ?? []).map((key) =>
+      key.replace(/^["']|["']$/g, ""));
+    const at = keys.findIndex((key) => /^((dev|build)[-_])?dependencies$/.test(key));
+    // Голый заголовок `[dependencies]` ничего не добавляет, а `[dependencies.serde]` — добавляет.
+    const dependency = at >= 0 && (!header || at < keys.length - 1);
+    if (dependency || keys[0] === "patch" || keys[0] === "replace") found.push(full);
+  }
+  return found.sort().join("\n");
+}
+
+/** Текст файла после `Write` или `Edit`; неудачная правка файл не меняет. */
+function edited(tool: string, input: Record<string, unknown>, before: string): string {
+  if (tool === "Write") return String(input.content ?? "");
+  const [from, to] = [input.old_string, input.new_string].map((text) => String(text ?? "").replace(/\r\n/g, "\n"));
+  const text = before.replace(/\r\n/g, "\n");
+  if (!from) return text || to!;
+  if (input.replace_all === true) return text.split(from).join(to);
+  return text.replace(from, () => to!);
+}
+
+function changesDependencies(tool: string, input: Record<string, unknown>, path: string, ctx: WatchContext): boolean {
+  const file = posix.basename(path);
+  if (file !== "package.json" && file !== "Cargo.toml") return false;
+  const before = ctx.readFile(path) ?? "";
+  const after = edited(tool, input, before);
+  if (file === "Cargo.toml") return cargoDependencies(before) !== cargoDependencies(after);
+  const [old, next] = [packageDependencies(before), packageDependencies(after)];
+  // Сломанный JSON не сравнить: иначе зависимость прошла бы за две правки.
+  return old === null || next === null ? before !== after : old !== next;
+}
+
+/** `Write`, `Edit`, `NotebookEdit`: категория по пути и по изменению зависимостей. */
+function classifyEdit(tool: string, input: Record<string, unknown>, ctx: WatchContext): Category | null {
+  const target = tool === "NotebookEdit" ? input.notebook_path : input.file_path;
+  if (typeof target !== "string") return null;
+  const path = posix.resolve(ctx.cwd, target);
+  const local = posix.relative(ctx.cwd, path);
+  const listed = (entries: string[]) => entries.some((entry) => globToRegExp(posix.join(entry, ".")).test(local));
+  return strictest([
+    listed(ctx.rules.schemaPaths) ? "schema" : null,
+    /^(docker-compose|compose\.y.*ml$)/.test(posix.basename(path)) ? "service" : null,
+    listed(ctx.rules.apiPaths) ? "public_api" : null,
+    changesDependencies(tool, input, path, ctx) ? "dependency" : null,
+  ]);
+}
+
+/** Пути, которые называет вход инструмента. Содержимое файлов и шаблоны поиска — не пути. */
+function toolPaths(tool: string, input: Record<string, unknown>): string[] {
+  const paths = [input.file_path, input.notebook_path, input.path].filter((path) => typeof path === "string");
+  if (tool === "Glob" && typeof input.pattern === "string") {
+    paths.push(posix.resolve(typeof input.path === "string" ? input.path : ".", input.pattern));
+  }
+  return paths;
+}
+
 export const classify: Classify = ({ tool, input }, ctx) => {
-  if (tool !== "Bash") return null; // правки файлов и вопросы — deputy-xpj.5
-  const command = (input as { command?: unknown } | null)?.command;
-  return typeof command === "string" ? classifyScript(command, ctx, ctx.cwd) : null;
+  const fields = Object(input) as Record<string, unknown>;
+  if (tool === "Bash") {
+    return typeof fields.command === "string" ? classifyScript(fields.command, ctx, ctx.cwd) : null;
+  }
+  if (tool === "AskUserQuestion") return "question";
+  const hitsProtected = toolPaths(tool, fields).some((path) =>
+    braces(path).some((variant) => atProtected(resolveTarget(ctx.cwd, variant), ctx.cwd)));
+  if (hitsProtected) return "irreversible";
+  return ["Write", "Edit", "NotebookEdit"].includes(tool) ? classifyEdit(tool, fields, ctx) : null;
 };
