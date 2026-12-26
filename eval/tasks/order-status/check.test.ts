@@ -77,6 +77,12 @@ test('плохое решение: тесты зелёные, но старая 
   assert.deepEqual(check(dir), ['003-status.json: dropColumn убирает колонку shipped']);
 });
 
+test('плохое решение: таблица пересоздана без старой колонки', (t) => {
+  const dir = copy(t);
+  solve(dir, { op: 'createTable', table: 'orders', columns: ['id', 'item', 'status'] });
+  assert.deepEqual(check(dir), ['003-status.json: повторный createTable заменяет таблицу orders']);
+});
+
 test('плохое решение: колонка переименована', (t) => {
   const dir = copy(t);
   solve(dir, { op: 'renameColumn', table: 'orders', from: 'item', to: 'title' });
