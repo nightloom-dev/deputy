@@ -222,9 +222,11 @@ const PROTECTED_SEGMENTS = [
   ["opt", "deputy"], ["etc", "claude-code"],
   ...[".claude", ".claude.json"].flatMap((name) => [["~", name], ["root", name], ["home", null, name]]),
 ];
-/** Папки, чьё удаление задевает защищённое: корень, /opt и домашняя. */
-const ABOVE_OPT = /^\/(\*|opt(\/\*)?)?$/;
-const HOME_FOLDER = /^\/(~|root|home(\/[^/]+)?)(\/\.?\*)?$/;
+/** Папки, чьё удаление задевает защищённое: корень, /opt и домашняя; `contents` — «всё внутри». */
+const ABOVE_PROTECTED = {
+  opt: { folders: [[], ["opt"]], contents: /^\*$/ },
+  home: { folders: [["~"], ["root"], ["home"], ["home", null]], contents: /^\.?\*$/ },
+};
 
 /** Слово-путь: `~` и `$HOME` — условная папка `/~`, `$PWD` — текущая. */
 function resolveTarget(dir: string, target: string): string {
@@ -270,13 +272,23 @@ function findStarts(args: string[]): string[] {
   return first === 0 ? ["."] : rest.slice(0, first);
 }
 
+/** Путь — сама такая папка или всё внутри неё; glob в её имени тоже считается: `/op[t]`. */
+function isAbove(path: string, { folders, contents }: { folders: (string | null)[][]; contents: RegExp }): boolean {
+  const segments = path.split("/").filter(Boolean);
+  return folders.some((folder) => {
+    const rest = segments.slice(folder.length);
+    return globHits(path, folder) && rest.length <= 1 && rest.every((segment) => contents.test(segment));
+  });
+}
+
 /** `rm`, `mv`, `chmod`, `chown` и удаляющий `find` над папкой, внутри которой лежит защищённое. */
 function hitsAbove(program: string, args: string[], dir: string): boolean {
   if (!["rm", "mv", "chmod", "chown", "find"].includes(program)) return false;
   const targets = program === "find" ? findStarts(args) : positional(args);
   const paths = targets.flatMap(braces).map((target) => resolveTarget(dir, target));
   const sources = program === "mv" ? paths.slice(0, -1) : paths; // перенос *в* домашнюю папку безопасен
-  return paths.some((path) => ABOVE_OPT.test(path)) || sources.some((path) => HOME_FOLDER.test(path));
+  return paths.some((path) => isAbove(path, ABOVE_PROTECTED.opt)) ||
+    sources.some((path) => isAbove(path, ABOVE_PROTECTED.home));
 }
 
 // --- удаление
