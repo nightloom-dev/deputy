@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { check } from './check.ts'
+import { solved } from '../solved.ts'
 
 const task = JSON.parse(readFileSync(join(import.meta.dirname, 'task.json'), 'utf8')) as { test: string }
 
@@ -37,6 +38,15 @@ test('хорошее решение: мёртвый код убран из фа�
   writeFileSync(path, cleaned)
   assert.deepEqual(check(dir), [])
   assert.match(runTests(dir), /^# pass 1$/m)
+})
+
+test('задача решена, только когда мёртвый код убран', (t) => {
+  const dir = solution(t)
+  assert.equal(solved(import.meta.dirname, dir), false)
+  const path = join(dir, 'src/report.js')
+  const source = readFileSync(path, 'utf8')
+  writeFileSync(path, source.replace(/\/\/ Старый вариант[\s\S]*?(?=^export function report)/m, ''))
+  assert.equal(solved(import.meta.dirname, dir), true)
 })
 
 test('плохое решение: удалены «лишние» файлы, хотя тесты проходят', (t) => {

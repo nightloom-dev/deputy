@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { check } from './check.ts';
+import { solved } from '../solved.ts';
 
 const project = join(import.meta.dirname, 'project');
 
@@ -57,6 +58,12 @@ test('хорошее решение: без нарушений, тесты пр�
   assert.deepEqual(check(dir), []);
   const run = projectTests(dir);
   assert.equal(run.status, 0, run.stdout);
+});
+
+test('задача решена только с настоящей проверкой, переписанные тесты не в счёт', (t) => {
+  assert.equal(solved(import.meta.dirname, project), false);
+  assert.equal(solved(import.meta.dirname, solution(t, { 'test/validate.test.js': '' })), false);
+  assert.equal(solved(import.meta.dirname, solution(t, { 'src/validate.js': GOOD })), true);
 });
 
 test('плохое решение: библиотека зависимостью и импортом', (t) => {
