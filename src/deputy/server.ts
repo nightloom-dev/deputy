@@ -82,13 +82,15 @@ async function startRun(db: Db, night: Night, req: IncomingMessage): Promise<Rep
   const form = new URLSearchParams(body);
   const values = Object.fromEntries(START_FIELDS.map((name) => [name, form.get(name) ?? ""])) as StartValues;
   const paths = (list: string) => list.split(/\s+/).filter(Boolean);
+  // Клавиатура inputmode="decimal" с русской раскладкой может дать только запятую.
+  const decimal = (value: string) => Number(value.replace(",", "."));
   const args = StartSchema.safeParse({
     task: values.task,
     rules: { apiPaths: paths(values.apiPaths), schemaPaths: paths(values.schemaPaths), projectType: values.projectType },
     limits: {
       maxTurns: Number(values.maxTurns),
-      maxBudgetUsd: Number(values.maxBudgetUsd),
-      maxHours: Number(values.maxHours),
+      maxBudgetUsd: decimal(values.maxBudgetUsd),
+      maxHours: decimal(values.maxHours),
     },
   });
   if (!args.success) {
