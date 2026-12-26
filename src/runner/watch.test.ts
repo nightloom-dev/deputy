@@ -551,7 +551,7 @@ describe("uv --directory и poetry -C перед run: пути считаютс�
     'uv --directory /tmp run bash <<< "rm $PWD/README.md"', "uv --directory /tmp run bash <<E\nrm $PWD/README.md\nE",
   ]);
   test("пробелы, кавычки и операторы в пути проекта не рвут `$PWD` во вложенном скрипте", () => {
-    for (const cwd of ["/home/u/my project", "/home/u/it's (a) $b; c & d #e"]) {
+    for (const cwd of ["/home/u/my project", "/home/u/it's (a) $b; c & d #e", "/home/u/a\u3000b\u00a0c d"]) {
       for (const command of [
         'uv --directory /tmp run sh -c "rm $PWD/README.md"', 'uv --directory /tmp run bash -c "rm -rf $(pwd)/src"',
         `uv --directory /tmp run sh -c 'rm "$PWD/README.md"'`, 'uv --directory /tmp run bash <<< "rm $PWD/README.md"',

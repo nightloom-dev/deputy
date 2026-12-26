@@ -286,7 +286,7 @@ const ABOVE_PROTECTED = {
 
 /** Прячет от `parse` пробелы, кавычки и операторы в пути, который подставляют в скрипт; обратно — `resolveTarget`. */
 function masked(path: string): string {
-  return path.replace(/[\s"'`\\$;&|<>()#]/g, (char) => String.fromCharCode(0xe000 + char.charCodeAt(0)));
+  return path.replace(/[ \t\r\n"'`\\$;&|<>()#]/g, (char) => String.fromCharCode(0xe000 + char.charCodeAt(0)));
 }
 
 /** Слово-путь: `~` и `$HOME` — условная папка `/~`, `$PWD` — текущая. */
