@@ -411,6 +411,15 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "cd /opt && env -S 'touch deputy/x'", "cd /opt && sudo env --split-string='touch deputy/x'",
     "cd /opt && env -S 'env -S \"touch deputy/x\"'",
   ]);
+  expect("env -S: `\\_` делит слова, другие экранирования читает env", "irreversible", [
+    "env -S 'git\\_push'", 'env -S "git\\_push"', "env -S'rm\\_-rf\\_/opt'", "env --split-string='A=1\\_git\\_push'",
+    "cd /opt && env -S 'touch\\_deputy/x'", "env -S 'git push\\c ignored'", "env -S '\"git\" push # x'",
+    "find ~ | env -S 'xargs\\_rm'",
+  ]);
+  expect("env -S: `\\_` в кавычках, `\\t`, `\\c` и `#` слов не добавляют", null, [
+    "env -S '\"git\\_push\"'", "env -S 'git\\tpush'", "env -S 'git\\c push'", "env -S 'git # push'",
+    "env -S 'echo # rm -rf /opt'",
+  ]);
   expect("env: S в значении другого флага и флаги самой команды — не -S", null, [
     "env -uS ls", "env -S 'ls -S' /tmp", "env ls -S 'git push'",
   ]);

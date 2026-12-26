@@ -169,7 +169,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
     if (quote === "'") {
       if (char === "'") quote = "";
       else add(char);
-    } else if (char === "\\") {
+    } else if (char === "\\" && (quote !== '"' || '$`"\\\n'.includes(next))) { // в `"…"` прочие `\` остаются
       if (next !== "\n") { // перенос строки bash убирает: слово остаётся ключевым
         literal = true;
         add(next);
@@ -328,6 +328,41 @@ function skipFlags(args: string[], withValue: string[], attachedOnly?: string): 
   return args.slice(i);
 }
 
+/** Экранирования `env -S`, дающие управляющий символ внутри слова (слова он не делит). */
+const ENV_ESCAPES: Record<string, string> = { f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+
+/** Слова значения `env -S` по правилам GNU env, а не shell: `\_` делит слова, `\c` и `#` обрывают. */
+function envWords(value: string): string[] {
+  const words: string[] = [];
+  let word: string | null = null;
+  let quote = "";
+  const add = (text: string) => (word = (word ?? "") + text);
+  const endWord = () => {
+    if (word !== null) words.push(word);
+    word = null;
+  };
+  for (let i = 0; i < value.length; i++) {
+    const char = value.charAt(i);
+    const next = value.charAt(i + 1);
+    if (char === "\\" && (quote !== "'" || next === "'" || next === "\\")) {
+      i++;
+      if (next === "c" && !quote) break;
+      if (next === "_" && !quote) endWord();
+      else add(next === "_" ? " " : (ENV_ESCAPES[next] ?? next));
+    } else if (quote) {
+      if (char === quote) quote = "";
+      else add(char);
+    } else if (char === "'" || char === '"') {
+      quote = char;
+      add("");
+    } else if (" \t\n\v\f\r".includes(char)) endWord();
+    else if (char === "#" && word === null) break;
+    else add(char);
+  }
+  endWord();
+  return words;
+}
+
 /**
  * `env -S 'rm x'`: значение делится на слова и встаёт на место флага — дальше env читает их сам.
  * `null` — среди ведущих флагов env такого нет.
@@ -338,8 +373,7 @@ function splitString(args: string[]): string[] | null {
     const found = /^(?:-[^-uCS]*S|--split-string(?:=|$))(.*)$/s.exec(args[i]!);
     if (!found) continue;
     const value = found[1] || (args[i + 1] ?? "");
-    const words = parse(value).flatMap((command) => command.words);
-    return [...words, ...args.slice(i + (found[1] ? 1 : 2))];
+    return [...envWords(value), ...args.slice(i + (found[1] ? 1 : 2))];
   }
   return null;
 }
