@@ -1,13 +1,14 @@
 // Машина deputy: закрытый сервис admin и публичный http из одного процесса. docs/architecture/contracts/web.md.
 // Вход на admin делает Fly.io, не наш код; наш код принимает POST только со своей страницы.
 // Запущенный как процесс (`node src/deputy/server.ts`) собирает deputy целиком.
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { CardSchema, NightLimitsSchema, RulesSchema, type EvalResults, type Night } from "../contract.ts";
+import { CardSchema, NightLimitsSchema, RulesSchema, type Decide, type EvalResults, type Night } from "../contract.ts";
 import { CardIdTaken, openDb, type Db, type Run } from "./db.ts";
 import { makeDecide } from "./decide.ts";
 import { makeJudge } from "./judge.ts";
@@ -19,9 +20,13 @@ import { loadResults } from "./pages/results.ts";
 import { html } from "./pages/html.ts";
 import { lastValues, START_FIELDS, startPage, type StartValues } from "./pages/start.ts";
 import { loadTranslations, translatable, type Translations } from "./pages/translations.ts";
+import { TRY_CALLS, tryPage } from "./pages/try.ts";
 import { makeSprites } from "./sprites.ts";
 
-export type Deps = { db: Db; night: Night; videoUrl?: string; results?: EvalResults; translations?: Translations };
+export type Deps = {
+  db: Db; night: Night; decide: Decide; videoUrl?: string; results?: EvalResults; translations?: Translations;
+  now?: () => Date; // часы лимитов /try; те же, что у базы
+};
 
 type Reply = { status: number; type?: string; body?: string; location?: string };
 type Route = {
@@ -32,6 +37,9 @@ type Route = {
 };
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
+const HOUR_MS = 3_600_000;
+const TRIES_PER_HOUR = 5; // с одного адреса
+const TRIES_PER_DAY = 200; // на всех
 
 const text = (status: number, body: string): Reply => ({ status, type: "text/plain", body });
 const htmlPage = (body: string): Reply => ({ status: 200, type: "text/html", body });
@@ -173,11 +181,51 @@ const adminRoutes = ({ db, night, translations = {} }: Deps): Route[] => [
   },
 ];
 
-const publicRoutes = ({ db, videoUrl, results, translations }: Deps): Route[] => [
+/**
+ * Живое решение по готовому вызову. Лимиты проверяются до модели; идущие проверки тоже в счёт, иначе
+ * одновременные запросы прошли бы все. Отказ по лимиту не считается и показывает сохранённый ответ.
+ */
+function tryCall({ db, decide, now = () => new Date() }: Deps): Route["handle"] {
+  const running: string[] = []; // хэши адресов идущих проверок
+  return async (req) => {
+    const body = await readBody(req);
+    if (body === null) return text(413, "слишком большой запрос");
+    const id = new URLSearchParams(body).get("call");
+    const call = TRY_CALLS.find((c) => c.id === id);
+    if (!call) return text(400, "нет такого вызова");
+
+    // Адрес посетителя за прокси Fly.io (A-14); в базу — только хэш.
+    const address = String(req.headers["fly-client-ip"] ?? req.socket.remoteAddress);
+    const hash = createHash("sha256").update(address).digest("hex");
+    const since = (hours: number) => new Date(now().getTime() - hours * HOUR_MS);
+    const saved = db.savedTry(call.id);
+    if (
+      db.countTries(since(1), hash) + running.filter((h) => h === hash).length >= TRIES_PER_HOUR ||
+      db.countTries(since(24)) + running.length >= TRIES_PER_DAY
+    ) {
+      return htmlPage(tryPage({ call, decision: saved, saved: true, cards: db.listCards() }));
+    }
+
+    running.push(hash);
+    try {
+      const decision = await decide(call.input);
+      // Сбой модели тоже в счёт, но прежний сохранённый ответ не затирает.
+      const keep = decision.basis === "error" ? (db.savedTry(call.id) ?? decision) : decision;
+      db.addTry({ callId: call.id, addressHash: hash, response: keep });
+      return htmlPage(tryPage({ call, decision, saved: false, cards: db.listCards() }));
+    } finally {
+      running.splice(running.indexOf(hash), 1);
+    }
+  };
+}
+
+const publicRoutes = (deps: Deps): Route[] => [
+  { method: "POST", path: /^\/try$/, handle: tryCall(deps) },
   {
     method: "GET",
     path: /^\/$/,
     handle: () => {
+      const { db, videoUrl, results } = deps;
       const nights = db.listRuns().filter((run) => run.public).map((run) => nightData(db, run));
       return htmlPage(homePage(nights, videoUrl, results));
     },
@@ -187,6 +235,7 @@ const publicRoutes = ({ db, videoUrl, results, translations }: Deps): Route[] =>
     path: /^\/runs\/([^/]+)$/,
     // Закрытая ночь и несуществующая отвечают одинаково.
     handle: (_req, id) => {
+      const { db, translations } = deps;
       const run = db.getRun(id);
       return run?.public ? htmlPage(publicRunPage(nightData(db, run), translations)) : NOT_FOUND;
     },
@@ -244,9 +293,10 @@ function main(env: NodeJS.ProcessEnv): void {
   const workUrl = `http://runner--${work}.sprite.internal`;
   const toRunner: typeof fetch = (url, init) =>
     fetch(runnerUrl ? String(url).replace(workUrl, runnerUrl) : url, init);
+  const decide = makeDecide({ cards: db.activeCards, judge: makeJudge(), now: () => new Date() });
   const night = makeNight({
     db,
-    decide: makeDecide({ cards: db.activeCards, judge: makeJudge(), now: () => new Date() }),
+    decide,
     // Настоящий вызов платформы ещё не написан (A-3): чекпоинта нет, причина — в решении, ночь идёт дальше.
     sprites: makeSprites(
       async () => {
@@ -263,6 +313,7 @@ function main(env: NodeJS.ProcessEnv): void {
     {
       db,
       night,
+      decide,
       videoUrl: env.DEPUTY_VIDEO_URL,
       results: loadResults(env.DEPUTY_RESULTS || fileURLToPath(new URL("../../results.json", import.meta.url))),
       translations: loadTranslations(

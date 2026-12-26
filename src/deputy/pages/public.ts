@@ -1,18 +1,17 @@
 // Публичные страницы (SPEC §10, AC-9), по-английски (A-47). Весь чужой текст — только через redact (INV-19).
 // Задачи ночи и поля source здесь нет (A-26); видны лишь карточки, на которые сослалось решение.
-import type { Card, EvalResults, Verdict } from "../../contract.ts";
+import type { Card, EvalResults } from "../../contract.ts";
 import { redact } from "../../redact.ts";
 import type { DecisionRecord, Run } from "../db.ts";
 import { html, page, type Html } from "./html.ts";
+import { quote, VERDICT } from "./quote.ts";
 import { block, urgency, wanted, type Report } from "./report.ts";
+import { tryForm } from "./try.ts";
 import { modeTotals, type ModeTotals } from "./results.ts";
 import { shownStrings, translationOf, type Translations } from "./translations.ts";
 
 export type PublicNight = Pick<Report, "run" | "decisions">;
 
-const VERDICT: Record<Verdict["kind"], string> = {
-  allow: "allowed", deny: "denied", hold: "held for the owner", answer: "answered",
-};
 const RUN_STATUS: Record<Run["status"], string> = {
   running: "running", done: "finished", failed: "failed", stopped: "stopped",
 };
@@ -51,9 +50,6 @@ function summary({ run, decisions }: PublicNight): string {
   ].join(", ");
 }
 
-const quote = (card: Card, why: string): Html =>
-  html`<blockquote>${redact(card.id)}, ${redact(card.date.slice(0, 10))}: “${why}”</blockquote>`;
-
 function item(d: DecisionRecord, cards: Card[], translations: Translations): Html {
   // Перевод — отдельной строкой под оригиналом (ADR-0021), тоже через redact.
   const english = (text: string): Html | string => {
@@ -79,6 +75,7 @@ export function homePage(nights: PublicNight[], videoUrl?: string, results?: Eva
   );
   return page("en", "Deputy", html`<p>A deputy that answers Claude's questions overnight the way the owner would.</p>
 <p>${video}</p>
+${tryForm()}
 <h2>Open nights</h2>
 ${list.length ? html`<ul>${list}</ul>` : html`<p>No nights are published yet.</p>`}
 ${results ? comparison(results) : ""}`);

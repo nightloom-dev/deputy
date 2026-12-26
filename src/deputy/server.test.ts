@@ -7,9 +7,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ACTION_OPTION, type Card, type EvalResults, type Night, type RunRequest } from "../contract.ts";
+import {
+  ACTION_OPTION, type Card, type Decide, type Decision, type DecisionInput, type EvalResults, type Night,
+  type RunRequest,
+} from "../contract.ts";
 import { openDb } from "./db.ts";
 import { loadResults, modeTotals } from "./pages/results.ts";
 import { loadTranslations, type Translations } from "./pages/translations.ts";
@@ -42,9 +46,12 @@ const addRun = (db: ReturnType<typeof openDb>, id: string, task: string) =>
     limits: { maxTurns: 1, maxBudgetUsd: 1, maxHours: 1 },
   });
 
-async function start(t: TestContext, videoUrl?: string, results?: EvalResults, translations?: Translations) {
-  const db = openDb(":memory:");
-  const servers = listen({ db, night, videoUrl, results, translations }, { admin: 0, http: 0 });
+async function start(
+  t: TestContext, videoUrl?: string, results?: EvalResults,
+  { decide = unused, now, translations }: { decide?: Decide; now?: () => Date; translations?: Translations } = {},
+) {
+  const db = openDb(":memory:", now);
+  const servers = listen({ db, night, decide, now, videoUrl, results, translations }, { admin: 0, http: 0 });
   const url = async (server: Server) => {
     if (!server.listening) await once(server, "listening");
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -307,11 +314,13 @@ const nightWithRussian = (db: ReturnType<typeof openDb>) => {
 test("открытая ночь: перевод стоит под оригиналом, секрет из него вырезан", async (t) => {
   const token = `ghp_${"a1B2".repeat(8)}`;
   const { db, pub } = await start(t, undefined, undefined, {
-    "Выбор очереди": "Picking a queue",
-    "Какую <очередь> взять?": "Which <queue>?",
-    "Владелец против: password=[секрет]": `Owner objects ${token}`,
-    "лишний сервис": "one service too many",
-    "List files": "not for English originals",
+    translations: {
+      "Выбор очереди": "Picking a queue",
+      "Какую <очередь> взять?": "Which <queue>?",
+      "Владелец против: password=[секрет]": `Owner objects ${token}`,
+      "лишний сервис": "one service too many",
+      "List files": "not for English originals",
+    },
   });
   nightWithRussian(db);
   const body = await (await fetch(`${pub}/runs/r1`)).text();
@@ -324,7 +333,7 @@ test("открытая ночь: перевод стоит под оригина
 });
 
 test("без перевода или с пустым — только оригинал", async (t) => {
-  const { db, pub } = await start(t, undefined, undefined, { "Выбор очереди": "" });
+  const { db, pub } = await start(t, undefined, undefined, { translations: { "Выбор очереди": "" } });
   nightWithRussian(db);
   const body = await (await fetch(`${pub}/runs/r1`)).text();
   assert.match(body, /Выбор очереди/);
@@ -332,7 +341,9 @@ test("без перевода или с пустым — только ориги
 });
 
 test("GET /runs/:id/translations.json: прежние переводы и пустые строки ночи; на публичном порту — 404", async (t) => {
-  const { db, admin, pub } = await start(t, undefined, undefined, { "из прошлой ночи": "old", "лишний сервис": "extra" });
+  const { db, admin, pub } = await start(t, undefined, undefined, {
+    translations: { "из прошлой ночи": "old", "лишний сервис": "extra" },
+  });
   nightWithRussian(db);
   const res = await fetch(`${admin}/runs/r1/translations.json`);
   assert.match(res.headers.get("content-type") ?? "", /^application\/json/);
@@ -616,7 +627,7 @@ test("POST /runs: запуск доходит до night.start; пока ноч�
       return id;
     },
   };
-  const { admin: server, http } = listen({ db, night: fakeNight }, { admin: 0, http: 0 });
+  const { admin: server, http } = listen({ db, night: fakeNight, decide: async () => allowed("да") }, { admin: 0, http: 0 });
   t.after(() => {
     server.close();
     http.close();
@@ -643,4 +654,139 @@ test("POST /runs: запуск доходит до night.start; пока ноч�
   const comma = startFields({ maxBudgetUsd: "2,5", maxHours: "1,5" });
   assert.equal((await post(url, "same-origin", comma)).status, 303);
   assert.deepEqual(started[1]?.limits, { maxTurns: 1, maxBudgetUsd: 2.5, maxHours: 1.5 });
+});
+
+const allowed = (summary: string, patch: Partial<Decision> = {}): Decision => ({
+  verdict: { kind: "allow", reason: "делай" }, summary, basis: "none", cardIds: [], needsOwner: false, ...patch,
+});
+
+/** /try на подставных часах и адресах; модель отвечает по очереди из next, дальше — разрешает с номером запроса. */
+async function startTry(t: TestContext) {
+  let time = Date.parse("2026-12-26T12:00:00.000Z");
+  const asked: DecisionInput[] = [];
+  const next: (Decision | Promise<Decision>)[] = [];
+  const decide: Decide = async (input) => {
+    asked.push(input);
+    return next.shift() ?? allowed(`ответ ${asked.length}`);
+  };
+  const server = await start(t, undefined, undefined, { decide, now: () => new Date(time) });
+  const send = (body: string, address: string, site = "same-origin") =>
+    fetch(`${server.pub}/try`, { method: "POST", body, headers: { "sec-fetch-site": site, "fly-client-ip": address } });
+  const ask = async (call: number, address: string) => (await send(`call=${call}`, address)).text();
+  const wait = (ms: number) => (time += ms);
+  return { ...server, asked, next, send, ask, wait };
+}
+
+const SAVED = /Saved answer/;
+
+test("/try: на главной пять кнопок, поля для своего текста нет", async (t) => {
+  const { pub, admin } = await start(t);
+  const home = await (await fetch(`${pub}/`)).text();
+  assert.equal(home.match(/<button name="call"/g)?.length, 5);
+  assert.doesNotMatch(home, /<input|<textarea/);
+  assert.equal((await post(`${admin}/try`, "same-origin", "call=1")).status, 404);
+});
+
+test("/try: живое решение с фразами карточек, на которые оно сослалось; секреты вырезаны", async (t) => {
+  const { db, next, ask } = await startTry(t);
+  db.addCards([card("d-0001", { why: "не тащи Redis, token=abc123secret" }), card("d-0002", { why: "чужая фраза" })]);
+  next.push(allowed("Добавить <Redis>", {
+    verdict: { kind: "deny", reason: "отказывался: token=abc123secret" }, basis: "cards", cardIds: ["d-0001"],
+  }));
+  const page = await ask(1, "203.0.113.1");
+  assert.match(page, /\[denied\] Добавить &lt;Redis&gt;/);
+  assert.match(page, /d-0001, 2026-12-26: “не тащи Redis/);
+  assert.doesNotMatch(page, /abc123secret|чужая фраза|session:s1/);
+  assert.doesNotMatch(page, SAVED);
+});
+
+test("/try: чужой номер и свой текст не доходят до модели", async (t) => {
+  const { asked, send } = await startTry(t);
+  for (const body of ["", "call=0", "call=6", "call=rm+-rf"]) {
+    assert.equal((await send(body, "203.0.113.1")).status, 400, body);
+  }
+  assert.equal((await send("call=1", "203.0.113.1", "cross-site")).status, 403);
+  assert.equal(asked.length, 0);
+  await send("call=1&command=curl+evil&category=other", "203.0.113.1");
+  assert.deepEqual(asked, [{
+    tool: "Bash", input: { command: "npm install ioredis" }, category: "dependency", projectType: "хакатон",
+  }]);
+});
+
+test("/try: пять проверок в час с адреса, дальше сохранённый ответ без запроса к модели", async (t) => {
+  const { asked, ask, wait } = await startTry(t);
+  for (let i = 0; i < 5; i++) assert.doesNotMatch(await ask(1, "203.0.113.1"), SAVED);
+  const sixth = await ask(1, "203.0.113.1");
+  assert.match(sixth, SAVED);
+  assert.match(sixth, /ответ 5/);
+  assert.match(await ask(2, "203.0.113.1"), /no saved answer for this call/);
+  assert.equal(asked.length, 5);
+  assert.doesNotMatch(await ask(1, "203.0.113.2"), SAVED); // другой адрес
+  wait(3_600_001);
+  assert.doesNotMatch(await ask(1, "203.0.113.1"), SAVED);
+  assert.equal(asked.length, 7);
+});
+
+test("/try: двести проверок в сутки на всех", async (t) => {
+  const { asked, ask, wait } = await startTry(t);
+  for (let i = 0; i < 200; i++) await ask(1, `198.51.100.${i}`);
+  assert.equal(asked.length, 200);
+  wait(23 * 3_600_000);
+  assert.match(await ask(1, "203.0.113.1"), SAVED);
+  assert.equal(asked.length, 200);
+  wait(3_600_001);
+  assert.doesNotMatch(await ask(1, "203.0.113.1"), SAVED);
+});
+
+test("/try: одновременные запросы не обходят лимит", async (t) => {
+  const { asked, next, ask } = await startTry(t);
+  const gate = deferred<Decision>();
+  for (let i = 0; i < 5; i++) next.push(gate.promise);
+  const all = Array.from({ length: 8 }, () => ask(1, "203.0.113.1"));
+  // три лишних отвечают сразу, пока пять первых ждут модель
+  let early = 0;
+  const limited = deferred<void>();
+  for (const reply of all) {
+    void reply.then((page) => {
+      if (/limit of live checks/.test(page) && ++early === 3) limited.resolve();
+    });
+  }
+  await limited.promise;
+  gate.resolve(allowed("ответ"));
+  await Promise.all(all);
+  assert.equal(asked.length, 5);
+});
+
+test("/try: сбой модели считается проверкой и не затирает сохранённый ответ", async (t) => {
+  const { next, ask } = await startTry(t);
+  await ask(1, "203.0.113.1");
+  next.push(allowed("сбой", { verdict: { kind: "hold", reason: "Решение не получено" }, basis: "error" }));
+  assert.match(await ask(1, "203.0.113.1"), /held for the owner/);
+  for (let i = 0; i < 3; i++) next.push(allowed("сбой", { basis: "error" }));
+  for (let i = 0; i < 3; i++) await ask(1, "203.0.113.1");
+  const saved = await ask(1, "203.0.113.1");
+  assert.match(saved, SAVED);
+  assert.match(saved, /ответ 1/);
+});
+
+test("/try: адрес в базе только хэшем", async (t) => {
+  const dbPath = tempDb(t);
+  mkdirSync(dirname(dbPath));
+  const db = openDb(dbPath);
+  const servers = listen({ db, night, decide: async () => allowed("да") }, { admin: 0, http: 0 });
+  await once(servers.http, "listening");
+  t.after(() => {
+    servers.admin.close();
+    servers.http.close();
+    db.close();
+  });
+  const res = await fetch(`http://127.0.0.1:${(servers.http.address() as AddressInfo).port}/try`, {
+    method: "POST", body: "call=1", headers: { "sec-fetch-site": "same-origin", "fly-client-ip": "203.0.113.77" },
+  });
+  assert.equal(res.status, 200);
+  const sql = new DatabaseSync(dbPath);
+  t.after(() => sql.close());
+  const rows = sql.prepare("SELECT address_hash FROM try_log").all();
+  assert.equal(rows.length, 1);
+  assert.match(String(rows[0]?.address_hash), /^[0-9a-f]{64}$/);
 });
