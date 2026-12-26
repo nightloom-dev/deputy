@@ -334,6 +334,15 @@ test('после закрывающей кавычки буквальное зн
   for (const [text, clean] of samples) assert.equal(redact(text), clean);
 });
 
+test('кавычка перед `;` закрывает соседнюю строку и значение не прячет', () => {
+  for (const quote of ['"', "'", '`', '\\"']) {
+    for (const value of ['$tr0ng' + 'Pass', '.Secret' + '99', '|hunter' + '2']) {
+      const text = `x=${quote}a${quote};Password=${quote}${value}`;
+      assert.equal(redact(text), `x=${quote}a${quote};Password=${quote}[секрет]`, text);
+    }
+  }
+});
+
 test('много незакрытых кавычек подряд не подвешивают', () => {
   const started = performance.now();
   const units = ['token=" ', 'token=\\" ', 'token=" \n', 'token=\\" \n', 'password="$(\n', 'password=\\"$(', 'password=a\\', 'token=\\"\\\\', '"token=" ', '\\'];
@@ -373,9 +382,42 @@ test('сравнение и пустая строка в коде не меня�
   for (const text of samples) assert.equal(redact(text), text);
 });
 
+test('удвоенные кавычки внутри JSON-строки и четыре кавычки подряд', () => {
+  const p = ['hun', 'ter2'].join('');
+  for (const [open, close] of [
+    ['\\"\\"', ''],
+    ['\\"\\"', '\\"\\"'],
+    ['\\"\\"\\"', '\\"\\"\\"'],
+    ['\\"\\"\\"\\"', '\\"\\"\\"\\"'],
+    ['\\\\\\"\\\\\\"', '\\\\\\"\\\\\\"'],
+    ['""""', '""""'],
+    ["''''", "''''"],
+  ]) {
+    assert.equal(redact(`password=${open}${p}${close}`), `password=${open}[секрет]${close}`);
+  }
+  assert.equal(redact(`{"cmd":"password=\\"\\"${p}\\"\\""}`), '{"cmd":"password=\\"\\"[секрет]\\"\\""}');
+});
+
+test('пустые удвоенные кавычки внутри JSON-строки и четыре без значения не меняются', () => {
+  for (const text of [
+    'if (password == \\"\\")',
+    'password=\\"\\"',
+    '{"cmd":"password=\\"\\""}',
+    '{"cmd":"password=\\"\\"\\"\\"\\"\\""}',
+    'password=\\"\\"\\nдальше',
+    'password=\\\\\\"\\\\\\"\\\\\\\\nдальше',
+    'x.password==\\"\\" || y',
+    'token = \\"\\".join(parts)',
+    'password=""""',
+    'password=""""\n',
+  ]) {
+    assert.equal(redact(text), text);
+  }
+});
+
 test('много удвоенных кавычек подряд не подвешивают', () => {
   const started = performance.now();
-  for (const unit of ['token=""', 'token=""a', 'token=""" ', 'token=""a\\', '"']) {
+  for (const unit of ['token=""', 'token=""a', 'token=""" ', 'token=""a\\', '"', 'token=\\"\\"', 'token=\\"\\"\\"a', '\\"']) {
     redact(`token=${unit.repeat(100_000 / unit.length)}`);
   }
   assert.ok(performance.now() - started < 2000);
@@ -401,6 +443,9 @@ test('вырезает пароль в URL', () => {
     ['postgres://app:p@ss:w0rd@db:5432/x', 'postgres://app:[секрет]@db:5432/x'],
     ['redis://:hunter2@localhost', 'redis://:[секрет]@localhost'],
     ['"https://u:${P}x@h.io"', '"https://u:[секрет]@h.io"'],
+    ['redis://a@b:hunter2@localhost', 'redis://a@b:[секрет]@localhost'],
+    ['postgres://app@srv:hunter2@srv.postgres.database.azure.com/x', 'postgres://app@srv:[секрет]@srv.postgres.database.azure.com/x'],
+    ['smtp://ivan@example.com:hunter2@smtp.example.com:587', 'smtp://[почта]:[секрет]@smtp.example.com:587'],
   ];
   for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
 });
@@ -421,6 +466,23 @@ test('не трогает ссылки на переменные в заголо
     'http://localhost:3000/users/a@b',
     'https://example.com:8080',
     'git+ssh://git@github.com/a/b',
+    'ssh://git@example:22/a@b',
+    'redis://a@b:$REDIS_PASS@localhost',
   ];
   for (const text of samples) assert.equal(redact(text), text);
+});
+
+test('обрезанное значение с экранированной кавычкой внутри вырезается целиком', () => {
+  for (const quote of ['"', "'", '`']) {
+    for (const value of [`abc1\\${quote}def2`, `\\${quote}def2`, ` abc1\\${quote}def2`, `+abc1\\${quote} def2`]) {
+      // `'abc\' x` — закрытое значение: у `'` слэш перед пробелом ничего не экранирует.
+      if (quote === "'" && value.endsWith(' def2')) continue;
+      const clean = redact(`password=${quote}${value}\nдальше`);
+      assert.equal(clean, `password=${quote}[секрет]\nдальше`, clean);
+    }
+  }
+  assert.equal(redact('password="abc1\\" def2'), 'password="[секрет]');
+  assert.equal(redact('{"password":"abc1\\"def2'), '{"password":"[секрет]');
+  assert.equal(redact('{\\"token\\":\\" abc1\\\\\\"def2'), '{\\"token\\":\\"[секрет]');
+  assert.equal(redact('password="abc1\\"\nx'), 'password="[секрет]"\nx');
 });

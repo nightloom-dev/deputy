@@ -13,7 +13,7 @@ import type { Db } from "./db.ts";
 const AWAKE_MINUTES = 15;
 const RENEW_MS = 10 * 60_000;
 const SILENCE_MS = 60_000; // runner шлёт пустую строку каждые 15 с (contracts/runner.md): четыре пропущены — соединения нет
-const REQUEST_TIMEOUT_MS = 30_000; // POST /run и GET /state: ответ целиком, вместе с телом
+const REQUEST_TIMEOUT_MS = 30_000; // POST /run, POST /stop и GET /state: ответ целиком, вместе с телом
 const LEASE_TIMEOUT_MS = 30_000; // зависшая команда не должна держать очередь вызовов
 const ATTEMPTS = 8; // подряд без толку: с паузами это около двух минут
 const backoff = (attempt: number) => Math.min(1000 * 2 ** (attempt - 1), 30_000);
@@ -85,10 +85,10 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
         if (!response.ok) throw new Error(`runner: GET /state ответил ${response.status}`);
         return RunnerStateSchema.parse(await response.json());
       }),
-    stop: async () => {
-      const response = await fetcher(`${base}/stop`, { method: "POST" });
-      if (response.status !== 202) throw new Error(`runner: POST /stop ответил ${response.status}`);
-    },
+    stop: () =>
+      ask("POST", "/stop", {}, (response) => {
+        if (response.status !== 202) throw new Error(`runner: POST /stop ответил ${response.status}`);
+      }),
   };
 }
 
@@ -138,7 +138,7 @@ export type NightDeps = {
 };
 
 /** Ночь в памяти: всё остальное берётся из базы, поэтому переживает перезапуск. */
-type Watch = { runId: string; runner: Runner; continued: boolean; turns?: number; expired: AbortController };
+type Watch = { runId: string; runner: Runner; turns?: number; expired: AbortController };
 
 /** settled — дождаться конца всех начатых ночей. */
 export function makeNight(deps: NightDeps): Night & { settled: () => Promise<void> } {
@@ -358,9 +358,10 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     const ours = state.runId === run.id;
     // есть непрочитанные события или ход идёт — достаточно читать дальше
     if (ours && (state.lastSeq > run.lastSeq || ["running", "done", "stopped"].includes(state.status))) return;
+    // признак пишется до POST /run: лучше остановить ночь, чем продолжить её дважды (ADR-0019)
     const once = () => {
-      if (night.continued) throw new Error("work перезапустился повторно");
-      night.continued = true;
+      if (run.continued) throw new Error("work перезапустился повторно");
+      db.updateRun(run.id, { continued: true });
     };
     if (!run.sessionId) {
       // runner уже принимал запуск и потерял его до started: повторный start — то самое единственное продолжение
@@ -432,9 +433,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     let night: Watch | undefined;
     try {
       await hold();
-      night = {
-        runId, runner: deps.runner(load(runId).sprite), continued: false, expired: new AbortController(),
-      };
+      night = { runId, runner: deps.runner(load(runId).sprite), expired: new AbortController() };
       // новый запуск: событий ещё нет, считать нечего
       if (!recovering) night.turns = 0;
       stopClock = watchClock(night);

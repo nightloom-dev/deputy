@@ -50,8 +50,9 @@ const BARE_CHAR = String.raw`(?!&[\w.-]+=)[^\s"'${TICK}\\]`;
 const BARE_SLASH = String.raw`(?:(?:\\\\)+(?![nrt"'${TICK}\\])|\\(?![nrt\s"'${TICK}\\]))(?:(?!${NAME_PART}${SIGN_PART})${BARE_CHAR})*`;
 // Кавычка после `=` закрывает строку, открытую такой же перед именем (`"token="$TOKEN`, `"?token=".length`), а дальше
 // продолжение кода или шелла. Одного из двух признаков мало: `"token="hunter2` и `don't password='$abc` — значения.
+// Кавычка, за которой `;`, не открывает, а закрывает соседнюю: `x="a";Password="$tr0ng` — значение.
 function closesString(quote: string): string {
-  const opened = String.raw`(?<=${quote}[^\s"'${TICK}\\]{0,200}(?:${NAMES})${SIGN_PART}${quote})`;
+  const opened = String.raw`(?<=${quote}(?!;)[^\s"'${TICK}\\]{0,200}(?:${NAMES})${SIGN_PART}${quote})`;
   return String.raw`(?!${opened}(?:\$[\w{(]|\.[A-Za-z_]|[<>|&]))`;
 }
 
@@ -59,7 +60,9 @@ const PAIR = new RegExp(
   [
     `(${NAME_PART})(${SIGN_PART})`,
     '(?:',
-    String.raw`(["'${TICK}])(?!\3)((?:\\.|(?!\3)[^\\\n])*(?:\\(?=\3))?)(?=\3)`,
+    // Слэш перед последней кавычкой — часть значения только в конце строки, а у `'` ещё и перед пробелом или знаком.
+    // Иначе это экранированная кавычка обрезанного значения `"abc1\"def2`, и его берёт следующая ветка.
+    String.raw`(["'${TICK}])(?!\3)((?:\\.|(?!\3)[^\\\n])*(?:\\(?=\3(?![^\r\n])|'(?![^\s,;)\]}"'${TICK}])))?)(?=\3)`,
     '|',
     // Незакрытая кавычка. Отдельной веткой после закрытой: иначе `'abc\'` съел бы всё до конца строки.
     String.raw`(["'${TICK}])(?!\5)${VALUE_AHEAD}${closesString('\\5')}((?:\\.|[^\\\r\n])+\\?)(?=\r|\n|$)`,
@@ -68,12 +71,14 @@ const PAIR = new RegExp(
     // слэш в значении записан как 2n+2 слэша, кавычка — как 2n+1 слэш и кавычка.
     // n+1 слэш и кавычка — неверная запись, но не граница: иначе остаток значения утёк бы.
     // Значение берётся через lookahead и `\9`: без возвратов внутрь, иначе время экспоненциальное.
-    String.raw`(\\{1,15})(["'${TICK}])(?=((?:\7\7\\\\|\7\7\\\8|\\\7\8|(?!\7\8)[^\n])+))(?:\9(?=\7\8)|${VALUE_AHEAD}${closesString('\\7\\8')}\9)`,
+    // Перед значением кавычек может быть две и больше (`\"\"x`, `\"\"\"x`): после двух действует то же, что в ветке ниже.
+    String.raw`(\\{1,15})(["'${TICK}])((?:\7\8(?:(?:\7\8)+(?!\7\8|["'${TICK}])|(?!\\*["'${TICK}]|\\+[nrt]|[\s)\]},;:+&>]|<\/|\/>|\.\w+\()))?)`,
+    String.raw`(?=((?:\7\7\\\\|\7\7\\\8|\\\7\8|(?!\7\8)[^\n])+))(?:\10(?=\7\8)|${VALUE_AHEAD}${closesString('\\7\\8')}\10)`,
     '|',
     `((?:${BARE_CHAR})+(?:${BARE_SLASH})*|(?:${BARE_SLASH})+)`,
     '|',
-    // Удвоенные и утроенные кавычки: `""x`, `"""x"""`. После двух пробел, знак или вызов метода — это пустая строка в коде.
-    String.raw`((["'])\12(?:\12(?!\12)|(?![\s"'${TICK})\]},;:+&>]|<\/|\/>|\.\w+\(|\\[nrt"'${TICK}])))((?:\\.|(?!\12)[^\\\r\n])+\\?)`,
+    // Удвоенные, утроенные и больше: `""x`, `"""x"""`, `""""x""""`. После двух пробел, знак или вызов метода — это пустая строка в коде.
+    String.raw`((["'])\13(?:\13+(?!\13)|(?![\s"'${TICK})\]},;:+&>]|<\/|\/>|\.\w+\(|\\[nrt"'${TICK}])))((?:\\.|(?!\13)[^\\\r\n])+\\?)`,
     ')',
   ].join(''),
   'g',
@@ -117,12 +122,12 @@ function isCode(value: string, bare: string, spaced: boolean, next: string, rest
 }
 
 function redactPair(match: string, ...groups: (string | number | undefined)[]): string {
-  const [name, sign, quote, quoted, openQuote, tail, slashes, escapedQuote, escaped, bare = '', quotes, , inRun] =
+  const [name, sign, quote, quoted, openQuote, tail, slashes, escapedQuote, extraQuotes, escaped, bare = '', quotes, , inRun] =
     groups as (string | undefined)[];
   const inQuotes = quoted ?? tail ?? escaped ?? inRun;
   if (inQuotes !== undefined) {
     if (QUOTED_REF.test(inQuotes)) return match;
-    return `${name}${sign}${quote ?? openQuote ?? quotes ?? `${slashes}${escapedQuote}`}${SECRET}`;
+    return `${name}${sign}${quote ?? openQuote ?? quotes ?? `${slashes}${escapedQuote}${extraQuotes}`}${SECRET}`;
   }
   const [offset, text] = groups.slice(-2) as [number, string];
   const value = trimTail(bare);
@@ -139,7 +144,8 @@ function redactPair(match: string, ...groups: (string | number | undefined)[]): 
 // отличает только сама кавычка: открывает она строку или закрывает. Значение — в lookahead: пропущенное совпадение
 // не должно прятать следующую пару в той же строке.
 const CUT_VALUE = new RegExp(
-  String.raw`${NAME_PART}${SIGN_PART}(\\{0,15})(["'${TICK}])(?=([ \t)\]},;+](?:(?!\1\2)[^\r\n])*)(?![^\r\n]))`,
+  // Экранированные кавычка и слэш — как в PAIR. Значение берётся через lookahead и `\3`: без возвратов внутрь.
+  String.raw`${NAME_PART}${SIGN_PART}(\\{0,15})(["'${TICK}])(?=([ \t)\]},;+](?:\1\1\\\\|\1\1\\\2|(?!\1\2)[^\r\n])*))(?=\3(?![^\r\n]))`,
   'g',
 );
 // Кавычка вместе со слэшами перед ней (lookbehind — чтобы длинный ряд слэшей не стал квадратичным) или конец строки.
@@ -173,7 +179,8 @@ const BEARER =
   /(authorization(?:\\?["'`])?\]?[ \t]{0,32}[:=,][ \t]{0,32}(?:\\?["'`])?bearer[ \t]{1,32})([^\s"'`\\,;]+)/gi;
 
 // Пароль в `схема://user:пароль@host`. Имя ограничено, `/?#` кончают адрес хоста: иначе `host:80/a@b` — пароль.
-const URL_PASSWORD = /(:\/\/[^\s/?#@:"'`\\]{0,256}:)([^\s/?#"'`]+)(?=@)/g;
+// `@` в имени неверен по RFC 3986, но встречается: `user@server:пароль@host`, почта вместо имени.
+const URL_PASSWORD = /(:\/\/[^\s/?#:"'`\\]{0,256}:)([^\s/?#"'`]+)(?=@)/g;
 
 // Ссылка на переменную, заполнитель или вызов на месте секрета заголовка и URL.
 function isRef(value: string, next: string): boolean {

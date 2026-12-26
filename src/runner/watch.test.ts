@@ -536,3 +536,27 @@ describe("runner и настройки Claude для любого инструм
     }
   });
 });
+
+describe("uv --directory и poetry -C перед run: пути считаются от этой папки", () => {
+  expect("delete: файл под git внутри указанной папки", "delete", [
+    "uv --directory src run rm app.ts", "uv --directory=src run rm app.ts", "poetry -C src run rm app.ts",
+    "poetry -Csrc run rm app.ts", "poetry --directory src run git rm api/users.ts",
+    "poetry --directory=src run find . -name users.ts -delete", "uv --directory src run find api | xargs rm",
+    "(uv --directory src run find api) | xargs rm", "{ poetry -C src run find api; } | xargs rm",
+    "uv --directory docs --directory src run rm app.ts", "uv -q --directory src run poetry -C api run rm users.ts",
+    "cd src && uv --directory api run rm users.ts", "uv --directory src run bash -c 'rm app.ts'",
+    'uv --directory /tmp run rm "$PWD/README.md"', 'uv --directory "$DIR" run rm README.md',
+    'uv --directory /tmp run sh -c "rm $PWD/README.md"', 'uv --directory /tmp run bash -c "rm -rf $(pwd)/src"',
+    'uv --directory /tmp run bash -c "rm -rf $PWD"', "uv --directory src run bash -c 'rm $PWD/app.ts'",
+    'uv --directory /tmp run bash <<< "rm $PWD/README.md"', "uv --directory /tmp run bash <<E\nrm $PWD/README.md\nE",
+  ]);
+  expect("вне указанной папки таких файлов нет", null, [
+    "uv --directory /tmp run rm README.md", "poetry -C src run rm README.md", "uv --directory src run rm src/app.ts",
+    "uv --project src run rm app.ts", "poetry -P src run rm app.ts", "uv --directory /tmp run ls; rm app.ts",
+    "(uv --directory /tmp run find .) | xargs rm",
+  ]);
+  expect("irreversible: защищённое от указанной папки и перенаправление от текущей", "irreversible", [
+    "uv --directory /opt run rm -rf deputy", "poetry -C /opt run touch deputy/x", "uv --directory .. run rm -rf ..",
+    "cd /opt && uv --directory /tmp run cat a > deputy/x",
+  ]);
+});

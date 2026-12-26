@@ -3,7 +3,7 @@
 - Владелец: naezo (см. OWNERS)
 - Пути: `tools/provision.sh`, `tools/provision.test.ts`, `tools/probe/`
 - Контракты: своего нет
-- Связанные ADR: ADR-0005, ADR-0011
+- Связанные ADR: ADR-0005, ADR-0011, ADR-0024
 - Для карточки: `read: docs/spec/SPEC.md#13. Проверки, docs/spec/SPEC.md#12. Безопасность, docs/spec/SPEC.md#3. Архитектура, docs/spec/sources/hackathon.md#5. Sprites, docs/state/MILESTONES.md#Шаги человека, docs/spec/ACCEPTANCE.md#AC-39`
 
 ## Назначение

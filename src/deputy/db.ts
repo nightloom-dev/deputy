@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS runs (
   id TEXT PRIMARY KEY, sprite TEXT NOT NULL, parent_run_id TEXT REFERENCES runs(id), redo_decision_id TEXT,
   session_id TEXT, task TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
   last_seq INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, app_url TEXT,
-  public INTEGER NOT NULL DEFAULT 0, rules_json TEXT NOT NULL, limits_json TEXT NOT NULL, stop_reason TEXT
+  public INTEGER NOT NULL DEFAULT 0, rules_json TEXT NOT NULL, limits_json TEXT NOT NULL, stop_reason TEXT,
+  continued INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS decisions (
   id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id), tool_use_id TEXT, category TEXT NOT NULL,
@@ -74,6 +75,7 @@ const RunRow = z.object({
   rulesJson: json(RulesSchema),
   limitsJson: json(NightLimitsSchema),
   stopReason: z.string().nullable(),
+  continued: flag,
 }).transform(({ rulesJson, limitsJson, ...run }) => ({ ...run, rules: rulesJson, limits: limitsJson }));
 export type Run = z.output<typeof RunRow>;
 
@@ -110,6 +112,7 @@ export type NewRun = {
 export type RunPatch = {
   status?: Run["status"]; sessionId?: string; costUsd?: number; appUrl?: string; public?: boolean;
   stopReason?: string;
+  continued?: true; // назад не снимается (ADR-0019)
 };
 export type NewDecision = {
   id: string; runId: string; toolUseId?: string; category: Category; tool: string; input: unknown;
@@ -142,6 +145,10 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
   const sql = new DatabaseSync(path);
   sql.exec("PRAGMA journal_mode = WAL");
   sql.exec(SCHEMA);
+  // в базе, созданной раньше, колонки нет: CREATE TABLE IF NOT EXISTS её не добавит (ADR-0019)
+  if (!sql.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'continued'").get()) {
+    sql.exec("ALTER TABLE runs ADD COLUMN continued INTEGER NOT NULL DEFAULT 0");
+  }
 
   const run = (query: string, ...params: SQLInputValue[]) => sql.prepare(query).run(...params);
   const all = <T extends z.ZodType>(schema: T, query: string, ...params: SQLInputValue[]): z.output<T>[] =>
@@ -212,9 +219,9 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
       const { changes } = run(
         `UPDATE runs SET status = COALESCE(?, status), session_id = COALESCE(?, session_id),
           cost_usd = COALESCE(?, cost_usd), app_url = COALESCE(?, app_url), public = COALESCE(?, public),
-          stop_reason = COALESCE(?, stop_reason), finished_at = COALESCE(finished_at, ?) WHERE id = ?`,
+          stop_reason = COALESCE(?, stop_reason), continued = COALESCE(?, continued), finished_at = COALESCE(finished_at, ?) WHERE id = ?`,
         patch.status ?? null, patch.sessionId ?? null, patch.costUsd ?? null, patch.appUrl ?? null,
-        toFlag(patch.public), patch.stopReason ?? null, finished, id,
+        toFlag(patch.public), patch.stopReason ?? null, toFlag(patch.continued), finished, id,
       );
       mustChange(changes, id);
     },

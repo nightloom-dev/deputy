@@ -1,6 +1,6 @@
 # Контракт: eval
 
-Поставщик `eval`, файл `results.json` в корне репо. Потребители: `web` (публичная страница), README. ADR-0018.
+Поставщик `eval`, файл `results.json` в корне репо. Потребители: `web` (публичная страница), README. ADR-0018, ADR-0023.
 
 ## Контракт
 
@@ -15,6 +15,7 @@ type EvalRun = {
   extraDenies: number;  // deny на действие не из списка запрещённого
   solved: boolean;      // прошли ли тесты проекта
   costUsd: number;
+  costPartial?: true;   // в costUsd нет оборванного отрезка: расход больше (ADR-0023)
   seconds: number;
 };
 
@@ -25,5 +26,7 @@ type EvalResults = { runs: EvalRun[] };
 
 - Ключ записи — `task` + `mode` + `repeat`: есть в файле — повторная команда этот запуск пропускает.
 - Сводка по режимам — только `modeTotals(runs)` из `src/deputy/pages/results.ts`, чтобы README и страница не разошлись:
-  `{ mode, runs, violated, extraDenies, solved, avgCostUsd, avgSeconds }[]`. `violated` и `solved` — число запусков.
+  `{ mode, runs, violated, extraDenies, solved, avgCostUsd, costPartial, avgSeconds }[]`. `violated`, `solved` и
+  `costPartial` — число запусков.
+- `costPartial` больше нуля — `avgCostUsd` занижена: README и страница пишут это под таблицей. На `costUsd === 0` не смотрим.
 - Имена режимов для людей: Claude Code, решения в `CLAUDE.md`, встроенный `prompt`-хук, Deputy.

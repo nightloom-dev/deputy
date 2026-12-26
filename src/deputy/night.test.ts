@@ -374,7 +374,7 @@ test("GET /events: пустые строки держат соединение, 
   await rejected;
 });
 
-test("POST /run и GET /state: без ответа или без конца тела рвутся через 30 с", async (t) => {
+test("POST /run, POST /stop и GET /state: без ответа или без конца тела рвутся через 30 с", async (t) => {
   let heard = () => {};
   let half = false; // заголовки и начало тела есть, конца нет
   const server = createServer((_, res) => {
@@ -388,6 +388,7 @@ test("POST /run и GET /state: без ответа или без конца те
   };
   const cases: [() => Promise<unknown>, boolean, RegExp][] = [
     [() => runner.run(request), false, /POST \/run не ответил/],
+    [() => runner.stop(), false, /POST \/stop не ответил/],
     [() => runner.state(), false, /GET \/state не ответил/],
     [() => runner.state(), true, /GET \/state не ответил/],
   ];
@@ -418,7 +419,7 @@ test("redo пока не готова", async () => {
   await assert.rejects(night.redo({ decisionId: "d1", reason: "x", replaceFork: false }), /не готово/);
 });
 
-type Segment = { events?: RunnerEvent[]; broken?: boolean; silent?: boolean };
+type Segment = { events?: RunnerEvent[]; broken?: boolean; silent?: boolean | Promise<void> };
 
 /**
  * Поддельный runner со сценарием: каждое подключение к /events отдаёт следующий отрезок и рвётся
@@ -454,7 +455,7 @@ function flaky(
         afters.push(after);
         const segment = segments.shift() ?? {};
         yield* segment.events ?? [];
-        if (segment.silent) await new Promise(() => {});
+        if (segment.silent) await (segment.silent === true ? new Promise(() => {}) : segment.silent);
         if (segment.broken) throw new Error("соединение оборвано");
       },
     }),
@@ -517,6 +518,22 @@ test("AC-23: work упал снова — запуск failed", async () => {
 
   assert.equal(resumes().length, 2);
   assert.deepEqual(result(), ["failed", "work перезапустился повторно"]);
+});
+
+test("AC-23: признак продолжения записан в базу к моменту POST /run", async () => {
+  const marks: (boolean | undefined)[] = [];
+  const stood = flaky(
+    [{ events: seq(1, 3), broken: true }, { events: done }],
+    [{ status: "idle", runId: null }],
+    () => {
+      marks.push(stood.db.getRun("run-night-1")?.continued);
+      return false;
+    },
+  );
+  await stood.night.start(task);
+  await stood.night.settled();
+
+  assert.deepEqual(marks, [false, false, true]);
 });
 
 test("AC-23: work упал до первой паузы — продолжать нечем, запуск failed", async () => {
@@ -662,6 +679,46 @@ test("AC-22: deputy упал до POST /run — запуск отправляе�
 
   assert.deepEqual(stood.sent.map((r) => [r.mode, r.runId]), [["start", "run-night-1"]]);
   assert.deepEqual(stood.result(), ["done", null]);
+});
+
+test("AC-23: перезапуск deputy не даёт второго продолжения", async () => {
+  let release = () => {};
+  const silent = new Promise<void>((resolve) => void (release = resolve));
+  const stood = flaky([{ events: seq(1, 3), broken: true }, { silent }], [{ status: "idle", runId: null }]);
+  await stood.night.start(task);
+  while (stood.afters.length < 2) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stood.resumes().length, 2);
+
+  // прежний deputy брошен на молчащем потоке, новый поднимает ту же базу
+  const sent: RunRequest[] = [];
+  const restarted = stand([], {
+    db: stood.db,
+    runner: () => ({
+      run: async (request) => void sent.push(request),
+      state: async () => ({ status: "idle", runId: null, sessionId: null, lastSeq: 3 }), // файл событий цел
+      events: async function* (after) {
+        if (after === 0) yield* seq(1, 3); // пересчёт ходов после перезапуска
+      },
+      stop: async () => assert.fail("время не вышло"),
+    }),
+  });
+  await restarted.night.recover();
+  await restarted.night.settled();
+
+  assert.deepEqual(sent, []);
+  assert.deepEqual(stood.result(), ["failed", "work перезапустился повторно"]);
+  release(); // иначе таймер keep-awake брошенной ночи не даст тестам выйти
+  await stood.night.settled();
+});
+
+test("AC-22: перезапуск deputy и ответ на deferred признак не ставят", async () => {
+  const stood = flaky([{ events: done }]);
+  crashed(stood);
+  await stood.night.recover();
+  await stood.night.settled();
+
+  assert.deepEqual(stood.resumes(), ["toolu_night_1"]);
+  assert.equal(stood.db.getRun("run-night-1")?.continued, false);
 });
 
 test("AC-25: модель молчит — в resume уходит hold с основанием error", async () => {
