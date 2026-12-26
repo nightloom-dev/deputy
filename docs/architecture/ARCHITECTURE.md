@@ -49,7 +49,7 @@ web ──> night ──HTTP: /run, /events, /state──> runner ──> watch,
          │  └──> sprites ──> чекпоинт и форк work
          ├──> decide <── judge ──> коннектор Claude
          └──> db                                  runner ──> Claude Code ──> коннектор Claude
-eval ──> runner, decide, judge   напрямую, без Sprites и чекпоинтов
+eval ──> runner, decide, judge, pages/results.ts   напрямую, без Sprites
 все ──> src/contract.ts
 ```
 
