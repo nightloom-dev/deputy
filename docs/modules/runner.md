@@ -3,7 +3,7 @@
 - Владелец: naezo (см. OWNERS)
 - Пути: `src/runner/server.ts`, `src/runner/server.test.ts`
 - Контракты: `contracts/runner.md`, `contracts/common.md`
-- Связанные ADR: ADR-0005, ADR-0006, ADR-0008
+- Связанные ADR: ADR-0005, ADR-0006, ADR-0008, ADR-0022
 - Для карточки: `read: docs/spec/SPEC.md#6. Runner, docs/spec/SPEC.md#4. Как, docs/architecture/contracts/common.md#Контракт, docs/spec/ACCEPTANCE.md#AC-17, docs/spec/ACCEPTANCE.md#AC-18, docs/spec/ACCEPTANCE.md#AC-19`
 
 ## Назначение
