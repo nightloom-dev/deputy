@@ -363,6 +363,14 @@ test("ответ хука: deny и hold — deny с причиной, answer —
   });
 });
 
+test("ответ хука: массив вариантов multiSelect уходит одной строкой через запятую", async () => {
+  const answers = { "Кэш?": ["Redis", "Memcached"], "База?": "Postgres" };
+  const verdict = { kind: "answer", reason: "redo", answers };
+  const { outputs } = await finished({ ...resume, toolUseId: "q1", verdict }, { calls: [question] });
+  const { updatedInput } = outputs.q1 as { updatedInput: { answers: unknown } };
+  assert.deepEqual(updatedInput.answers, { "Кэш?": "Redis, Memcached", "База?": "Postgres" });
+});
+
 test("сбой в проверке — вызов остановлен, а не разрешён, и при готовом ответе тоже", async (t) => {
   t.mock.method(console, "error", () => {});
   const broken: Partial<LaunchDeps>[] = [
@@ -383,6 +391,8 @@ test("лимиты отрезка — stopped с причиной, прочий 
   assert.deepEqual((await finished(start, limit("error_during_execution"))).last, { type: "error", message: "error_during_execution" });
   const api = await finished(start, { result: { is_error: true, result: "API 529" } });
   assert.deepEqual(api.last, { type: "error", message: "API 529" });
+  const gone = await finished(resume, { result: { result: "", terminal_reason: "tool_deferred_unavailable" } });
+  assert.deepEqual(gone.last, { type: "error", message: "tool_deferred_unavailable" });
 });
 
 test("расход — за отрезок: прошлые вычитаются, счёт заново берётся как есть", async () => {
