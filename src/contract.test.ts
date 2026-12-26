@@ -29,3 +29,12 @@ test("resume без toolUseId не проходит", () => {
   assert.equal(RunRequestSchema.safeParse(base).success, false);
   assert.equal(RunRequestSchema.safeParse({ ...base, toolUseId: "t1" }).success, true);
 });
+
+test("continue: нужен sessionId, без toolUseId и решения", () => {
+  const base = {
+    runId: "r1", rules: { apiPaths: [], schemaPaths: [], projectType: "хакатон" },
+    limits: { maxTurns: 10, maxBudgetUsd: 1 }, mode: "continue",
+  };
+  assert.equal(RunRequestSchema.safeParse(base).success, false);
+  assert.equal(RunRequestSchema.safeParse({ ...base, sessionId: "s1" }).success, true);
+});

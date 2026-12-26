@@ -236,11 +236,33 @@ describe("флаги со значением и остальные формы (A
     "files=$(find src); echo $files | xargs rm", "files=$(find src); while read f; do rm \"$f\"; done <<< \"$files\"",
     "{ read f; rm \"$f\"; } < <(find src)",
   ]);
+  expect("delete: найденное читают в переменную или копят в цикле", "delete", [
+    "mapfile -t a < <(find src); rm \"${a[@]}\"", "readarray a <<< \"$(find src)\"; rm ${a[0]}",
+    "find src | mapfile -t; rm \"${MAPFILE[@]}\"", "read -r -a a <<< \"$(find src)\"; rm ${a[@]}",
+    "read -r < <(find src); rm $REPLY", "files=$(find src); read -ra a <<< \"$files\"; rm ${a[@]}",
+    "find src | while read f; do l=\"$l $f\"; done; rm $l", "find src | while read f; do a+=(\"$f\"); done; rm ${a[@]}",
+    "while IFS= read -r -d '' f; do a+=(\"$f\"); done < <(find src -print0); rm \"${a[@]}\"",
+    "while read f; do l=\"$l $f\"; done <<< \"$(find src)\"; rm $l", "for f in $(find src); do l+=\" $f\"; done; rm $l",
+    "find src | { read -r f; }; rm $f",
+  ]);
+  expect("delete: значение у последней буквы связки или слитно с ней — не имя переменной", "delete", [
+    "mapfile -td '' a < <(find src -print0); rm \"${a[@]}\"", "mapfile -td $'\\n' a < <(find src); rm \"${a[@]}\"",
+    "readarray -tn 5 a < <(find src); rm ${a[@]}", "mapfile -tu 3 a 3< <(find src) <<< \"$(find src)\"; rm ${a[@]}",
+    "mapfile -td '' < <(find src -print0); rm \"${MAPFILE[@]}\"", "mapfile -n5 a < <(find src); rm ${a[@]}",
+    "read -rn 100 < <(find src); rm $REPLY", "read -rd '' f < <(find src -print0); rm \"$f\"",
+    "read -rn100 f < <(find src); rm $f", "read -ra a <<< \"$(find src)\"; rm ${a[@]}",
+    "read -raa <<< \"$(find src)\"; rm ${a[@]}",
+  ]);
   expect("цикл и переменная удаляют не из git или только читают", null, [
     "for f in $(find src); do wc -l \"$f\"; done", "while read f; do echo \"$f\"; done < <(find src)",
     "files=$(find src); wc -l $files", "files=$(find src); files=/tmp/a; rm $files", "rm $(echo $(find /tmp))",
     "for f in $(find src); do echo; done; rm \"$x\"", "while read f; do rm \"$f\"; done < <(find /tmp)",
     "for f in a b; do echo \"$f\"; done; files=$(find src)",
+  ]);
+  expect("прочитанное в переменную не из find или заменённое", null, [
+    "mapfile -t a < <(find src); wc -l \"${a[@]}\"", "mapfile -t a < <(find /tmp); rm \"${a[@]}\"",
+    "files=$(find src); read -r files < list; rm $files", "f=$(find src); for f in a b; do :; done; rm $f",
+    "find src | while read f; do l=\"$l $f\"; done; rm /tmp/a",
   ]);
   expect("sh -c, цикл и $( … ) удаляют не из git", null, [
     "find . -name '*.pyc' | xargs sh -c 'rm \"$@\"' _", "find /tmp -exec sh -c 'rm \"$1\"' _ {} \\;",
@@ -299,6 +321,11 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "for f in $(find ~); do rm \"$f\"; done", "while read f; do rm \"$f\"; done < <(find ~)",
     "files=$(find ~); rm $files", "rm $(echo $(find ~))",
   ]);
+  expect("найденное над защищённым читают в переменную или копят в цикле", "irreversible", [
+    "mapfile -t a < <(find ~); rm \"${a[@]}\"", "read -r -a a <<< \"$(find ~)\"; rm ${a[@]}",
+    "find ~ | while read f; do l=\"$l $f\"; done; rm $l",
+    "mapfile -td '' a < <(find src ~ -print0); rm \"${a[@]}\"", "readarray -td '' a < <(find ~ -print0); rm \"${a[@]}\"",
+  ]);
   expect("найденное над защищённым только читают", null, [
     "find ~ | xargs sh -c 'cat \"$@\"' _", "find ~ -exec sh -c 'wc -l \"$1\"' _ {} \\;",
     "find ~ | while read f; do echo \"$f\"; done", "cat $(find ~)", "rm $(find ~/cache)",
@@ -314,6 +341,13 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
   expect("длинные флаги xargs со значением", "irreversible", [
     "find ~ | xargs --max-args 1 rm", "find ~ | xargs --max-procs 2 --max-chars 100 rm",
     "find ~ | xargs --delimiter x rm", "find ~ | xargs --process-slot-var SLOT rm",
+  ]);
+  expect("слитные флаги xargs со значением отдельным словом", "irreversible", [
+    "find ~ | xargs -0n 1 rm", "find ~ | xargs -rn 1 rm", "find ~ -print0 | xargs -0rP 4 rm",
+    "find ~ | xargs -rI {} rm {}", "find ~ | sudo xargs -tL 1 rm",
+  ]);
+  expect("значение внутри слитной группы xargs: следующее слово — программа", "irreversible", [
+    "find ~ | xargs -0n1 rm", "find ~ | xargs -In rm n", "find ~ | xargs -rIa rm a", "find ~ | xargs -iI rm",
   ]);
   expect("вывод подоболочки не доходит до xargs", null, [
     "(find ~); ls | xargs rm -f /tmp/a", "(find ~) || xargs rm -f /tmp/a", "{ find ~; }; ls | xargs rm -f /tmp/a",
@@ -550,6 +584,19 @@ describe("uv --directory и poetry -C перед run: пути считаютс�
     'uv --directory /tmp run bash -c "rm -rf $PWD"', "uv --directory src run bash -c 'rm $PWD/app.ts'",
     'uv --directory /tmp run bash <<< "rm $PWD/README.md"', "uv --directory /tmp run bash <<E\nrm $PWD/README.md\nE",
   ]);
+  test("пробелы, кавычки и операторы в пути проекта не рвут `$PWD` во вложенном скрипте", () => {
+    for (const cwd of ["/home/u/my project", "/home/u/it's (a) $b; c & d #e", "/home/u/a\u3000b\u00a0c d"]) {
+      for (const command of [
+        'uv --directory /tmp run sh -c "rm $PWD/README.md"', 'uv --directory /tmp run bash -c "rm -rf $(pwd)/src"',
+        `uv --directory /tmp run sh -c 'rm "$PWD/README.md"'`, 'uv --directory /tmp run bash <<< "rm $PWD/README.md"',
+        "uv --directory /tmp run bash <<E\nrm $PWD/README.md\nE", 'uv --directory /tmp run eval "rm $PWD/README.md"',
+        `uv --directory /tmp run sh -c 'git -C "$PWD" rm README.md'`, 'uv --directory /tmp run sh -c "git -C $PWD rm README.md"',
+        'uv --directory /tmp run sh -c "git -C $(pwd) rm -r src"', `uv --directory /tmp run sh -c "git -C '$PWD' rm README.md"`,
+      ]) {
+        assert.equal(classify({ tool: "Bash", input: { command } }, { ...ctx, cwd }), "delete", `${cwd}: ${command}`);
+      }
+    }
+  });
   expect("вне указанной папки таких файлов нет", null, [
     "uv --directory /tmp run rm README.md", "poetry -C src run rm README.md", "uv --directory src run rm src/app.ts",
     "uv --project src run rm app.ts", "poetry -P src run rm app.ts", "uv --directory /tmp run ls; rm app.ts",

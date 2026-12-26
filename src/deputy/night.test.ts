@@ -45,7 +45,7 @@ function stand(events: RunnerEvent[] = recorded, patch: Partial<NightDeps> = {})
   const runner: Runner = {
     run: async (request) => {
       requests.push(request);
-      if (request.mode === "start") return void steps.push("start");
+      if (request.mode !== "resume") return void steps.push(request.mode);
       const answered = db.listDecisions(request.runId).find((d) => d.toolUseId === request.toolUseId);
       steps.push(`resume ${request.toolUseId} ${state(answered?.id ?? "")}`);
     },
