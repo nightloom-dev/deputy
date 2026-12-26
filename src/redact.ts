@@ -207,7 +207,11 @@ const BEARER = new RegExp(
 const URL_USER = String.raw`:(?:\\{0,15}\/){2}[^\s/?#:"'${TICK}\\]{0,256}:`;
 const URL_CHAR = String.raw`[^\s/?#"'${TICK}]`;
 const OPENED = String.raw`(?<='[A-Za-z][\w+.-]{0,31})`;
-const AFTER_PORT = String.raw`(?!\d{1,5}'[,;+)\]}<>&|.:=%]|'[,;+)\]}])`;
+// Порт переменной (`:${PORT}'`) — тоже порт. Цифры, `'` и `<>&|.:=%` — начало пароля, если та же строка
+// закрывается дальше, после `@host`: `'u:2024'.x@db'`.
+const VAR_PORT = String.raw`\$(?:[A-Za-z_]\w{0,64}|\{[\w.]{1,64}\})`;
+const CLOSED_AFTER_HOST = String.raw`[^\s"'${TICK}]*@[^\s"'${TICK}@]*'(?![A-Za-z0-9])`;
+const AFTER_PORT = String.raw`(?!(?:\d{1,5}|${VAR_PORT})'[,;+)\]}]|${VAR_PORT}'[<>&|.:=%]|\d{1,5}'[<>&|.:=%](?!${CLOSED_AFTER_HOST})|'[,;+)\]}])`;
 const NEXT_STRING = String.raw`[,;+)\]}]{1,8}["'${TICK}]`;
 const URL_PASSWORDS = [
   `(${OPENED}${URL_USER})${AFTER_PORT}((?:${URL_CHAR}|'(?!${NEXT_STRING}))+)(?=@)`,
