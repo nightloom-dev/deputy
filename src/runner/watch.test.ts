@@ -710,6 +710,25 @@ describe("папка проекта — известный путь, а не т�
     }
   });
 
+  test("сосед, чьё имя начинается с имени проекта, — не проект", () => {
+    const cwd = "/home/u/.claude/worktrees/a";
+    for (const sibling of [`${cwd} b`, `${cwd}+1`, `${cwd}@2`, `${cwd}~`, `${cwd},x`, `${cwd}(1)`, `${cwd}:x`]) {
+      for (const tool of ["Write", "Read"]) {
+        const input = { file_path: `${sibling}/x`, content: "" };
+        assert.equal(classify({ tool, input }, { ...ctx, cwd }), "irreversible", `${tool} ${sibling}`);
+      }
+      for (const command of [`rm -rf "${sibling}/x"`, `echo 1 > "${sibling}/x"`, `sh -c "rm '${sibling}/x'"`]) {
+        assert.equal(bash(cwd, command), "irreversible", command);
+      }
+    }
+  });
+
+  test("проект вне .claude: его путь не вырезается — cwd=/opt не открывает /opt/deputy", () => {
+    for (const command of ["rm /opt/deputy/x", "echo 1 > /opt/deputy/x", 'sh -c "rm /opt/deputy/x"']) {
+      assert.equal(bash("/opt", command), "irreversible", command);
+    }
+  });
+
   test("проект — сама папка .claude: абсолютный путь к настройкам защищён", () => {
     assert.equal(bash("/home/u/.claude", "cat /home/u/.claude/settings.json"), "irreversible");
   });

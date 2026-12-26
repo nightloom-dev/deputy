@@ -416,10 +416,14 @@ function globHits(path: string, protectedPath: (string | null)[]): boolean {
   });
 }
 
-/** Текст без папки проекта: сама она бывает внутри .claude/worktrees и защищённой не считается. */
+/**
+ * Текст без папки проекта внутри .claude/worktrees: сама она защищённой не считается. Папка — только `root` и `root/…`
+ * (или перед закрывающей кавычкой): соседи `root b`, `root+1` остаются как есть.
+ */
 function withoutProject(text: string, root: string): string {
-  if (root.endsWith("/.claude")) return text; // проект — сами настройки: абсолютный путь к ним остаётся защищённым
-  return text.replace(new RegExp(`(?<![\\w.-])${escaped(root)}(?![\\w.-])`, "g"), ".");
+  // Проект — сами настройки: абсолютный путь к ним остаётся защищённым. Вне .claude вырезать нечего и нельзя (/opt).
+  if (!root.includes("/.claude/") || root.endsWith("/.claude")) return text;
+  return text.replace(new RegExp(`(?<![\\w.-])${escaped(root)}(?=$|/|["'](?:$|[\\s;&|)/]))`, "g"), ".");
 }
 
 /** Попадает ли абсолютный путь или glob в защищённое место. */
