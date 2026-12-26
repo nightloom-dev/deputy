@@ -155,6 +155,24 @@ test("равные даты: карточка «против» сильнее", 
   assert.equal(applyRules(action(), cards, judged([yes("a"), no("b")]), NOW).verdict.kind, "deny");
 });
 
+test("нечитаемая дата: карточка «против» не пропадает и не разрешает действие", () => {
+  for (const date of ["", "вчера", "20.12.2026", "12.01.2026", "2026-13-40"]) {
+    // сумма ноль: и одна против двух нечитаемых, и против свежей «за»
+    for (const other of [date, "2026-12-20"]) {
+      const cards = [card("yes", { date: other }), card("no", { date })];
+      const d = applyRules(action(), cards, judged([yes("yes"), no("no")]), NOW);
+      assert.equal(d.verdict.kind, "deny", `${date} / ${other}`);
+      assert.match(d.verdict.reason, /no \(дата неизвестна\)/);
+    }
+  }
+});
+
+test("нечитаемая дата: карточка «за» не свежее и весит как старая", () => {
+  assert.equal(duel({ date: "вчера" }, {}), "deny");
+  assert.equal(duel({ date: "вчера" }, { date: "2026-09-01" }), "deny");
+  assert.equal(duel({}, { date: "вчера" }), "deny");
+});
+
 test("ограничения: чужая, выключенная и без фразы карточка не влияют на итог (INV-15)", () => {
   const cards = [card("off", { active: false }), card("mute", { why: "  " })];
   const matches = [no("нет такой"), no("off"), no("mute")];
