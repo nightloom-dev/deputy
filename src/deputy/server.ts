@@ -57,6 +57,11 @@ async function importCards(db: Db, req: IncomingMessage): Promise<Reply> {
 const report = (db: Db, run: Run | undefined): Reply =>
   htmlPage(reportPage(run && { run, decisions: db.listDecisions(run.id), cards: db.listCards() }));
 
+const cardList = (db: Db): Reply => {
+  const decisions = db.listRuns().flatMap((run) => db.listDecisions(run.id));
+  return htmlPage(cardsPage(db.listCards(), decisions));
+};
+
 /** Повторное нажатие ничего не меняет; решение без ответа согласовать нечем. */
 function agree(db: Db, id: string): Reply {
   const decision = db.getDecision(id);
@@ -77,7 +82,7 @@ const adminRoutes = ({ db }: Deps): Route[] => [
     },
   },
   { method: "POST", path: /^\/decisions\/([^/]+)\/agree$/, handle: (_req, id) => agree(db, id) },
-  { method: "GET", path: /^\/cards$/, handle: () => htmlPage(cardsPage(db.listCards())) },
+  { method: "GET", path: /^\/cards$/, handle: () => cardList(db) },
   { method: "POST", path: /^\/cards\/import$/, anyOrigin: true, handle: (req) => importCards(db, req) },
   {
     method: "POST",

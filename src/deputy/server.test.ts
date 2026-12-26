@@ -192,3 +192,24 @@ test("отчёт: причина остановки словами, нерешё
   assert.ok(order[0]! > 0);
   assert.match(body, /\[без ответа\]/);
 });
+
+test("карточки: категория, дата, слова владельца, счётчик; выключенная помечена словом и без кнопки", async (t) => {
+  const { db, admin } = await start(t);
+  db.addCards([card("d-0001", { why: "лишний сервис" }), card("d-0002")]);
+  for (const [run, decision] of [["r1", "d1"], ["r2", "d2"]] as const) {
+    addRun(db, run, "задача");
+    db.createDecision({ id: decision, runId: run, category: "service", tool: "Bash", input: {} });
+    db.recordResult(decision, { cardIds: ["d-0001"] });
+  }
+  db.disableCard("d-0002");
+
+  const body = await (await fetch(`${admin}/cards`)).text();
+  const [, first = "", second = ""] = body.split("<article>");
+  assert.match(first, /\[включена\]/);
+  assert.match(first, /d-0001, сервис, 26\.12\.2026\. Сработала раз: 2/);
+  assert.match(first, /“лишний сервис”/);
+  assert.match(first, /action="\/cards\/d-0001\/disable"/);
+  assert.match(second, /\[выключена\]/);
+  assert.match(second, /Сработала раз: 0/);
+  assert.doesNotMatch(second, /<button/);
+});

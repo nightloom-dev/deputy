@@ -1,7 +1,7 @@
 // Отчёт за ночь на admin (SPEC §10): итог одной строкой, «Проверь первым», остальные решения.
 import type { Card, Verdict } from "../../contract.ts";
 import type { DecisionRecord, Run } from "../db.ts";
-import { html, page, type Html } from "./html.ts";
+import { html, page, ruDate, type Html } from "./html.ts";
 
 export type Report = { run: Run; decisions: DecisionRecord[]; cards: Card[] };
 
@@ -36,10 +36,7 @@ const urgency = (d: DecisionRecord): number => {
   return d.status === "pending" || d.needsOwner ? 2 : 3;
 };
 
-const quote = (card: Card): Html => {
-  const date = card.date.slice(0, 10).split("-").reverse().join(".");
-  return html`<blockquote>${card.id}, ${date}: “${card.why}”</blockquote>`;
-};
+const quote = (card: Card): Html => html`<blockquote>${card.id}, ${ruDate(card.date)}: “${card.why}”</blockquote>`;
 
 function item(d: DecisionRecord, cards: Card[]): Html {
   const agree = html`<form method="post" action="/decisions/${d.id}/agree"><button>Согласен</button></form>`;
