@@ -62,7 +62,7 @@ function openedBefore(quote: string): string {
   const spacedBefore = String.raw`(?<=[ \t]${quote}[ \t]{0,32},[ \t]{0,32}${quote})`;
   const spacedAfter = String.raw`(?<=${quote}[ \t]{0,32},[ \t]{1,32}${quote})`;
   const nextArgument = String.raw`(?=&)(?:${spacedBefore}|${spacedAfter})`;
-  const neighbor = String.raw`(?=[,&|])(?!${nextArgument})(?<=(?<![^=(\[{:,&|+\-*?!<>;/%~^ \t\r\n])${quote}${content}${quote})`;
+  const neighbor = String.raw`(?=[,&|])(?!${nextArgument})(?<=(?<![^=(\[{:,&|+\-*?!<>;/%~^.@ \t\r\n])${quote}${content}${quote})`;
   return String.raw`(?<=${quote}(?!;|${neighbor})[^\s"'${TICK}\\]{0,200}(?:${NAMES})${SIGN_PART}${quote})`;
 }
 function closesString(quote: string): string {
