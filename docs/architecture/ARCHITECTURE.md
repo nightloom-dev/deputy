@@ -114,6 +114,7 @@ eval ──> runner, decide, judge, pages/results.ts   напрямую, без 
 | `admin` — 8081, вход через Fly.io; `http` — 8080, публичный | `deputy` |
 | `/opt/deputy` — runner, `/opt/deputy/data/events.jsonl` — события | `work` |
 | `ANTHROPIC_BASE_URL` — адрес шлюза, вместо ключа заглушка (ADR-0011) | обе машины |
+| `DEPUTY_URL` (адрес `admin`), `DEPUTY_TOKEN` (токен организации) — для `import-cards --push` | машина владельца |
 | `DEPUTY_MODEL` — модель решений, по умолчанию `claude-opus-5-6` | `deputy` |
 
 Ключей в окружении нет. Адрес шлюза с `connection_id`, путь к базе и порты в тестах — тоже через окружение.
