@@ -22,7 +22,7 @@ Runs: .longhaul/tmp/dispatch/<id>.<role>.<n>.json (claude JSON with usage → `l
 
 [cloud] in machine.toml (docs/CLOUD.md of Longhaul): the same cycle on the VPS, but a run is a cloud session started by a
 claude.ai routine ($LONGHAUL_ROUTINES); it lives while the gate writes its events. The lead is a cloud session too:
-its events pile up in lead.md and wake a new one when the last has ended.
+its events pile up in lead.md and go, when it has ended its turn, to the same session (`say` in [cloud]) or to a new one.
 """
 import fcntl
 import hashlib
@@ -84,6 +84,9 @@ def save(st):
     tmp = STATE.with_suffix(".tmp")  # never half a file: a lost state starts every run again
     tmp.write_text(json.dumps(st, indent=1, ensure_ascii=False))
     tmp.replace(STATE)
+
+
+IDLE = "очередь пуста — закрой веху, если она готова, и спланируй следующую (plan-milestone)"
 
 
 def tell(st, key, text):
@@ -489,7 +492,7 @@ def fill(p, st):
     if ready or [i for i in mine if i.get("issue_type") not in ("epic", "gate", "message")]:
         st["told"].pop("idle", None)  # each time the queue runs out, not once a day: the lead may add a task and wait for it
     elif not st["jobs"]:  # the lead's landing of the milestone itself is not new work
-        tell(st, "idle", "очередь пуста — закрой веху, если она готова, и спланируй следующую (plan-milestone)")
+        tell(st, "idle", IDLE)
 
 
 def tick(p, st, last_status):
@@ -576,6 +579,7 @@ START_WAIT, SILENT = 600, 1200  # s without `start`, without any event: the run 
 TTL = {"worker": 6 * 3600, "reviewer": 6 * 3600, "lead": 72 * 3600}  # of a pass; the lead's: people go on in its session
 ACCOUNT_ERRORS = ("rate_limit", "billing_error", "authentication_failed", "account_on_hold", "oauth_org_not_allowed")
 LEAD = DIR / "lead.md"  # events for the lead that no session has got yet
+FULL = 150_000  # tokens of the lead's context: the next events go to a new session, before this one compacts (200K)
 CUT = "(прошлая сессия лида с этими событиями прервалась — часть могла быть сделана)\n\n"
 AUTHOR = {}
 
@@ -682,7 +686,7 @@ def outcome(p, job):
         job["at"] = ev[-1]["at"]
         if not job.get("url") and ev[-1].get("session"):  # the answer of /fire was lost
             job["url"] = f"https://claude.ai/code/{ev[-1]['session']}"
-        if ev[-1]["kind"] in ("stop", "fail"):
+        if ev[-1]["kind"] in ("stop", "fail", "unsaid"):
             return ev[-1]
     quiet = time.time() - (ev[-1]["at"] if ev else job["started"])
     return {"kind": "lost"} if quiet > (SILENT if ev else START_WAIT) else None
@@ -800,8 +804,16 @@ def start_cloud(p, st, tid, role, wt, extra, prev):
     save(st)
 
 
+def same_session(p, st, text):
+    """The address of the lead's session that takes the new events, "" — a new one: a milestone has one session. Needs
+    `say` in [cloud]: the login to claude.ai on this server (longhaul-cloud login)."""
+    here = st.get("here") or {}
+    fits = p["cloud"].get("say") and here.get("url") and here["ctx"] < FULL and IDLE not in text
+    return here["url"] if fits and time.time() > st.get("say_after", 0) else ""
+
+
 def lead(p, st):
-    """The lead's sessions: their `land` requests, how they ended; new events → one new session, when none is at work."""
+    """The lead's sessions: their `land` requests, how they ended; new events → to its session, when it is not at work."""
     now, leads, busy = time.time(), st.setdefault("leads", []), False
     leads[:] = [r for r in leads if now - r["started"] < TTL["lead"]]
     for r in list(leads):
@@ -810,6 +822,13 @@ def lead(p, st):
         for e in new:
             if e["kind"] == "land":
                 land_asked(p, st, e.get("args") or [])
+            elif e["kind"] == "stop" and r is leads[-1]:
+                used = (e.get("args") or ["0"])[0]
+                st["here"] = {"url": r["url"], "ctx": int(used) if used.isdigit() else 0}
+            elif e["kind"] == "start" and r.get("said"):  # the session has the new pass: its previous ones go
+                for x in [x for x in leads if x["url"] == r["url"] and x is not r]:
+                    revoke(p, x["run"])
+                    leads.remove(x)
         if end is None:
             busy = True
         elif not r.get("done"):  # after that a person may still go on in this session: its pass stays
@@ -819,16 +838,22 @@ def lead(p, st):
                 st["lead_fails"] = 0
                 log("лид закончил ход")
                 continue
-            if error in ACCOUNT_ERRORS or ACCOUNT.search(why):
+            st.pop("here", None)  # the next events go to a new session
+            if r.get("said") and end["kind"] != "fail" and not any(e["kind"] == "start" for e in ev):  # it takes no messages
+                if error == "login":
+                    st["say_after"] = int(now) + 3600
+                    tell(st, "login", f"не могу написать в сессию лида: вход в claude.ai на сервере не работает ({why[:200]}). Пока "
+                         f"открываю новые сессии. Человеку: `ssh -t cc longhaul-cloud login {p['machine']}`")
+            elif error in ACCOUNT_ERRORS or ACCOUNT.search(why):
                 pause(why or error, end["at"])
             else:
                 st["lead_fails"] = st.get("lead_fails", 0) + 1
                 if st["lead_fails"] >= 3:
                     st["lead_after"] = int(now) + 3600
-            if end["kind"] == "lost":
+            if end["kind"] in ("lost", "unsaid"):
                 revoke(p, r["run"])
                 leads.remove(r)
-            LEAD.write_text((CUT if ev else "") + r["text"].removeprefix(CUT) + "\n\n"
+            LEAD.write_text((CUT if ev and end["kind"] != "unsaid" else "") + r["text"].removeprefix(CUT) + "\n\n"
                             + (LEAD.read_text() if LEAD.is_file() else ""))
             log(f"сессия лида прервана ({end.get('text') or 'пропала'}) — её события получит следующая")
     DIR.mkdir(parents=True, exist_ok=True)
@@ -842,13 +867,21 @@ def lead(p, st):
         if rc == 3:  # «no events»
             f.truncate(size)
     text, model = LEAD.read_text().strip(), p["models"]["lead"]
-    if busy or not text or not may_start() or now < st.get("lead_after", 0) or not routines(st, model) or not author():
+    if busy or not text or not may_start() or now < st.get("lead_after", 0) or not author():
         return
-    h, token = grant(p, "lead", model=model, events=[text])
-    r = {"run": h, "started": int(now), "text": text, "seen": 0, "url": ""}
+    here = same_session(p, st, text)
+    if not here and not routines(st, model):
+        return
+    h, token = grant(p, "lead", model=model, events=[text], **({"goes_on": True} if here else {}))
+    r = {"run": h, "started": int(now), "text": text, "seen": 0, "url": here, "said": bool(here)}
     leads.append(r)
     save(st)
     LEAD.write_text("")
+    if here:  # longhaul-say sends it (vps/gate/say.py): the login is not for this process
+        f = Path(p["cloud"]["runs"]) / f"{h}.tmp"
+        f.write_text(json.dumps({"session": here, "address": f"{p['cloud']['gate'].rstrip('/')}#{token}"}))
+        f.replace(f.with_suffix(".say"))
+        return log(f"лид разбужен в той же сессии: {here}")
     got = fire(p, st, model, token)
     if got is None:
         revoke(p, h)

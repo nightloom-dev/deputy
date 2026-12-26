@@ -803,7 +803,7 @@ def review_model_cmd(task_id):
 
 def wait(args):
     if cloud_run():
-        print("Облачная сессия: событий здесь не ждут. Закончи ход — на новое событие диспетчер откроет новую сессию лида.")
+        print("Облачная сессия: событий здесь не ждут. Закончи ход — на новое событие диспетчер разбудит лида сам.")
         return 0
     js = ROOT / ".longhaul" / "adapters" / "claude" / "wake.mjs"
     os.execvp("node", ["node", str(js), "--wait", *(args[:1] or ["3600"])])

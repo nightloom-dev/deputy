@@ -28,7 +28,8 @@ RULES = {
               "- Папка — весь репозиторий, отдельной worktree нет; ветка уже выбрана, другую не создавай.",
     "reviewer": "- Код не правишь и не пушишь; единственный результат — вердикт через `scripts/hydrate verdict`.",
     "lead": "- Событий не жди: не запускай `hydrate wait` и `scripts/dispatch`. Разобрал всё — закончи ход: на новое событие "
-            "диспетчер откроет новую сессию. Что должно её пережить — в bd, STATE (`hydrate state --set`) или запушенных доках.\n"
+            "диспетчер разбудит тебя — здесь же или, на новую веху, новой сессией. Что должно её пережить — в bd, STATE "
+            "(`hydrate state --set`) или запушенных доках.\n"
             "- Правки доков и скелета — ветка `lead/<что>` от `origin/main`, push, затем `scripts/land <id> --branch "
             "lead/<что>`: сажает диспетчер на VPS, о неудаче придёт событие.\n"
             "- Человек может писать прямо в эту сессию: его слова — решение. Вопрос человеку — сообщением `to:human`, "
@@ -102,7 +103,7 @@ def start(text):
     if code != 200:
         die(f"шлюз не ответил ({code or body[:200]}) — повтори эту же команду через минуту")
     r = {**json.loads(body), **r}
-    again = cloud_run().get("token") == r["token"]
+    again = cloud_run().get("token") == r["token"] or (r.get("goes_on") and unsaved())
     RUN.parent.mkdir(parents=True, exist_ok=True)
     RUN.unlink(missing_ok=True)
     with open(os.open(RUN, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
@@ -113,6 +114,10 @@ def start(text):
             run(["git", "config", k, v])
     checkout(r.get("branch") or "main", role, again)
     event(r, "start")
+    if r.get("goes_on"):  # the lead's own session: the pack and the rules are above in this talk
+        print("Ты по-прежнему лид, пропуск обновлён.\n\n## Новые события\n\n" + "\n\n".join(r["events"]) + "\n\nПакет лида и "
+              "правила облака — выше в этом разговоре. Доска и main могли измениться: свежая сводка — `scripts/hydrate lead`.")
+        return 0
     print(f"Роль этой сессии — {NAME[role]}" + (f" задачи {r['task']}, а не лид (строка CLAUDE.md «эта сессия — лид» — "
                                                "не про тебя)." if role != "lead" else "."))
     if r.get("events"):
@@ -139,8 +144,9 @@ def hook():
     r, failed = cloud_run(), data.get("hook_event_name") == "StopFailure"
     said = (data.get("last_assistant_message") or "").strip()
     if failed:
-        if not r and os.environ.get("CLAUDE_CODE_REMOTE") == "true":  # the account's limit stops the very first request,
-            r = from_prompt(data.get("transcript_path"))  # before `start`: the address is only in the prompt
+        if os.environ.get("CLAUDE_CODE_REMOTE") == "true":  # the account's limit stops the very first request, before
+            new = from_prompt(data.get("transcript_path"))  # `start`: the address of this run is only in the prompt
+            r = new if new and new["gate"] == r.get("gate", new["gate"]) else r
         if r:
             event(r, "fail", f"{data.get('error') or 'unknown'}: {said or data.get('error_details') or ''}")
     elif r and data.get("background_tasks"):
@@ -152,16 +158,31 @@ def hook():
                               "сессией. Закоммить нужное, лишнее удали, `git push -q -u origin HEAD`, потом отчёт."},
                              ensure_ascii=False))
         else:
-            event(r, "stop", said)
+            event(r, "stop", said, args=[str(context(data.get("transcript_path")))])
+    return 0
+
+
+def context(transcript):
+    """Tokens in the session's context — of its last request; 0 — unknown."""
+    try:
+        for line in reversed(Path(transcript).read_text(errors="replace").splitlines()):
+            if '"usage"' in line:
+                e = json.loads(line)
+                if e.get("type") == "assistant" and not e.get("isSidechain"):
+                    u = e["message"]["usage"]
+                    return sum(u.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     return 0
 
 
 def from_prompt(transcript):
+    """The newest pass of this talk."""
     try:
-        found = re.search(r"https?://[^\s\"'\\#]+/gate#[\w-]+", Path(transcript).read_text(errors="replace"))
+        found = re.findall(r"https?://[^\s\"'\\#]+/gate#[\w-]+", Path(transcript).read_text(errors="replace"))
     except (OSError, TypeError):
         return {}
-    return address(found[0]) if found else {}
+    return address(found[-1]) if found else {}
 
 
 if __name__ == "__main__":
