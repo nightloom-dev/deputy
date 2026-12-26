@@ -107,7 +107,11 @@ ensure_runtime() {
     /usr/bin/node -v | grep "^v24\."
     claude_version() { claude --version | grep -oE "[0-9]+\.[0-9]+\.[0-9]+" | head -n1; }
     old_claude() { [ "$(printf "%s\n" 2.1.349 "$(claude_version)" | sort -V | head -n1)" != 2.1.349 ]; }
-    if old_claude; then claude update; fi
+    if old_claude; then
+      claude update
+      # Новая версия ложится в ~/.local/bin, а при входе этого каталога в PATH могло не быть.
+      export PATH="$HOME/.local/bin:$PATH"; hash -r
+    fi
     if old_claude; then echo "Claude Code ниже 2.1.349" >&2; exit 1; fi
     echo "Claude Code $(claude_version)"
     id "$1" >/dev/null 2>&1 || sudo useradd --system --create-home --shell /bin/bash "$1"

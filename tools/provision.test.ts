@@ -146,6 +146,34 @@ test("окружение ставится на оба Sprite, sudo у польз
   assert.match(runtime[1] ?? "", /^sprites exec -o test-org -s deputy [\s\S]* provision deputyd no$/);
 });
 
+for (const [updated, passes] of [["2.1.350", true], ["2.1.300", false]] as const) {
+  test(`claude update кладёт ${updated} в ~/.local/bin, которого не было в PATH`, async () => {
+    const { changes } = (await (await stand())()).state;
+    const sent = changes.find((line) => line.startsWith("sprites exec") && line.includes("claude update")) ?? "";
+    // Проверка версии ровно в том виде, в каком ушла на Sprite; остальное требует sudo и /usr/bin/node.
+    const check = /claude_version\(\) \{[\s\S]*echo "Claude Code \$\(claude_version\)"/.exec(sent)?.[0];
+    assert.ok(check, sent);
+
+    const home = await mkdtemp(join(tmpdir(), "provision-home-"));
+    dirs.push(home);
+    await mkdir(join(home, "image"));
+    await writeFile(
+      join(home, "image", "claude"),
+      `#!/bin/sh
+if [ "$1" != update ]; then echo "2.1.286 (Claude Code)"; exit; fi
+mkdir -p "$HOME/.local/bin"
+printf '#!/bin/sh\\necho "${updated} (Claude Code)"\\n' > "$HOME/.local/bin/claude"
+chmod +x "$HOME/.local/bin/claude"
+`,
+      { mode: 0o755 },
+    );
+    const env = { HOME: home, PATH: [join(home, "image"), "/usr/bin", "/bin"].join(delimiter) };
+    const run = promisify(execFile)("bash", ["-c", `set -euo pipefail; ${check}`], { env });
+    if (passes) assert.match((await run).stdout, new RegExp(`Claude Code ${updated}`));
+    else await assert.rejects(run, /Claude Code ниже 2\.1\.349/);
+  });
+}
+
 test("на work заводится git-репо проекта от deputyd, runner получает его путь", async () => {
   const run = await stand();
   const { changes } = (await run()).state;
