@@ -2,7 +2,7 @@
 import type { Card, Decision, DecisionInput } from "../../contract.ts";
 import { redact } from "../../redact.ts";
 import { html, page, type Html } from "./html.ts";
-import { quote, VERDICT } from "./public.ts";
+import { quote, VERDICT } from "./quote.ts";
 import { wanted } from "./report.ts";
 
 export type TryCall = { id: string; label: string; input: DecisionInput };
