@@ -1,0 +1,28 @@
+# Владение модулями. Меняется только людьми.
+# Формат: <модуль> <машина> <путь> [<путь>...]   (каталог — с / на конце)
+# Ветка воркера <модуль>/<id> может менять только пути своей машины и общие (не указанные здесь).
+# Общие файлы, которые меняет только лид, — docs/architecture/ARCHITECTURE.md, «Общие файлы».
+#
+# Сейчас всё у одной машины. Деление на двоих из SPEC §14 — блоки A и B ниже. Включить его одной правкой:
+#   sed -i '/^# --- B/,/^# --- конец B/ s/ naezo / <вторая машина> /' OWNERS
+# `provision.sh` и `import-cards.ts` лежат в tools/, а не в scripts/, как в SPEC §3: см. ASSUMPTIONS A-29.
+
+# --- A: машины и ночь (A1–A9)
+provision  naezo  tools/provision.sh tools/provision.test.ts tools/probe/
+runner     naezo  src/runner/server.ts src/runner/server.test.ts
+watch      naezo  src/runner/watch.ts src/runner/watch.test.ts
+drift      naezo  src/runner/drift.ts src/runner/drift.test.ts
+night      naezo  src/deputy/night.ts src/deputy/night.test.ts
+sprites    naezo  src/deputy/sprites.ts src/deputy/sprites.test.ts
+demo       naezo  demo-app/
+eval       naezo  eval/run.ts eval/run.test.ts
+# --- конец A
+
+# --- B: решения и владелец (B1–B10)
+judge      naezo  src/deputy/judge.ts src/deputy/judge.test.ts
+decide     naezo  src/deputy/decide.ts src/deputy/decide.test.ts
+db         naezo  src/deputy/db.ts src/deputy/db.test.ts
+web        naezo  src/deputy/server.ts src/deputy/server.test.ts src/deputy/pages/
+cards      naezo  tools/import-cards.ts tools/import-cards.test.ts src/redact.ts src/redact.test.ts
+tasks      naezo  eval/tasks/
+# --- конец B

@@ -1,0 +1,17 @@
+# Разрешённые зависимости: <пакет> <ADR-NNNN>
+# verify сверяет манифесты (package.json, Cargo.toml) с этим списком; ADR-файл должен существовать.
+typescript ADR-0002
+@types/node ADR-0002
+eslint ADR-0002
+@eslint/js ADR-0002
+typescript-eslint ADR-0002
+dependency-cruiser ADR-0002
+vitest ADR-0002
+@playwright/test ADR-0002
+jscpd ADR-0002
+knip ADR-0002
+# Приложение: ровно три зависимости (SPEC §3). @modelcontextprotocol/sdk Agent SDK требует сам: если npm впишет его в
+# package.json, нужна строка и здесь. Строку vitest лид убирает вместе с пакетом (ADR-0004).
+@anthropic-ai/claude-agent-sdk ADR-0003
+@anthropic-ai/sdk ADR-0003
+zod ADR-0003
