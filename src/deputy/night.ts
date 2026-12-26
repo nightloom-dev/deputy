@@ -138,7 +138,7 @@ export type NightDeps = {
 };
 
 /** Ночь в памяти: всё остальное берётся из базы, поэтому переживает перезапуск. */
-type Watch = { runId: string; runner: Runner; continued: boolean; turns?: number; expired: AbortController };
+type Watch = { runId: string; runner: Runner; turns?: number; expired: AbortController };
 
 /** settled — дождаться конца всех начатых ночей. */
 export function makeNight(deps: NightDeps): Night & { settled: () => Promise<void> } {
@@ -358,9 +358,10 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     const ours = state.runId === run.id;
     // есть непрочитанные события или ход идёт — достаточно читать дальше
     if (ours && (state.lastSeq > run.lastSeq || ["running", "done", "stopped"].includes(state.status))) return;
+    // признак пишется до POST /run: лучше остановить ночь, чем продолжить её дважды (ADR-0019)
     const once = () => {
-      if (night.continued) throw new Error("work перезапустился повторно");
-      night.continued = true;
+      if (run.continued) throw new Error("work перезапустился повторно");
+      db.updateRun(run.id, { continued: true });
     };
     if (!run.sessionId) {
       // runner уже принимал запуск и потерял его до started: повторный start — то самое единственное продолжение
@@ -432,9 +433,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     let night: Watch | undefined;
     try {
       await hold();
-      night = {
-        runId, runner: deps.runner(load(runId).sprite), continued: false, expired: new AbortController(),
-      };
+      night = { runId, runner: deps.runner(load(runId).sprite), expired: new AbortController() };
       // новый запуск: событий ещё нет, считать нечего
       if (!recovering) night.turns = 0;
       stopClock = watchClock(night);

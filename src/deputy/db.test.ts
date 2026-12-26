@@ -155,6 +155,38 @@ test("статус запуска: finishedAt ставится один раз, 
   assert.deepEqual(db.unfinishedRuns(), []);
 });
 
+test("база со старой схемой runs: колонка continued добавляется, строка цела, признак переживает открытие", () => {
+  const dir = mkdtempSync(join(tmpdir(), "deputy-db-"));
+  try {
+    const path = join(dir, "db.sqlite");
+    const old = new DatabaseSync(path);
+    old.exec(`CREATE TABLE runs (
+      id TEXT PRIMARY KEY, sprite TEXT NOT NULL, parent_run_id TEXT REFERENCES runs(id), redo_decision_id TEXT,
+      session_id TEXT, task TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
+      last_seq INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, app_url TEXT,
+      public INTEGER NOT NULL DEFAULT 0, rules_json TEXT NOT NULL, limits_json TEXT NOT NULL, stop_reason TEXT
+    )`);
+    old.prepare(
+      `INSERT INTO runs (id, sprite, task, status, started_at, last_seq, rules_json, limits_json)
+        VALUES ('r1', 'work', 'старая', 'running', '2026-12-26T10:00:00Z', 7, ?, ?)`,
+    ).run(JSON.stringify(newRun.rules), JSON.stringify(newRun.limits));
+    old.close();
+
+    const db = openDb(path);
+    const run = db.getRun("r1");
+    assert.deepEqual([run?.task, run?.lastSeq, run?.continued], ["старая", 7, false]);
+    db.updateRun("r1", { continued: true });
+    db.updateRun("r1", { costUsd: 1 });
+    db.close();
+
+    const again = openDb(path);
+    assert.equal(again.getRun("r1")?.continued, true);
+    again.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("переделка — новый запуск со ссылкой на исходный", () => {
   const db = withDecision();
   db.createRun({ ...newRun, id: "r2", sprite: "fork", parentRunId: "r1", redoDecisionId: "d1" });
