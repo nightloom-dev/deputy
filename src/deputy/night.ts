@@ -1,5 +1,6 @@
 // Цикл ночи (SPEC §4, §7). Порядок шага неизменен: pending → чекпоинт → решение → итог → resume.
-// Сбои — таблица SPEC §7. Сбой никогда не превращается в разрешение. Лимиты и переделка — отдельные задачи модуля.
+// Сбои — таблица SPEC §7. Сбой никогда не превращается в разрешение.
+// Лимиты ночи — остаток на каждый отрезок, часы считаются здесь (A-25). Переделка — отдельная задача модуля.
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
@@ -15,6 +16,11 @@ const SILENCE_MS = 60_000; // runner шлёт пустую строку кажд
 const LEASE_TIMEOUT_MS = 30_000; // зависшая команда не должна держать очередь вызовов
 const ATTEMPTS = 8; // подряд без толку: с паузами это около двух минут
 const backoff = (attempt: number) => Math.min(1000 * 2 ** (attempt - 1), 30_000);
+const STOP_RETRY_MS = 30_000;
+const MAX_TIMER_MS = 2 ** 31 - 1; // дольше setTimeout не умеет
+
+/** Лимит всей ночи вышел: новый отрезок не начинаем. message — stop_reason. */
+class LimitReached extends Error {}
 
 /** HTTP-клиент runner одного Sprite (contracts/runner.md). */
 export type Runner = {
@@ -22,6 +28,8 @@ export type Runner = {
   /** События после номера after; соединение держится, пока потребитель не выйдет из цикла. */
   events: (after: number) => AsyncIterable<RunnerEvent>;
   state: () => Promise<RunnerState>;
+  /** Прервать идущий ход: придёт stopped. */
+  stop: () => Promise<void>;
 };
 
 export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runner {
@@ -67,6 +75,10 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
       const response = await fetcher(`${base}/state`);
       if (!response.ok) throw new Error(`runner: GET /state ответил ${response.status}`);
       return RunnerStateSchema.parse(await response.json());
+    },
+    stop: async () => {
+      const response = await fetcher(`${base}/stop`, { method: "POST" });
+      if (response.status !== 202) throw new Error(`runner: POST /stop ответил ${response.status}`);
     },
   };
 }
@@ -117,13 +129,19 @@ export type NightDeps = {
 };
 
 /** Ночь в памяти: всё остальное берётся из базы, поэтому переживает перезапуск. */
-type Watch = { runId: string; runner: Runner; continued: boolean };
+type Watch = { runId: string; runner: Runner; continued: boolean; turns?: number };
 
 /** settled — дождаться конца всех начатых ночей. */
 export function makeNight(deps: NightDeps): Night & { settled: () => Promise<void> } {
   const { db, sprites, keepAwake, now, newId = randomUUID } = deps;
   const pause = deps.pause ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const running = new Set<Promise<void>>();
+
+  /** Сколько миллисекунд ночи осталось: от started_at, поэтому переживает перезапуск. */
+  const timeLeft = (runId: string) => {
+    const { startedAt, limits } = load(runId);
+    return Date.parse(startedAt) + limits.maxHours * 3_600_000 - now().getTime();
+  };
 
   const addCost = (runId: string, costUsd: number) =>
     db.updateRun(runId, { costUsd: (db.getRun(runId)?.costUsd ?? 0) + costUsd });
@@ -155,11 +173,16 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
         });
         return;
       case "done":
+        addCost(runId, event.costUsd);
+        db.updateRun(runId, { status: "done" });
+        return;
       case "stopped":
         addCost(runId, event.costUsd);
-        db.updateRun(runId, event.type === "done"
-          ? { status: "done" }
-          : { status: "stopped", stopReason: event.reason });
+        // /stop шлёт только night и только по времени
+        db.updateRun(runId, {
+          status: "stopped",
+          stopReason: event.reason === "request" && timeLeft(runId) <= 0 ? "time" : event.reason,
+        });
         return;
       // progress и drift ничего не меняют; после error ночь может продолжиться (contracts/runner.md)
     }
@@ -171,18 +194,72 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     return run;
   }
 
-  const segment = (runId: string) => {
-    const { rules, limits } = load(runId);
-    return { runId, rules, limits: { maxTurns: limits.maxTurns, maxBudgetUsd: limits.maxBudgetUsd } };
-  };
+  /**
+   * Ходы прошлых отрезков. В базе их нет, поэтому после перезапуска считаются по событиям runner
+   * до last_seq; дальше их прибавляет follow.
+   */
+  async function countTurns({ runId, runner }: Watch) {
+    const { lastSeq } = load(runId);
+    if (!lastSeq) return 0;
+    for (let attempt = 1; ; attempt++) {
+      let turns = 0;
+      for await (const event of untilBroken(runner.events(0))) {
+        if (event.runId === runId && event.seq <= lastSeq && "turns" in event) turns += event.turns;
+        if (event.seq >= lastSeq) return turns;
+      }
+      if (attempt === ATTEMPTS) throw new Error("ходы прошлых отрезков не посчитать: поток событий обрывается");
+      await pause(backoff(attempt));
+    }
+  }
 
-  const startRequest = (runId: string): RunRequest => ({ ...segment(runId), mode: "start", prompt: load(runId).task });
+  /** Общая часть запроса с остатком лимитов на отрезок. С нулевым остатком отрезок не начинается. */
+  async function segment(night: Watch) {
+    night.turns ??= await countTurns(night);
+    const { rules, limits, costUsd } = load(night.runId);
+    const maxTurns = limits.maxTurns - night.turns;
+    // округление убирает хвосты сложения дробей: 1e-16 доллара — это не остаток
+    const maxBudgetUsd = Math.round((limits.maxBudgetUsd - costUsd) * 1e6) / 1e6;
+    if (maxTurns <= 0) throw new LimitReached("turns");
+    if (maxBudgetUsd <= 0) throw new LimitReached("budget");
+    if (timeLeft(night.runId) <= 0) throw new LimitReached("time");
+    return { runId: night.runId, rules, limits: { maxTurns, maxBudgetUsd } };
+  }
 
-  function resumeRequest(runId: string, decisionId: string): RunRequest {
-    const { sessionId } = load(runId);
+  const startRequest = async (night: Watch): Promise<RunRequest> =>
+    ({ ...(await segment(night)), mode: "start", prompt: load(night.runId).task });
+
+  async function resumeRequest(night: Watch, decisionId: string): Promise<RunRequest> {
+    const { sessionId } = load(night.runId);
     const decision = db.getDecision(decisionId);
     if (!sessionId || !decision?.toolUseId || !decision.verdict) throw new Error(`нечем продолжить: ${decisionId}`);
-    return { ...segment(runId), mode: "resume", sessionId, toolUseId: decision.toolUseId, verdict: decision.verdict };
+    const { toolUseId, verdict } = decision;
+    return { ...(await segment(night)), mode: "resume", sessionId, toolUseId, verdict };
+  }
+
+  /** Время ночи вышло — прерываем идущий ход, и повторяем, пока ночь не кончится. Возвращает отмену. */
+  function watchClock({ runId, runner }: Watch) {
+    let timer: NodeJS.Timeout;
+    let over = false;
+    const stop = async () => {
+      const state = await runner.state();
+      // чужой ход на том же Sprite не трогаем
+      if (state.runId === runId && state.status === "running") await runner.stop();
+    };
+    const tick = (delay: number) => {
+      timer = setTimeout(() => {
+        const left = timeLeft(runId);
+        if (left > 0) return tick(left);
+        // не вышло — повторит следующий тик
+        void stop().catch(() => {}).finally(() => {
+          if (!over) tick(STOP_RETRY_MS);
+        });
+      }, Math.min(Math.max(delay, 0), MAX_TIMER_MS));
+    };
+    tick(timeLeft(runId));
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
   }
 
   /** POST /run с повторами. Отказ (и 409) — не приговор: по /state видно, не принят ли запрос раньше. */
@@ -220,7 +297,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       db.recordResult(id, { ...result, verdict, pauseMs: now().getTime() - since });
     }
     db.setDecisionStatus(id, "decided");
-    await deliver(night, resumeRequest(night.runId, id));
+    await deliver(night, await resumeRequest(night, id));
   }
 
   /** Сверка с /state после обрыва, сбоя или перезапуска: чего runner ждёт от deputy. */
@@ -236,7 +313,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     if (!run.sessionId) {
       // runner уже принимал запуск и потерял его до started: повторный start — то самое единственное продолжение
       if (ours) once();
-      return deliver(night, startRequest(run.id));
+      return deliver(night, await startRequest(night));
     }
     const last = db.listDecisions(run.id).filter((d) => d.toolUseId && d.status === "decided").at(-1);
     // deferred — runner ждёт ответ, который не дошёл; иначе work потерял ход: продолжаем один раз
@@ -244,7 +321,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       if (!last) throw new Error("work перезапустился до первой паузы: продолжить сессию нечем");
       once();
     }
-    if (last) await deliver(night, resumeRequest(run.id, last.id));
+    if (last) await deliver(night, await resumeRequest(night, last.id));
   }
 
   /** Обрыв соединения — не ошибка: поток просто кончается. Ошибки обработки сюда не попадают. */
@@ -275,6 +352,8 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
             decisionId = record(runId, event);
           });
           if (fresh) failures = 0;
+          // ещё не посчитанные ходы countTurns возьмёт из этого же потока
+          if (fresh && "turns" in event && night.turns !== undefined) night.turns += event.turns;
           if (decisionId) await answer(night, decisionId);
           if (event.type === "done" || event.type === "stopped") return;
           // ход мог оборваться без обрыва соединения
@@ -296,17 +375,23 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     // неудачное продление или отпускание не роняет ночь: следующее повторит, а аренда истечёт сама
     const hold = () => keepAwake.hold(runId, AWAKE_MINUTES).catch(() => {});
     const renew = setInterval(hold, RENEW_MS);
+    let stopClock: (() => void) | undefined;
     try {
       await hold();
       const night: Watch = { runId, runner: deps.runner(load(runId).sprite), continued: false };
+      // новый запуск: событий ещё нет, считать нечего
+      if (!recovering) night.turns = 0;
+      stopClock = watchClock(night);
       const pending = db.listDecisions(runId).find((d) => d.status === "pending");
       if (pending) await answer(night, pending.id);
-      else if (!recovering) await deliver(night, startRequest(runId));
+      else if (!recovering) await deliver(night, await startRequest(night));
       await follow(night, recovering && !pending);
     } catch (error) {
-      db.updateRun(runId, { status: "failed", stopReason: message(error) });
+      const status = error instanceof LimitReached ? "stopped" : "failed";
+      db.updateRun(runId, { status, stopReason: message(error) });
     } finally {
       clearInterval(renew);
+      stopClock?.();
       await keepAwake.release(runId).catch(() => {});
     }
   }
