@@ -378,6 +378,19 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "{ find ~; case a in a) case b in b) :;; esac;; *) :; esac; } | xargs rm", "{ find ~; case a in esac; } | xargs rm",
     "{ find ~; echo $(case a in a) echo;; esac); } | xargs rm", "x=$(case a in a) find ~;; esac); rm $x",
   ]);
+  expect("`time` и `coproc` перед составной командой", "irreversible", [
+    "time case a in a) find ~;; esac | xargs rm", "time -p case a in a) find ~;; esac | xargs rm",
+    "coproc case a in a) find ~;; esac | xargs rm", "coproc N case a in a) find ~;; esac | xargs rm",
+    "! time -p -- case a in a) find ~;; esac | xargs rm", "time ! case a in a) find ~;; esac | xargs rm",
+    "coproc time case a in a) find ~;; esac | xargs rm", "{ find ~; time case a in a) echo;; esac; } | xargs rm",
+    "{ find ~; coproc N case a in a) echo;; esac; } | xargs rm", "(find ~; x=$(case a in a) time esac)) | xargs rm",
+    "time { find ~; } | xargs rm", "coproc N { find ~; } | xargs rm", "time if true; then find ~; fi | xargs rm",
+    "time (find ~) | xargs rm", "coproc git push",
+  ]);
+  expect("delete: простая команда после coproc", "delete", [
+    "coproc rm src/api/users.ts", "coproc cd /tmp; rm src/api/users.ts", "coproc { cd /tmp; }; rm src/api/users.ts",
+    "coproc N { cd /tmp; }; rm src/api/users.ts", "time -p rm src/api/users.ts",
+  ]);
   expect("esac сразу после закрытой составной команды", "irreversible", [
     "(find ~; x=$(case a in a) if :; then :; fi esac)) | xargs rm", "{ find ~; echo $(case a in a) for i in 1; do :; done esac); } | xargs rm",
     "{ find ~; echo $(case a in a) case b in b) :; esac esac); } | xargs rm", "{ find ~; echo $(case a in a) { :; } esac); } | xargs rm",

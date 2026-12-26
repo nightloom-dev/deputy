@@ -21,11 +21,12 @@ type Command = {
   open: number; // сколько подоболочек открылось перед командой
   close: number; // и закрылось после неё
   definition: boolean; // перед командой стоит `имя()`: это тело функции
+  coproc: boolean; // запущена через `coproc`: папку оболочки не меняет
   op: string; // разделитель после команды
 };
 
 function emptyCommand(): Command {
-  return { words: [], redirects: [], heredocs: [], substitutions: [], patterns: [], open: 0, close: 0, definition: false, op: "" };
+  return { words: [], redirects: [], heredocs: [], substitutions: [], patterns: [], open: 0, close: 0, definition: false, coproc: false, op: "" };
 }
 
 /** Конец `$( … )`: индекс парной скобки с учётом кавычек и вложенности. */
@@ -91,6 +92,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
     if (target === "delimiter") pending.push({ end: word, literal, into: command });
     else {
       if (target === "words") {
+        if (!literal) dropPrefix(command.words, word);
         if (tested && !literal && atKeyword([word])) { // `[[ x ]] esac`: ключевое слово — уже другая команда
           const keyword = word;
           word = null;
@@ -99,6 +101,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
         }
         const first = !literal && atKeyword(command.words);
         if (word === "esac" && first) cases.pop();
+        if (word === "coproc" && first) command.coproc = true;
         tested = test && word === "]]" && !literal;
         test = (test && !tested) || (word === "[[" && first);
       }
@@ -264,11 +267,23 @@ const CLOSERS = new Set(["}", "fi", "done", "esac"]);
 function atKeyword(words: string[]): boolean {
   return words.every((word) => KEYWORDS.has(word) || CLOSERS.has(word));
 }
+/**
+ * `time [-p]` и `coproc` перед ключевым словом и имя у `coproc` перед составной убираются: иначе `case`, `{`, `if` за
+ * ними не увидеть. Перед простой командой они остаются — это обёртки.
+ */
+function dropPrefix(words: string[], next: string): void {
+  const compound = OPENERS.has(next) || next === "[[";
+  if (!compound && !KEYWORDS.has(next) && !CLOSERS.has(next) && next !== "time" && next !== "coproc") return;
+  const from = words.findIndex((word) => !KEYWORDS.has(word));
+  if (from < 0) return;
+  const prefix = words.slice(from).join(" ");
+  if (/^(time( -p)?( --)?|coproc)$/.test(prefix) || (compound && /^coproc \S+$/.test(prefix))) words.splice(from);
+}
 /** Обёртки перед настоящей командой и их флаги со значением. */
 const WRAPPERS: Record<string, string[]> = {
   sudo: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "--user", "--group", "--chdir", "--host",
     "--prompt", "--close-from", "--other-user", "--role", "--type"],
-  env: ["-u", "-C", "--unset", "--chdir"], nohup: [], time: [], command: [], exec: [], stdbuf: [],
+  env: ["-u", "-C", "--unset", "--chdir"], nohup: [], time: [], coproc: [], command: [], exec: [], stdbuf: [],
   nice: ["-n", "--adjustment"], timeout: ["-s", "-k", "--signal", "--kill-after"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E", "-a", "-s",
     "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars",
     "--process-slot-var"], // `--max-lines` берёт значение только через `=`
@@ -923,7 +938,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
 
     // Составная команда в конвейере, фоне и тело функции папку наружу не меняют.
     // `{` функции может стоять на следующей строке после `function f`.
-    const body = named || command.definition || (previous?.words[0] === "function" && previous.words.length === 2);
+    const body = named || command.definition || command.coproc || (previous?.words[0] === "function" && previous.words.length === 2);
     let grouped = open > 0; // команда открывает `( … )` или составную: сама она не звено конвейера
     for (const word of keywords(code)) {
       if (OPENERS.has(word)) {
@@ -954,7 +969,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
       const kept = appends || index !== undefined ? variables.get(name) ?? [] : [];
       variables.set(name, [...new Set([...kept, ...taken])]);
     }
-    if (op !== "|" && (!piped || grouped)) dirs = moveDirs(program, args, dirs, ctx.cwd);
+    if (op !== "|" && !command.coproc && (!piped || grouped)) dirs = moveDirs(program, args, dirs, ctx.cwd);
     if (op === "&") dirs = list;
     for (let i = 0; i < close; i++) {
       [dirs, list] = subshells.pop() ?? [dirs, list];
