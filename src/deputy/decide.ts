@@ -64,7 +64,8 @@ function choose(options: string[], matches: Match[], sums: number[], recommended
   const best = Math.max(...sums);
   const top = options.filter((_, i) => sums[i] === best);
   if (best > 0) return { option: top[0]!, checkFirst: false };
-  if (sums.some((sum) => sum < 0)) return { option: top[0]!, checkFirst: top.length > 1 };
+  // best < 0: отвергнуты все, остальных нет (ADR-0017)
+  if (sums.some((sum) => sum < 0)) return { option: top[0]!, checkFirst: top.length > 1 || best < 0 };
 
   const newest = Math.max(...matches.map(cardDay));
   const fresh = matches.filter((m) => cardDay(m) === newest);
@@ -144,7 +145,10 @@ export function applyRules(input: DecisionInput, cards: Card[], judged: Judgemen
 
   if (asked) {
     const refused = refusal(matches).text;
-    const lead = `${refused ? `${refused}. ` : ""}Ответ по решениям владельца`;
+    const source = sums.every((sum) => sum < 0)
+      ? "Владелец отказывался от всех вариантов, берём наименее отвергнутый"
+      : "Ответ по решениям владельца";
+    const lead = `${refused ? `${refused}. ` : ""}${source}`;
     const verdict = answer(choice.option, choice.checkFirst ? `${lead}, ${CHECK_FIRST}` : lead);
     return { verdict, summary, basis: "cards", cardIds, needsOwner: choice.checkFirst };
   }

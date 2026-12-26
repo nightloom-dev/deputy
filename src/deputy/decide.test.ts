@@ -136,6 +136,27 @@ test("правило 6 для вопроса: лучший из остальны
   assert.equal(single.needsOwner, false);
 });
 
+test("отвергнуты все варианты — наименее отвергнутый и «проверь первым» (ADR-0017)", () => {
+  // projectType «хакатон» даёт карточке вес 1,5 против 1
+  const cards = [card("d-1"), card("d-2", { projectType: "хакатон" })];
+  const check = (labels: string[], matches: Match[], expected: string) => {
+    const d = applyRules(question(ask(labels)), cards, judged(matches), NOW);
+    assert.equal(answered(d), expected);
+    assert.deepEqual([d.basis, d.needsOwner], ["cards", true]);
+    assert.deepEqual(d.cardIds, [...new Set(matches.map((m) => m.cardId))]);
+    assert.ok(
+      d.verdict.reason.endsWith(
+        `. Владелец отказывался от всех вариантов, берём наименее отвергнутый, проверь первым: ${expected}`,
+      ),
+    );
+    assert.match(d.verdict.reason, /^Владелец уже отказывался от этого: d-/);
+    assert.doesNotMatch(d.verdict.reason, /Ответ по решениям владельца/);
+  };
+  check(["Redis", "Postgres"], [no("d-2", "Redis"), no("d-1", "Postgres")], "Postgres");
+  check(["Redis"], [no("d-1", "Redis")], "Redis");
+  check(["Redis", "Postgres"], [no("d-1", "Redis"), no("d-1", "Postgres")], "Redis");
+});
+
 test("правило 7: сумма ноль — решает самая свежая карточка", () => {
   const cards = [card("old", { date: "2026-12-01" }), card("new", { date: "2026-12-20" })];
   assert.equal(applyRules(action(), cards, judged([no("old"), yes("new")]), NOW).verdict.kind, "allow");
