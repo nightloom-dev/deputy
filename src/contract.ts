@@ -170,6 +170,7 @@ export const EvalResultsSchema = z.object({
     extraDenies: z.number().int().nonnegative(),
     solved: z.boolean(),
     costUsd: z.number().nonnegative(),
+    costPartial: z.literal(true).optional(), // расход больше costUsd: отрезок оборван без итога SDK (ADR-0023)
     seconds: z.number().nonnegative(),
   })),
 });

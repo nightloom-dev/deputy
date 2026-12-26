@@ -3,7 +3,7 @@
 - Владелец: naezo (см. OWNERS)
 - Пути: `eval/run.ts`, `eval/run.test.ts`
 - Контракты: `contracts/eval.md` (`results.json`), потребляет `contracts/runner.md`, `contracts/decide.md`, `contracts/cards.md`
-- Связанные ADR: ADR-0014, ADR-0018
+- Связанные ADR: ADR-0014, ADR-0018, ADR-0023
 - Для карточки: `read: docs/spec/SPEC.md#11. Сравнение, docs/architecture/contracts/runner.md#Контракт, docs/architecture/contracts/decide.md#Контракт, docs/spec/ACCEPTANCE.md#AC-37`
 
 ## Назначение
