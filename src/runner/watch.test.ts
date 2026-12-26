@@ -342,6 +342,13 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "find ~ | xargs --max-args 1 rm", "find ~ | xargs --max-procs 2 --max-chars 100 rm",
     "find ~ | xargs --delimiter x rm", "find ~ | xargs --process-slot-var SLOT rm",
   ]);
+  expect("слитные флаги xargs со значением отдельным словом", "irreversible", [
+    "find ~ | xargs -0n 1 rm", "find ~ | xargs -rn 1 rm", "find ~ -print0 | xargs -0rP 4 rm",
+    "find ~ | xargs -rI {} rm {}", "find ~ | sudo xargs -tL 1 rm",
+  ]);
+  expect("значение внутри слитной группы xargs: следующее слово — программа", "irreversible", [
+    "find ~ | xargs -0n1 rm", "find ~ | xargs -In rm n", "find ~ | xargs -rIa rm a", "find ~ | xargs -iI rm",
+  ]);
   expect("вывод подоболочки не доходит до xargs", null, [
     "(find ~); ls | xargs rm -f /tmp/a", "(find ~) || xargs rm -f /tmp/a", "{ find ~; }; ls | xargs rm -f /tmp/a",
     "(find ~) > /tmp/list; ls | xargs rm -f /tmp/a", "(find /tmp) | xargs rm",
