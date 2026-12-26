@@ -397,11 +397,23 @@ test('кавычка перед `&`, открывающая строку с toke
     'f("", "&token="$TOKEN)',
     'f("x ", "&token="$TOKEN)',
     'url.split(" ", "&token=".length)',
+    'f("a=", "&token="$TOKEN)',
+    'url.split(",", "&token=".length)',
+    'f("a+" , "&token="$TOKEN)',
+    'f("(", "&token="$TOKEN)',
   ];
   for (const text of samples) assert.equal(redact(text), text);
   for (const quote of ["'", '`', '\\"']) {
     const text = `f(${quote}x ${quote}, ${quote}&token=${quote}.length)`;
     assert.equal(redact(text), text);
+  }
+});
+
+test('слитная строка `","` перед `&` значение не прячет', () => {
+  const value = '$tr0ng' + 'Pass';
+  for (const quote of ['"', "'", '`', '\\"']) {
+    const head = `x=${quote},${quote}&password=${quote}`;
+    assert.equal(redact(head + value), `${head}[секрет]`);
   }
 });
 
