@@ -401,6 +401,10 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "stdbuf -o L rm -rf /opt", "stdbuf -i 0 -e 0 git push", "stdbuf --output L --error 0 --input 0 git push",
     "stdbuf -oL git push", "find ~ | stdbuf -o L xargs rm",
   ]);
+  expect("env -a/--argv0: значение отдельным словом — не программа", "irreversible", [
+    "env -a name git push", "env --argv0 name rm -rf /opt", "env -ia name git push", "env --argv0=name git push",
+    "env -a name -S 'git push'", "find ~ | env -a name xargs rm",
+  ]);
   expect("env -S: команда внутри значения", "irreversible", [
     "env -S 'rm -rf /opt'", "env -S'git push'", "env -iS 'git push'", "env --split-string 'git push'",
     "env --split-string='rm -rf /opt'", "env -u FOO -S 'A=1 git push'", "env -S '-i git push'",
@@ -421,7 +425,7 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "env -S 'echo # rm -rf /opt'",
   ]);
   expect("env: S в значении другого флага и флаги самой команды — не -S", null, [
-    "env -uS ls", "env -S 'ls -S' /tmp", "env ls -S 'git push'",
+    "env -uS ls", "env -aSgit push", "env -S 'ls -S' /tmp", "env ls -S 'git push'",
   ]);
   expect("вывод подоболочки не доходит до xargs", null, [
     "(find ~); ls | xargs rm -f /tmp/a", "(find ~) || xargs rm -f /tmp/a", "{ find ~; }; ls | xargs rm -f /tmp/a",

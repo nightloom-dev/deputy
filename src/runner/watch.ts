@@ -295,7 +295,7 @@ const WRAPPERS: Record<string, string[]> = {
   sudo: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-R", "-T", "--user", "--group", "--chdir", "--host",
     "--prompt", "--close-from", "--other-user", "--role", "--type",
     "--chroot", "--command-timeout"],
-  env: ["-u", "-C", "--unset", "--chdir"], nohup: [], coproc: [], command: [], exec: ["-a"],
+  env: ["-u", "-C", "-a", "--unset", "--chdir", "--argv0"], nohup: [], coproc: [], command: [], exec: ["-a"],
   time: ["-o", "-f", "--output", "--format"], stdbuf: ["-i", "-o", "-e", "--input", "--output", "--error"],
   nice: ["-n", "--adjustment"], timeout: ["-s", "-k", "--signal", "--kill-after"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E", "-a", "-s",
     "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars",
@@ -370,7 +370,7 @@ function envWords(value: string): string[] {
 function splitString(args: string[]): string[] | null {
   const rest = skipFlags(args, WRAPPERS.env!, "");
   for (let i = 0; i < args.length - rest.length; i++) {
-    const found = /^(?:-[^-uCS]*S|--split-string(?:=|$))(.*)$/s.exec(args[i]!);
+    const found = /^(?:-[^-uCaS]*S|--split-string(?:=|$))(.*)$/s.exec(args[i]!);
     if (!found) continue;
     const value = found[1] || (args[i + 1] ?? "");
     return [...envWords(value), ...args.slice(i + (found[1] ? 1 : 2))];
