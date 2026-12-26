@@ -21,7 +21,7 @@ const status = (d: DecisionRecord): string => {
 };
 
 /** Что Claude хотел сделать: команда, файл, вопрос или проскочившие файлы; иначе вход как есть. */
-function wanted(input: unknown): string {
+export function wanted(input: unknown): string {
   const { command, file_path, questions, files } = (input ?? {}) as Record<string, unknown>;
   if (typeof command === "string") return command;
   if (typeof file_path === "string") return file_path;
@@ -30,7 +30,7 @@ function wanted(input: unknown): string {
 }
 
 // Отложенное первым (AC-5), затем проскочившее, затем всё, что ждёт глаз владельца.
-const urgency = (d: DecisionRecord): number => {
+export const urgency = (d: DecisionRecord): number => {
   if (d.status === "held" || d.verdict?.kind === "hold") return 0;
   if (d.status === "slipped") return 1;
   return d.status === "pending" || d.needsOwner ? 2 : 3;
@@ -50,8 +50,13 @@ ${d.ownerVerdict === null && d.status !== "pending" ? agree : owner}
 </article>`;
 }
 
-const block = (title: string, decisions: DecisionRecord[], cards: Card[]): Html | string =>
-  decisions.length ? html`<section><h2>${title}</h2>${decisions.map((d) => item(d, cards))}</section>` : "";
+export const block = (title: string, decisions: DecisionRecord[], render: (d: DecisionRecord) => Html): Html | string =>
+  decisions.length ? html`<section><h2>${title}</h2>${decisions.map(render)}</section>` : "";
+
+const publication = (run: Run): Html =>
+  run.public
+    ? html`<p>Ночь открыта на публичной странице</p>`
+    : html`<form method="post" action="/runs/${run.id}/publish"><button>Показать на публичной странице</button></form>`;
 
 function body({ run, decisions, cards }: Report): Html {
   const count = (test: (d: DecisionRecord) => boolean) => decisions.filter(test).length;
@@ -65,11 +70,13 @@ function body({ run, decisions, cards }: Report): Html {
   ].join(", ");
   const stop = run.stopReason ? `. Причина остановки: ${STOP_REASON[run.stopReason] ?? run.stopReason}` : "";
   const first = decisions.filter((d) => urgency(d) < 3).sort((a, b) => urgency(a) - urgency(b));
+  const render = (d: DecisionRecord) => item(d, cards);
   return html`<p><strong>${total}</strong></p>
 <p>Ночь ${RUN_STATUS[run.status]}${stop}</p>
 <p>Задача: ${run.task}</p>
-${block("Проверь первым", first, cards)}
-${block("Остальные решения", decisions.filter((d) => urgency(d) === 3), cards)}`;
+${block("Проверь первым", first, render)}
+${block("Остальные решения", decisions.filter((d) => urgency(d) === 3), render)}
+${publication(run)}`;
 }
 
 export const reportPage = (report: Report | undefined): string =>

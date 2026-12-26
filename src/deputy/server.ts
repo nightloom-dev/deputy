@@ -2,13 +2,13 @@
 // Вход на admin делает Fly.io, не наш код; наш код принимает POST только со своей страницы.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
-import { CardSchema, type Night } from "../contract.ts";
+import { CardSchema, type EvalResults, type Night } from "../contract.ts";
 import { CardIdTaken, type Db, type Run } from "./db.ts";
 import { cardsPage } from "./pages/cards.ts";
 import { homePage, publicRunPage } from "./pages/public.ts";
 import { reportPage } from "./pages/report.ts";
 
-export type Deps = { db: Db; night: Night };
+export type Deps = { db: Db; night: Night; videoUrl?: string; results?: EvalResults };
 
 type Reply = { status: number; type?: string; body?: string; location?: string };
 type Route = {
@@ -54,8 +54,16 @@ async function importCards(db: Db, req: IncomingMessage): Promise<Reply> {
   }
 }
 
-const report = (db: Db, run: Run | undefined): Reply =>
-  htmlPage(reportPage(run && { run, decisions: db.listDecisions(run.id), cards: db.listCards() }));
+const nightData = (db: Db, run: Run) => ({ run, decisions: db.listDecisions(run.id), cards: db.listCards() });
+
+const report = (db: Db, run: Run | undefined): Reply => htmlPage(reportPage(run && nightData(db, run)));
+
+/** Повторное нажатие ничего не меняет. */
+function publish(db: Db, id: string): Reply {
+  if (!db.getRun(id)) return NOT_FOUND;
+  db.updateRun(id, { public: true });
+  return { status: 303, location: `/runs/${id}` };
+}
 
 const cardList = (db: Db): Reply => {
   const decisions = db.listRuns().flatMap((run) => db.listDecisions(run.id));
@@ -81,6 +89,7 @@ const adminRoutes = ({ db }: Deps): Route[] => [
       return run ? report(db, run) : NOT_FOUND;
     },
   },
+  { method: "POST", path: /^\/runs\/([^/]+)\/publish$/, handle: (_req, id) => publish(db, id) },
   { method: "POST", path: /^\/decisions\/([^/]+)\/agree$/, handle: (_req, id) => agree(db, id) },
   { method: "GET", path: /^\/cards$/, handle: () => cardList(db) },
   { method: "POST", path: /^\/cards\/import$/, anyOrigin: true, handle: (req) => importCards(db, req) },
@@ -95,13 +104,23 @@ const adminRoutes = ({ db }: Deps): Route[] => [
   },
 ];
 
-const publicRoutes = ({ db }: Deps): Route[] => [
-  { method: "GET", path: /^\/$/, handle: () => htmlPage(homePage()) },
+const publicRoutes = ({ db, videoUrl, results }: Deps): Route[] => [
+  {
+    method: "GET",
+    path: /^\/$/,
+    handle: () => {
+      const nights = db.listRuns().filter((run) => run.public).map((run) => nightData(db, run));
+      return htmlPage(homePage(nights, videoUrl, results));
+    },
+  },
   {
     method: "GET",
     path: /^\/runs\/([^/]+)$/,
     // Закрытая ночь и несуществующая отвечают одинаково.
-    handle: (_req, id) => (db.getRun(id)?.public ? htmlPage(publicRunPage(id)) : NOT_FOUND),
+    handle: (_req, id) => {
+      const run = db.getRun(id);
+      return run?.public ? htmlPage(publicRunPage(nightData(db, run))) : NOT_FOUND;
+    },
   },
 ];
 
