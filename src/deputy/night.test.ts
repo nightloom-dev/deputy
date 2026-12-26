@@ -11,6 +11,7 @@ import {
 import { openDb } from "./db.ts";
 import { makeDecide } from "./decide.ts";
 import { makeKeepAwake, makeNight, makeRunner, type NightDeps, type Runner } from "./night.ts";
+import { PlatformError } from "./sprites.ts";
 
 const recorded: RunnerEvent[] = readFileSync(new URL("../../fixtures/night.jsonl", import.meta.url), "utf8")
   .trim()
@@ -1111,6 +1112,9 @@ test("AC-7: вопрос переделывается выбранным вар�
 
   await assert.rejects(redo(), /вариант/);
   await assert.rejects(redo({ answers: { "другое?": "Postgres" } }), /вариант/);
+  for (const empty of ["", "  ", [], ["Postgres", " "]]) {
+    await assert.rejects(redo({ answers: { [question]: empty } }), /вариант/);
+  }
   assert.deepEqual(platform, []);
   await redo({ answers: { [question]: "Postgres" } });
 
@@ -1166,6 +1170,27 @@ test("прошлый форк удаляется только с согласи�
 
   const second = await redo({ replaceFork: true });
   assert.deepEqual(platform, [`destroy redo-${first}`, `fork work d1 redo-${second}`]);
+});
+
+test("прошлый форк не удалился — отказ с причиной до нового форка; его уже нет — переделка идёт", async () => {
+  let failure = new PlatformError(500, "internal");
+  const { db, redo, platform } = await redoStand({
+    sprites: {
+      destroy: async () => {
+        throw failure;
+      },
+    },
+  });
+  const first = await redo();
+  platform.length = 0;
+
+  await assert.rejects(redo({ replaceFork: true }), new RegExp(`redo-${first} не удалён: 500 internal`));
+  assert.deepEqual(platform, []);
+  assert.equal(db.listRuns().length, 2);
+
+  failure = new PlatformError(404, "not_found");
+  const second = await redo({ replaceFork: true });
+  assert.deepEqual(platform, [`fork work d1 redo-${second}`]);
 });
 
 test("перезапуск deputy до доставки: в форк уходит тот же ответ владельца, продолжение не потрачено", async () => {

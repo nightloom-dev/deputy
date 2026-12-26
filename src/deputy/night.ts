@@ -10,6 +10,7 @@ import {
   type Card, type Decide, type Night, type RunnerEvent, type RunnerState, type RunRequest, type Sprites, type Verdict,
 } from "../contract.ts";
 import type { Db, DecisionRecord } from "./db.ts";
+import { PlatformError } from "./sprites.ts";
 
 const AWAKE_MINUTES = 15;
 const RENEW_MS = 10 * 60_000;
@@ -150,8 +151,12 @@ function ownerVerdict(decision: DecisionRecord, previous: Verdict, reason: strin
       : { kind: "allow", reason };
   }
   const asked = (decision.input as { questions: Asked[] }).questions.map((q) => q.question);
-  const given = Object.keys(answers ?? {});
-  if (!given.length || !given.every((question) => asked.includes(question))) {
+  const given = Object.entries(answers ?? {});
+  const blank = (answer: string | string[]) => {
+    const picked = [answer].flat();
+    return !picked.length || picked.some((option) => !option.trim());
+  };
+  if (!given.length || !given.every(([question, answer]) => asked.includes(question) && !blank(answer))) {
     throw new Error("переделка вопроса: нужен новый вариант ответа на заданный вопрос");
   }
   return { kind: "answer", reason, answers: { ...previous.answers, ...answers } };
@@ -529,12 +534,12 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
   /** Форк с чекпоинта решения. Прошлый форк сначала удаляется: на Free три Sprite. */
   async function makeFork(checkpointId: string, source: string, name: string, replaceFork: boolean) {
     const previous = db.listRuns().find((run) => run.parentRunId);
-    let kept = "";
     if (previous) {
       if (!replaceFork) throw new Error(`уже есть форк ${previous.sprite}: подтвердите его удаление`);
-      // его может уже не быть (прошлая попытка удалила и не создала новый); занято место — откажет сам fork
+      // 404 — его уже нет (прошлая попытка удалила и не создала новый); иначе Sprite остался бы навсегда
       await sprites.destroy(previous.sprite).catch((error: unknown) => {
-        kept = `; прошлый форк не удалён: ${message(error)}`;
+        if (error instanceof PlatformError && error.status === 404) return;
+        throw new Error(`прошлый форк ${previous.sprite} не удалён: ${message(error)}`, { cause: error });
       });
     }
     try {
@@ -542,7 +547,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       return await forkSeq(name);
     } catch (error) {
       await sprites.destroy(name).catch(() => {}); // недоделанный форк не должен занимать место
-      throw new Error(`форк не создан: ${message(error)}${kept}`, { cause: error });
+      throw new Error(`форк не создан: ${message(error)}`, { cause: error });
     }
   }
 
@@ -566,8 +571,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
 
     const runId = newId();
     const sprite = `redo-${runId}`;
-    const seq = await makeFork(decision.checkpointId, parent.sprite, sprite, replaceFork);
-
+    // карточка собирается до форка: после него отказать нечем, строки runs ещё нет
     const card: Card = {
       ...redoChoice(decision, verdict, answers),
       id: `redo-${decision.id}`,
@@ -578,6 +582,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       date: now().toISOString(),
       active: true,
     };
+    const seq = await makeFork(decision.checkpointId, parent.sprite, sprite, replaceFork);
     db.addCards([card]);
     db.setOwnerVerdict(decision.id, "redo", words);
     const { task, rules, limits } = parent;
