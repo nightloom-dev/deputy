@@ -371,10 +371,11 @@ test("ответ хука: deny и hold — deny с причиной, answer —
 test("ответ хука: разрешённый фоновый вызов — тот же, но не в фоне и с предельным таймаутом", async () => {
   const call = { id: "t1", name: "Bash", input: { command: "npm i redis", run_in_background: true } };
   const { outputs } = await finished(resume, { calls: [call] });
-  assert.deepEqual(outputs.t1, {
-    hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "",
-    updatedInput: { command: "npm i redis", run_in_background: false, timeout: 600_000 },
-  });
+  const { updatedInput, ...rest } = outputs.t1 as { updatedInput: { command: string } };
+  assert.deepEqual(rest, { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "" });
+  const { command, ...params } = updatedInput;
+  assert.match(command, /^exec 9>>'.+'\nnpm i redis$/);
+  assert.deepEqual(params, { run_in_background: false, timeout: 600_000 });
 });
 
 test("ответ хука: массив вариантов multiSelect уходит одной строкой через запятую", async () => {
@@ -578,14 +579,24 @@ test("AC-20: разрешённая фоновая команда идёт не 
   assert.deepEqual(types, ["done"]);
 });
 
-test("AC-20: разрешённая команда, уходящая в фон самим shell, дожидается — изменение принято, а не drift", async (t) => {
+const linux = { skip: process.platform !== "linux" && "ожидание потомков — по /proc" };
+
+test("AC-20: разрешённая команда, уходящая в фон самим shell, дожидается — изменение принято, а не drift", linux, async (t) => {
   // Вывод уведён в файл: без ожидания shell вышел бы сразу, а манифест изменился бы после PostToolUse.
-  const npm = `npm() { sleep 0.3; echo '{"dependencies":{"redis":"5"}}' > package.json; }`;
-  for (const tail of ["npm i redis >log 2>&1 &", "npm i redis >log 2>&1 &\nexit 0"]) {
+  const write = `sleep 0.3; echo "{\\"dependencies\\":{\\"redis\\":\\"5\\"}}" > package.json`;
+  const npm = `npm() { ${write}; }`;
+  for (const command of [
+    `${npm}\nnpm i redis >log 2>&1 &`,
+    `${npm}\nnpm i redis >log 2>&1 &\nexit 0`,
+    `${npm}\n( npm i redis >log 2>&1 & )`,
+    `${npm}\ntrap 'true' EXIT\nnpm i redis >log 2>&1 &`,
+    `sh -c '{ ${write}; } >log 2>&1 &'`,
+    `setsid -f sh -c '${write}' >log 2>&1`,
+  ]) {
     const run = gitProject(t);
     // t3 ждёт дольше задания: без ожидания в t1 изменение досталось бы ему как drift.
-    const { types } = await run([{ id: "t1", command: `${npm}\n${tail}` }, { id: "t3", command: "sleep 0.6" }], resume);
-    assert.deepEqual(types, ["done"], tail);
+    const { types } = await run([{ id: "t1", command }, { id: "t3", command: "sleep 0.6" }], resume);
+    assert.deepEqual(types, ["done"], command);
   }
 });
 

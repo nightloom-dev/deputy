@@ -4,10 +4,12 @@
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import type { HookCallback, Options, SDKMessage, SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { execFile } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { readdir, readlink } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { RunnerEventSchema, RunRequestSchema } from "../contract.ts";
 import type { Category, Classify, DriftTracker, Rules, RunnerEvent, RunnerState, RunRequest, WatchContext } from "../contract.ts";
@@ -47,6 +49,22 @@ const revertDemand = (files: string[]) =>
   `Изменено без решения: ${files.join(", ")}. Верни прежнее состояние командой в Bash, не трогая остальные правки. ` +
   "Нужно это изменение — после возврата сделай его явно (Edit или команда с названием пакета), чтобы оно прошло решение.";
 
+/** Сколько PostToolUse разрешённой команды ждёт всё, что она оставила работать. */
+const HOLD_MS = 600_000;
+
+/**
+ * Держит ли ещё кто-то файл открытым. Дескриптор наследуют все потомки shell — `( X & )`, `bash -c "X &"`,
+ * setsid, disown, — и свой `trap … EXIT` команды этому не мешает. Только Linux (/proc): runner живёт на Sprite.
+ */
+async function isHeld(file: string): Promise<boolean> {
+  for (const pid of await readdir("/proc").catch(() => [])) {
+    if (!/^\d+$/.test(pid)) continue;
+    for (const fd of await readdir(`/proc/${pid}/fd`).catch(() => []))
+      if ((await readlink(`/proc/${pid}/fd/${fd}`).catch(() => "")) === file) return true;
+  }
+  return false;
+}
+
 export function makeLaunch({ query, classify, cwd, context, drift, sync = () => promisify(execFile)("sync") }: LaunchDeps): Launch {
   return async (request, emit, signal, spentUsd = 0) => {
     const deferred = new Map<string, Category>(); // toolUseId → категория
@@ -55,7 +73,13 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
     let result: SDKResultMessage | undefined;
     const tracker = drift(request.rules);
     let approved: string | null = null; // разрешённый вызов, чьи изменения ещё не приняты
+    let held: string | null = null; // файл, открытый процессами разрешённой команды
     let reported = new Set<string>(); // о чём уже сказали событием drift
+
+    const forget = () => {
+      if (held) rmSync(dirname(held), { recursive: true, force: true });
+      held = null;
+    };
 
     const decide = (permissionDecision: "allow" | "deny" | "defer", permissionDecisionReason?: string) => ({
       hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision, permissionDecisionReason },
@@ -79,20 +103,18 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
           const allow = decide("allow", reason);
           if (kind === "allow") {
             approved = toolUseId;
-            const { command, run_in_background } = input as { command?: string; run_in_background?: boolean };
-            // `&` в тексте команды: shell вышел бы раньше задания. Лишнее совпадение (`&&`, `2>&1`) безвредно.
-            const detaches = tool === "Bash" && command?.includes("&");
-            if (!run_in_background && !detaches) return allow;
-            // PostToolUse не должен прийти раньше изменений команды, иначе accept() их опередит.
-            // Таймаут — предельный: обычный (2 минуты) установке пакетов может не хватить.
-            const foreground = {
+            if (tool !== "Bash") return allow;
+            const { command, run_in_background } = input as { command: string; run_in_background?: boolean };
+            // PostToolUse не должен принять изменения раньше, чем они сделаны: по этому файлу он ждёт всех потомков.
+            held = join(realpathSync(mkdtempSync(join(tmpdir(), "deputy-call-"))), "held");
+            const updatedInput = {
               ...(input as Record<string, unknown>),
-              // trap, а не `wait` в конце: код выхода и cd остаются, `exit` в команде ожидание не пропускает.
-              ...(detaches ? { command: `trap wait EXIT\n${command}` } : {}),
-              run_in_background: false,
-              timeout: 600_000,
+              // Первой строкой, а не обёрткой: код выхода и cd команды остаются.
+              command: `exec 9>>'${held}'\n${command}`,
+              // Фоновой команде PostToolUse приходит при запуске. Таймаут — предельный: обычных 2 минут установке мало.
+              ...(run_in_background ? { run_in_background: false, timeout: 600_000 } : {}),
             };
-            return { hookSpecificOutput: { ...allow.hookSpecificOutput, updatedInput: foreground } };
+            return { hookSpecificOutput: { ...allow.hookSpecificOutput, updatedInput } };
           }
           // AskUserQuestion ждёт строку на вопрос, выбранное в multiSelect — через запятую.
           const joined =
@@ -113,6 +135,9 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
     const afterTool: HookCallback = async (hook) => {
       if (hook.hook_event_name !== "PostToolUse" && hook.hook_event_name !== "PostToolUseFailure") return {};
       if (hook.tool_use_id === approved) {
+        const deadline = Date.now() + HOLD_MS;
+        while (held && !controller.signal.aborted && Date.now() < deadline && (await isHeld(held))) await sleep(100);
+        forget();
         tracker.accept();
         approved = null;
         return {};
@@ -132,6 +157,7 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
       if (slipped) return;
       // Прерванный разрешённый вызов до PostToolUse не дошёл.
       if (approved) tracker.accept();
+      forget();
       const files = tracker.changed();
       if (files.length === 0) return;
       emit({ type: "slipped", files });
@@ -167,8 +193,9 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
       allowDangerouslySkipPermissions: true,
       hooks: {
         PreToolUse: [{ hooks: [preToolUse], onFailure: "block" }],
-        PostToolUse: [{ hooks: [afterTool] }],
-        PostToolUseFailure: [{ hooks: [afterTool] }],
+        // Секунды; с запасом к HOLD_MS: ожидание кончается само, а не обрывом хука.
+        PostToolUse: [{ hooks: [afterTool], timeout: HOLD_MS / 1000 + 60 }],
+        PostToolUseFailure: [{ hooks: [afterTool], timeout: HOLD_MS / 1000 + 60 }],
       },
       canUseTool: async () => ({ behavior: "deny", message: "подтверждать некому" }),
       disallowedTools: ["Agent"],
