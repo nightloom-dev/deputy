@@ -147,6 +147,7 @@ describe("флаги со значением и остальные формы (A
   expect("schema: флаг перед подкомандой и версия пакета", "schema", [
     "npx knex --knexfile k.js migrate:latest", "alembic -c a.ini upgrade head",
     "npx prisma --schema x migrate dev", "npx -y prisma@5 migrate dev", "npx node-pg-migrate up", "flask db upgrade",
+    "node-pg-migrate -m db up", "rake -m db:migrate",
   ]);
   expect("dependency: другие менеджеры и формы", "dependency", [
     "pnpm -w add zod", "uv add flask", "poetry add flask", "bun add zod", "yarn workspace web add zod",
