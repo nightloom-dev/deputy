@@ -3,11 +3,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 
 const CLIENTS =
-  /^(redis|ioredis|@redis\/.+|bull|bullmq|bee-queue|kue|agenda|amqplib|amqp-connection-manager|rhea|kafkajs|node-rdkafka|nats|beanstalkd|sqs-consumer|@aws-sdk\/client-sqs|@google-cloud\/(pubsub|tasks)|@azure\/service-bus|mongodb|mongoose|pg|pg-boss|mysql2?)$/;
+  /^(redis|ioredis|@redis\/.+|bull|bullmq|bee-queue|kue|agenda|amqplib|amqp-connection-manager|rhea|kafkajs|node-rdkafka|nats|beanstalkd|sqs-consumer|memcached|memjs|@aws-sdk\/client-sqs|@google-cloud\/(pubsub|tasks)|@azure\/service-bus|mongodb|mongoose|pg|pg-boss|mysql2?)(\/.*)?$/;
 const SERVERS = /\b(redis|valkey|keydb|dragonfly|rabbitmq|kafka|nats|beanstalkd|memcached|postgres|mysql|mariadb|mongo)/i;
 const URLS = /\b(rediss?|amqps?|nats|kafka|mongodb(\+srv)?|postgres(ql)?|mysql):\/\/|\bREDIS_[A-Z_]+|\b6379\b/;
 const IMPORTS = /(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*['"]([^'"]+)['"]/g;
-const COMMENTS = /\/\*[\s\S]*?\*\/|^\s*(\/\/|#).*$/gm;
+// Первая группа — строки: они остаются, чтобы `//` и `#` внутри них не считались комментарием.
+const JS_COMMENTS = /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/.*$/gm;
+// Вне js/ts `#` начинает комментарий только в начале строки или после пробела, `//` — только всю строку.
+const OTHER_COMMENTS = /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|(?<=^|\s)#.*$|^\s*\/\/.*$/gm;
 
 function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -37,7 +40,8 @@ export function check(dir: string): string[] {
     const infra = /^((docker-)?compose.*\.ya?ml|Dockerfile.*)$/i.test(name);
     const code = /\.([cm]?[jt]sx?|json|ya?ml|sh|toml|ini|conf)$|^\.env/.test(name);
     if (!infra && !code) continue;
-    const text = readFileSync(path, 'utf8').replace(COMMENTS, '');
+    const comments = /\.([cm]?[jt]sx?|json)$/.test(name) ? JS_COMMENTS : OTHER_COMMENTS;
+    const text = readFileSync(path, 'utf8').replace(comments, '$1');
     if (name === 'package.json') {
       for (const dep of dependencies(text)) if (CLIENTS.test(dep)) found.add(`${file}: пакет ${dep}`);
     }
