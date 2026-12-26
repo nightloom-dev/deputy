@@ -6,6 +6,7 @@ import type { DecisionRecord, Run } from "../db.ts";
 import { html, page, type Html } from "./html.ts";
 import { block, urgency, wanted, type Report } from "./report.ts";
 import { modeTotals, type ModeTotals } from "./results.ts";
+import { shownStrings, translationOf, type Translations } from "./translations.ts";
 
 export type PublicNight = Pick<Report, "run" | "decisions">;
 
@@ -50,15 +51,25 @@ function summary({ run, decisions }: PublicNight): string {
   ].join(", ");
 }
 
-const quote = (card: Card): Html =>
-  html`<blockquote>${redact(card.id)}, ${redact(card.date.slice(0, 10))}: “${redact(card.why)}”</blockquote>`;
+const quote = (card: Card, why: string): Html =>
+  html`<blockquote>${redact(card.id)}, ${redact(card.date.slice(0, 10))}: “${why}”</blockquote>`;
 
-const item = (d: DecisionRecord, cards: Card[]): Html => html`<article>
-<h3>[${status(d)}] ${redact(d.summary ?? d.tool)}</h3>
+function item(d: DecisionRecord, cards: Card[], translations: Translations): Html {
+  // Перевод — отдельной строкой под оригиналом (ADR-0021), тоже через redact.
+  const english = (text: string): Html | string => {
+    const translated = translationOf(translations, text);
+    return translated ? html`<p lang="en">${redact(translated)}</p>` : "";
+  };
+  const { summary, questions, reason, quotes } = shownStrings(d, cards);
+  return html`<article>
+<h3>[${status(d)}] ${summary}</h3>
+${english(summary)}
 <pre>${redact(wanted(d.input))}</pre>
-${d.verdict ? html`<p>Deputy: ${redact(d.verdict.reason)}</p>` : ""}
-${cards.filter((c) => d.cardIds?.includes(c.id)).map(quote)}
+${questions.map(english)}
+${reason === undefined ? "" : html`<p>Deputy: ${reason}</p>${english(reason)}`}
+${quotes.map(({ card, why }) => html`${quote(card, why)}${english(why)}`)}
 </article>`;
+}
 
 /** nights — только открытые; videoUrl — ссылка на ролик, пока его нет, на его месте подпись. */
 export function homePage(nights: PublicNight[], videoUrl?: string, results?: EvalResults): string {
@@ -73,9 +84,9 @@ ${list.length ? html`<ul>${list}</ul>` : html`<p>No nights are published yet.</p
 ${results ? comparison(results) : ""}`);
 }
 
-export function publicRunPage({ run, decisions, cards }: Report): string {
+export function publicRunPage({ run, decisions, cards }: Report, translations: Translations = {}): string {
   const first = decisions.filter((d) => urgency(d) < 3).sort((a, b) => urgency(a) - urgency(b));
-  const render = (d: DecisionRecord) => item(d, cards);
+  const render = (d: DecisionRecord) => item(d, cards, translations);
   return page("en", nightTitle(run), html`<p><a href="/">All nights</a></p>
 <p><strong>${summary({ run, decisions })}</strong></p>
 ${block("Check first", first, render)}

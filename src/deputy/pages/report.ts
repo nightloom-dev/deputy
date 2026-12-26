@@ -77,7 +77,8 @@ function body({ run, decisions, cards }: Report): Html {
 <p>Задача: ${run.task}</p>
 ${block("Проверь первым", first, render)}
 ${block("Остальные решения", decisions.filter((d) => urgency(d) === 3), render)}
-${publication(run)}`;
+${publication(run)}
+<p><a href="/runs/${run.id}/translations.json" download="translations.json">Файл переводов для публичной страницы</a></p>`;
 }
 
 // Форма — внизу: отчёт читают первым.

@@ -18,9 +18,10 @@ import { reportPage } from "./pages/report.ts";
 import { loadResults } from "./pages/results.ts";
 import { html } from "./pages/html.ts";
 import { lastValues, START_FIELDS, startPage, type StartValues } from "./pages/start.ts";
+import { loadTranslations, translatable, type Translations } from "./pages/translations.ts";
 import { makeSprites } from "./sprites.ts";
 
-export type Deps = { db: Db; night: Night; videoUrl?: string; results?: EvalResults };
+export type Deps = { db: Db; night: Night; videoUrl?: string; results?: EvalResults; translations?: Translations };
 
 type Reply = { status: number; type?: string; body?: string; location?: string };
 type Route = {
@@ -109,6 +110,15 @@ const nightData = (db: Db, run: Run) => ({ run, decisions: db.listDecisions(run.
 const report = (db: Db, run: Run | undefined): Reply =>
   htmlPage(reportPage(run && nightData(db, run), lastValues(db.listRuns()[0])));
 
+/** Весь файл переводов и строки этой ночи без перевода с пустым значением (ADR-0021). */
+function translationsFile(db: Db, id: string, translations: Translations): Reply {
+  const run = db.getRun(id);
+  if (!run) return NOT_FOUND;
+  const { decisions, cards } = nightData(db, run);
+  const empty = Object.fromEntries(translatable(decisions, cards).map((line) => [line, ""]));
+  return { status: 200, type: "application/json", body: `${JSON.stringify({ ...empty, ...translations }, null, 2)}\n` };
+}
+
 /** Повторное нажатие ничего не меняет. */
 function publish(db: Db, id: string): Reply {
   if (!db.getRun(id)) return NOT_FOUND;
@@ -130,7 +140,7 @@ function agree(db: Db, id: string): Reply {
   return { status: 303, location: `/runs/${decision.runId}#d-${id}` };
 }
 
-const adminRoutes = ({ db, night }: Deps): Route[] => [
+const adminRoutes = ({ db, night, translations = {} }: Deps): Route[] => [
   { method: "GET", path: /^\/$/, handle: () => report(db, db.listRuns()[0]) },
   {
     method: "GET",
@@ -139,6 +149,11 @@ const adminRoutes = ({ db, night }: Deps): Route[] => [
       const run = db.getRun(id);
       return run ? report(db, run) : NOT_FOUND;
     },
+  },
+  {
+    method: "GET",
+    path: /^\/runs\/([^/]+)\/translations\.json$/,
+    handle: (_req, id) => translationsFile(db, id, translations),
   },
   { method: "POST", path: /^\/runs$/, handle: (req) => startRun(db, night, req) },
   { method: "POST", path: /^\/runs\/([^/]+)\/publish$/, handle: (_req, id) => publish(db, id) },
@@ -156,7 +171,7 @@ const adminRoutes = ({ db, night }: Deps): Route[] => [
   },
 ];
 
-const publicRoutes = ({ db, videoUrl, results }: Deps): Route[] => [
+const publicRoutes = ({ db, videoUrl, results, translations }: Deps): Route[] => [
   {
     method: "GET",
     path: /^\/$/,
@@ -171,7 +186,7 @@ const publicRoutes = ({ db, videoUrl, results }: Deps): Route[] => [
     // Закрытая ночь и несуществующая отвечают одинаково.
     handle: (_req, id) => {
       const run = db.getRun(id);
-      return run?.public ? htmlPage(publicRunPage(nightData(db, run))) : NOT_FOUND;
+      return run?.public ? htmlPage(publicRunPage(nightData(db, run), translations)) : NOT_FOUND;
     },
   },
 ];
@@ -243,7 +258,15 @@ function main(env: NodeJS.ProcessEnv): void {
     now: () => new Date(),
   });
   const servers = listen(
-    { db, night, videoUrl: env.DEPUTY_VIDEO_URL, results: loadResults(env.DEPUTY_RESULTS || fileURLToPath(new URL("../../results.json", import.meta.url))) },
+    {
+      db,
+      night,
+      videoUrl: env.DEPUTY_VIDEO_URL,
+      results: loadResults(env.DEPUTY_RESULTS || fileURLToPath(new URL("../../results.json", import.meta.url))),
+      translations: loadTranslations(
+        env.DEPUTY_TRANSLATIONS || fileURLToPath(new URL("../../translations.json", import.meta.url)),
+      ),
+    },
     { admin: Number(env.DEPUTY_ADMIN_PORT ?? 8081), http: Number(env.DEPUTY_HTTP_PORT ?? 8080) },
   );
   for (const [name, server] of Object.entries(servers)) {
