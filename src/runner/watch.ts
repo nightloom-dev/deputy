@@ -218,8 +218,8 @@ function parse(script: string, cases: Command[] = []): Command[] {
       // `case слово` и `in` могут стоять на разных строках.
       if (caseWords()?.length !== 2) endCommand(";");
     } else if (char === "(" && (word as string | null)?.endsWith("=")) {
-      const end = closing(script, i + 1); // `x=( … )` — значение массива
-      add(substitute(script.slice(i + 1, end)));
+      const end = closing(script, i + 1); // `x=( … )` — значение массива; `(` в слове отличает его от `x=$( … )`
+      add(char + substitute(script.slice(i + 1, end)));
       i = end;
     } else if (char === "(") {
       endWord();
@@ -833,23 +833,33 @@ function shellInput(args: string[], heredocs: string[], piped: Command | undefin
   return program === "echo" || program === "printf" ? [...heredocs, positional(text).join(" ")] : heredocs;
 }
 
-/** Переменные оболочки, в которые попало найденное `find`. */
+/** Переменные оболочки, в которые попало найденное `find`: `a` — `$a` (он же `a[0]`), `a[]` — элементы массива. */
 type Variables = Map<string, Search[]>;
 
 /** `find`, чьё найденное слова берут из переменных. */
 function referenced(words: string[], variables: Variables): Search[] {
   return words.flatMap((word) =>
-    [...word.matchAll(/\$\{?[#!]?(\w+)/g)].flatMap(([, name]) => variables.get(name!) ?? []));
+    [...word.matchAll(/\$\{?[#!]?(\w+)/g)].flatMap(([, name]) =>
+      [...(variables.get(name!) ?? []), ...(variables.get(`${name}[]`) ?? [])]));
 }
 
-/** Запоминает `x=$(find …)`, `export x=$y`; другое значение стирает прежнее, запись в элемент `a[0]=` — нет. */
+/** Пишет в `a`, в один элемент массива или в массив целиком; `append` — прежнее остаётся. */
+function store(variables: Variables, name: string, place: "scalar" | "element" | "array", append: boolean,
+  value: Search[]): void {
+  const key = place === "scalar" ? name : `${name}[]`;
+  if (place === "array" && !append) variables.delete(name);
+  const kept = append || place === "element" ? variables.get(key) ?? [] : [];
+  variables.set(key, [...new Set([...kept, ...value])]);
+}
+
+/** Запоминает `x=$(find …)`, `export x=$y`; другое значение стирает прежнее, но `a=x` — не элементы массива. */
 function assign(words: string[], substituted: Search[], variables: Variables): void {
   for (const word of words) {
-    const [, name, index, append] = ASSIGNMENT.exec(word) ?? [];
+    const [match = "", name, index, append] = ASSIGNMENT.exec(word) ?? [];
     if (!name) continue;
     const value = [...(word.includes("$()") ? substituted : []), ...referenced([word], variables)];
-    const kept = append || index ? variables.get(name) ?? [] : [];
-    variables.set(name, [...new Set([...kept, ...value])]);
+    const place = index ? "element" : word.startsWith("(", match.length) ? "array" : "scalar";
+    store(variables, name, place, !!append, value);
   }
 }
 
@@ -872,12 +882,15 @@ function variableNames(args: string[], withValue: string): string[] {
   return names;
 }
 
-/** Переменные, которые команда заполняет не присваиванием: `for f in`, `read`, `mapfile`, `printf -v`. */
+/** Переменные, которые команда заполняет не присваиванием (`for f in`, `read`, `mapfile`, `printf -v`); `a[]` — массив. */
 function filled(program: string, args: string[]): string[] {
   if (program === "for" || program === "select") return args.slice(0, 1);
-  if (program === "mapfile" || program === "readarray") return [variableNames(args, "dnOsuCc")[0] ?? "MAPFILE"];
+  if (program === "mapfile" || program === "readarray") return [`${variableNames(args, "dnOsuCc")[0] ?? "MAPFILE"}[]`];
   if (program === "printf") return args[0]?.startsWith("-v") ? [args[0].slice(2) || (args[1] ?? "")] : [];
   if (program !== "read") return [];
+  // `-a имя`: читается только этот массив, остальные имена bash не трогает.
+  const flag = args.findIndex((arg) => /^-[^adinNptu]*a/.test(arg));
+  if (flag >= 0) return [`${args[flag]!.slice(args[flag]!.indexOf("a") + 1) || (args[flag + 1] ?? "")}[]`];
   const names = variableNames(args, "adinNptu").filter((name) => /^\w+(\[.*\])?$/.test(name));
   return names.length ? names : ["REPLY"];
 }
@@ -1010,13 +1023,13 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     // `printf` со входа не читает: в переменную идёт только то, что есть в его словах.
     const taken = ["for", "select", "printf"].includes(program) ? fed
       : [...fed, ...(piped ? input : []), ...compounds.flatMap((compound) => compound.feeds)];
-    // `mapfile -O` и запись в элемент `a[1]` прежнее значение не стирают.
+    // `mapfile -O` прежнее значение не стирает.
     const appends = (program === "mapfile" || program === "readarray") &&
       args.some((arg) => /^-[^dnOsuCc]*O/.test(arg));
     for (const target of filled(program, args)) {
       const [name = "", index] = target.split("[");
-      const kept = appends || index !== undefined ? variables.get(name) ?? [] : [];
-      variables.set(name, [...new Set([...kept, ...taken])]);
+      const place = index === undefined ? "scalar" : index === "]" ? "array" : "element";
+      store(variables, name, place, appends, taken);
     }
     if (op !== "|" && (!command.coproc || grouped) && (!piped || grouped)) dirs = moveDirs(program, args, dirs, ctx.cwd);
     if (op === "&") dirs = list;

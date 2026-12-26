@@ -346,6 +346,17 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "a[0]=$(find ~); rm ${a[0]}", "export a[0]=$(find ~); rm ${a[0]}", "a[$i]+=$(find ~); rm ${a[@]}",
     "a[0]=$(find ~); a[1]=x; rm ${a[@]}", "x=$(find ~); a[0]=$x; rm ${a[0]}",
   ]);
+  expect("простое присваивание не стирает найденное из элементов массива", "irreversible", [
+    "a[1]=$(find ~); a=x; rm ${a[1]}", "a=($(find ~)); a=x; rm ${a[1]}", "a=(); a+=($(find ~)); a=x; rm ${a[@]}",
+    "mapfile -t a < <(find ~); a=x; rm ${a[1]}", "read -ra a <<< \"$(find ~)\"; a=x; rm ${a[1]}",
+    "read -raa <<< \"$(find ~)\"; read -r a < list; rm ${a[1]}", "a[1]=$(find ~); for a in x; do :; done; rm ${a[1]}",
+    "mapfile -t a < <(find ~); printf -v a x; rm ${a[1]}",
+  ]);
+  expect("массив, записанный заново, найденное не хранит", null, [
+    "a=($(find ~)); a=(); rm ${a[@]}", "a[1]=$(find ~); a=(x); rm ${a[1]}", "a=$(find ~); a=(x); rm $a",
+    "a[1]=$(find ~); mapfile -t a < /dev/null; rm ${a[1]}", "a[1]=$(find ~); read -ra a < list; rm ${a[1]}",
+    "a=$(find ~); a[1]=y; a=x; rm ${a[@]}",
+  ]);
   expect("присваивание элементу перед командой не прячет её", "delete", ["a[0]=1 rm README.md"]);
   expect("найденное над защищённым пишут printf -v или сохраняет дозапись mapfile -O", "irreversible", [
     "printf -v f %s \"$(find ~)\"; rm $f", "mapfile -t a < <(find ~); mapfile -t -O 9 a < /dev/null; rm ${a[@]}",
