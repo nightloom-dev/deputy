@@ -8,6 +8,8 @@ import type { DriftTracker, Rules } from "../contract.ts";
 
 const COMPOSE = /^(docker-compose.*|compose.*\.ya?ml)$/;
 const DISPOSABLE = /(^|\/)(node_modules|dist)(\/|$)/;
+// Чужие папки зависимостей и сборки: игнорируемый compose в них кладёт установщик, а не Claude.
+const FOREIGN = /(^|\/)(\.?venv|vendor|target)\//;
 const NPM_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
   "bundleDependencies", "bundledDependencies"];
 const CARGO_SECTION = /(^|\.)(dev-|build-)?dependencies(\.|$)/;
@@ -81,7 +83,8 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
   ];
   const ignored = () =>
     listed("--others", "--ignored", "--exclude-standard", "--", ...unhideable)
-      .filter((path) => inTable(path) && !/(^|\/)__pycache__\//.test(path));
+      .filter((path) => inTable(path) && !/(^|\/)__pycache__\//.test(path))
+      .filter((path) => !FOREIGN.test(path) || under(path, [...rules.schemaPaths, ...rules.apiPaths]));
 
   /** Файлы под git (удаление любого — решение) и новые файлы из таблицы. */
   const present = () =>
