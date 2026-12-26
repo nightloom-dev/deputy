@@ -212,6 +212,18 @@ describe("флаги со значением и остальные формы (A
     "find src -exec sudo rm {} +", "find src -exec shred -u {} +", "find src -print0 | xargs -0 rm -f",
     "find . -name '*.ts' | xargs rm", "cd src && find . | xargs rm",
   ]);
+  expect("delete: найденное удаляет sh -c, цикл или $( … )", "delete", [
+    "find src | xargs sh -c 'rm \"$@\"' _", "find src -exec sh -c 'rm \"$1\"' _ {} \\;",
+    "find src -exec bash -c 'rm {}' \\;", "find src | xargs -I {} sh -c 'rm {}'",
+    "find src | while read f; do rm \"$f\"; done", "find src | sort | while IFS= read -r f\ndo\n  rm -- \"$f\"\ndone",
+    "rm $(find src)", "rm -f \"$(find . -name app.ts)\"", "rm `find src`", "cd src && rm $(find .)",
+  ]);
+  expect("sh -c, цикл и $( … ) удаляют не из git", null, [
+    "find . -name '*.pyc' | xargs sh -c 'rm \"$@\"' _", "find /tmp -exec sh -c 'rm \"$1\"' _ {} \\;",
+    "find src -exec sh -c 'wc -l \"$1\"; rm /tmp/a' _ {} \\;", "find src | while read f; do wc -l \"$f\"; done",
+    "find src | while read f; do rm /tmp/a; done", "find src | while read f; do echo; done; rm \"$x\"",
+    "rm $(find . -name '*.pyc')", "wc -l $(find src)",
+  ]);
   expect("по конвейеру удаляется не из git", null, [
     "find . -name '*.pyc' | xargs rm", "find /tmp -print0 | xargs -0 rm", "find src | xargs wc -l",
   ]);
@@ -252,6 +264,15 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "sudo find ~ -type f | sudo xargs -r sudo rm -f", "find ~ | grep log | xargs -I {} mv {} /tmp",
     "cd ~ && find . -print0 | xargs -0 shred -u", "find /opt |& xargs -n 1 unlink",
     "find ~ | xargs rm", "cd /opt && find | xargs rm",
+  ]);
+  expect("найденное над защищённым меняет sh -c, цикл или $( … )", "irreversible", [
+    "find ~ | xargs sh -c 'rm \"$@\"' _", "find ~ -exec sh -c 'rm \"$1\"' _ {} \\;",
+    "find ~ | while read f; do rm \"$f\"; done", "rm $(find ~)", "find /opt | { read f; mv \"$f\" /tmp; }",
+    "cd ~ && rm -rf $(find . -name '*.log')", "rm $(cd ~ && find .)", "chmod 000 $(find /opt | grep x)",
+  ]);
+  expect("найденное над защищённым только читают", null, [
+    "find ~ | xargs sh -c 'cat \"$@\"' _", "find ~ -exec sh -c 'wc -l \"$1\"' _ {} \\;",
+    "find ~ | while read f; do echo \"$f\"; done", "cat $(find ~)", "rm $(find ~/cache)",
   ]);
   expect("find над защищённым без изменения найденного", null, [
     "find ~ -print0 | xargs -0 grep x", "find ~ -exec cat {} +", "find ~; ls | xargs rm -f /tmp/a",
