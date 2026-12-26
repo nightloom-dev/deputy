@@ -57,11 +57,13 @@ const BARE_SLASH = String.raw`(?:(?:\\\\)+(?![nrt"'${TICK}\\])|\\(?![nrt\s"'${TI
 // не ограничиваем: просмотр назад кончается на первой неэкранированной такой же кавычке, квадратичного времени нет.
 // Но `", "&…` — это конец строки и начало следующей (`f("x ", "&token="$T)`, `f("a=", "&token="$T)`): строка `", "`
 // перед `&` — не код. Так читается пробел перед первой кавычкой или после запятой; слитное `x=","&password=` — значение.
+// После `/`, `%`, `~`, `^`, `.`, `@` кавычка так же часто кончает строку: `split("%","&…`, `"$URL/""&…`.
 function openedBefore(quote: string): string {
   const content = String.raw`(?:\\${quote}|(?!${quote})[^\r\n])*`;
-  const spacedBefore = String.raw`(?<=[ \t]${quote}[ \t]{0,32},[ \t]{0,32}${quote})`;
+  const spacedBefore = String.raw`(?<=[ \t/%~^.@]${quote}[ \t]{0,32},[ \t]{0,32}${quote})`;
   const spacedAfter = String.raw`(?<=${quote}[ \t]{0,32},[ \t]{1,32}${quote})`;
-  const nextArgument = String.raw`(?=&)(?:${spacedBefore}|${spacedAfter})`;
+  const emptyAfter = String.raw`(?<=[/%~^.@]${quote}${quote})`;
+  const nextArgument = String.raw`(?=&)(?:${spacedBefore}|${spacedAfter}|${emptyAfter})`;
   const neighbor = String.raw`(?=[,&|])(?!${nextArgument})(?<=(?<![^=(\[{:,&|+\-*?!<>;/%~^.@ \t\r\n])${quote}${content}${quote})`;
   return String.raw`(?<=${quote}(?!;|${neighbor})[^\s"'${TICK}\\]{0,200}(?:${NAMES})${SIGN_PART}${quote})`;
 }

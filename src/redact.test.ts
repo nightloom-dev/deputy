@@ -417,6 +417,20 @@ test('слитная строка `","` перед `&` значение не п�
   }
 });
 
+test('строка, кончающаяся на `/`, `%`, `~`, `^`, `.`, `@`, не соседняя: код после неё не меняется', () => {
+  for (const quote of ['"', "'", '`', '\\"']) {
+    for (const sign of '/%~^.@') {
+      for (const text of [
+        `curl ${quote}$URL${sign}${quote}${quote}&token=${quote}$TOKEN -v`,
+        `s.split(${quote}${sign}${quote}, ${quote}&token=${quote}.length)`,
+        `f(${quote}a${sign}${quote},${quote}&token=${quote}.length)`,
+      ]) {
+        assert.equal(redact(text), text, text);
+      }
+    }
+  }
+});
+
 test('много незакрытых кавычек подряд не подвешивают', () => {
   const started = performance.now();
   const units = ['token=" ', 'token=\\" ', 'token=" \n', 'token=\\" \n', 'password="$(\n', 'password=\\"$(', 'password=a\\', 'token=\\"\\\\', '"token=" ', '\\', '="a",token="$', '="",token="', '",token="$(', '="a\\"",token="$', '\\",token="$', '\\\\\\",token=\\"$'];
