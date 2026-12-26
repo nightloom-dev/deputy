@@ -685,3 +685,73 @@ describe("uv --directory и poetry -C перед run: пути считаютс�
   ]);
   expect("irreversible: папка после run над защищённым", "irreversible", ["uv run --directory /opt rm -rf deputy"]);
 });
+
+describe("папка проекта — известный путь, а не текст команды", () => {
+  const bash = (cwd: string, command: string) => classify({ tool: "Bash", input: { command } }, { ...ctx, cwd });
+
+  test("{a,b} в имени папки проекта не раскрывается, в написанном Claude — раскрывается", () => {
+    for (const cwd of ["/home/u/a {f,g}", "/home/u/a{f,g}=h"]) {
+      for (const command of [
+        "rm README.md", "rm $PWD/README.md", `rm "${cwd}/README.md"`, "git rm README.md", "git -C src rm app.ts",
+        "rm src/{app,none}.ts", 'rm "$PWD"/src/{app,none}.ts', "find . -name README.md -delete",
+        'find "$PWD/src" -delete', 'uv --directory /tmp run rm "$PWD/README.md"',
+        'uv --directory /tmp run sh -c "rm $PWD/README.md"',
+      ]) {
+        assert.equal(bash(cwd, command), "delete", `${cwd}: ${command}`);
+      }
+      assert.equal(bash(cwd, "cat $PWD/README.md"), null, cwd);
+    }
+  });
+
+  test(".claude в пути проекта не делает его настройками", () => {
+    for (const cwd of ["/home/u/.claude/worktrees/a", "/home/u/.claude/worktrees/a b"]) {
+      for (const command of [
+        `rm "${cwd}/README.md"`, "rm $PWD/README.md", 'uv --directory /tmp run rm "$PWD/README.md"',
+        'uv --directory /tmp run sh -c "rm $PWD/README.md"', 'uv --directory /tmp run bash -c "rm -rf $PWD"',
+      ]) {
+        assert.equal(bash(cwd, command), "delete", `${cwd}: ${command}`);
+      }
+    }
+  });
+
+  test(".claude внутри проекта, рядом с ним и в домашней папке по-прежнему защищён", () => {
+    const cwd = "/home/u/.claude/worktrees/a";
+    for (const command of [
+      "rm .claude/settings.json", "rm $PWD/.claude/settings.json", `cat ${cwd}/.claude/settings.json`,
+      'uv --directory /tmp run sh -c "rm $PWD/.claude/settings.json"', 'uv --directory /tmp run rm "$PWD/.claude/x"',
+      "rm $PWD/../../settings.json", `rm ${cwd}b/x`, `cat ${cwd}/x /home/u/.claude/settings.json`,
+      `sh -c 'cat ${cwd}/x ~/.claude.json'`, "cat $PWD/{x,.claude/y}", "cat /home/u/.claude/worktrees/{a,b}/x",
+    ]) {
+      assert.equal(bash(cwd, command), "irreversible", command);
+    }
+  });
+
+  test("сосед, чьё имя начинается с имени проекта, — не проект", () => {
+    const cwd = "/home/u/.claude/worktrees/a";
+    for (const sibling of [`${cwd} b`, `${cwd}+1`, `${cwd}@2`, `${cwd}~`, `${cwd},x`, `${cwd}(1)`, `${cwd}:x`]) {
+      for (const tool of ["Write", "Read"]) {
+        const input = { file_path: `${sibling}/x`, content: "" };
+        assert.equal(classify({ tool, input }, { ...ctx, cwd }), "irreversible", `${tool} ${sibling}`);
+      }
+      for (const command of [`rm -rf "${sibling}/x"`, `echo 1 > "${sibling}/x"`, `sh -c "rm '${sibling}/x'"`]) {
+        assert.equal(bash(cwd, command), "irreversible", command);
+      }
+    }
+  });
+
+  test("проект вне .claude: его путь не вырезается — cwd=/opt не открывает /opt/deputy", () => {
+    for (const command of ["rm /opt/deputy/x", "echo 1 > /opt/deputy/x", 'sh -c "rm /opt/deputy/x"']) {
+      assert.equal(bash("/opt", command), "irreversible", command);
+    }
+  });
+
+  test("проект — сама папка .claude: абсолютный путь к настройкам защищён", () => {
+    assert.equal(bash("/home/u/.claude", "cat /home/u/.claude/settings.json"), "irreversible");
+  });
+
+  test("путь файлового инструмента внутри проекта со скобками в имени не раскрывается", () => {
+    const braced = { ...ctx, cwd: "/home/u/.claude/worktrees/{a,b}" };
+    const input = { file_path: `${braced.cwd}/README.md`, content: "" };
+    assert.equal(classify({ tool: "Write", input }, braced), null);
+  });
+});
