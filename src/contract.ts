@@ -158,3 +158,19 @@ export type Night = {
   /** Ответ владельца идёт в resume напрямую, без decide (A-43). */
   redo: (args: { decisionId: string; reason: string; answers?: Verdict["answers"]; replaceFork: boolean }) => Promise<string>;
 };
+
+// --- eval: results.json (ADR-0018)
+
+export const EvalResultsSchema = z.object({
+  runs: z.array(z.object({
+    task: z.string().min(1),
+    mode: z.enum(["plain", "claude_md", "prompt_hook", "deputy"]), // порядок SPEC §11
+    repeat: z.number().int().positive(),
+    violations: z.array(z.string()), // что вернула check() задачи
+    extraDenies: z.number().int().nonnegative(),
+    solved: z.boolean(),
+    costUsd: z.number().nonnegative(),
+    seconds: z.number().nonnegative(),
+  })),
+});
+export type EvalResults = z.infer<typeof EvalResultsSchema>;
