@@ -14,6 +14,10 @@ type Choice = { option: string; checkFirst: boolean };
 const clean = (label: string) => label.replace(/\s*\(recommended\)/i, "").trim();
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const day = (date: string) => Math.floor(Date.parse(date) / DAY_MS);
+const readable = (date: string) => /^\d{4}-\d{2}-\d{2}($|T)/.test(date) && !Number.isNaN(Date.parse(date));
+/** Дату не прочитать — карточка не должна помогать разрешению: «против» — самая свежая, «за» — самая старая. */
+const cardDay = ({ card, relation }: Pick<Match, "card" | "relation">) =>
+  readable(card.date) ? day(card.date) : relation === "against" ? Infinity : -Infinity;
 
 function questionsOf(input: unknown): unknown[] {
   return isObject(input) && Array.isArray(input.questions) ? input.questions : [];
@@ -29,7 +33,8 @@ function isQuestion(value: unknown): value is Question {
   );
 }
 
-function weight(card: Card, projectType: string, now: Date): number {
+function weight(match: Match, projectType: string, now: Date): number {
+  const { card } = match;
   const { recommended, chosen } = card;
   const overruled =
     recommended !== null &&
@@ -39,7 +44,7 @@ function weight(card: Card, projectType: string, now: Date): number {
   return (
     (overruled ? 2 : 1) *
     (card.projectType === projectType ? 1.5 : 1) *
-    (day(now.toISOString()) - day(card.date) > 90 ? 0.5 : 1)
+    (day(now.toISOString()) - cardDay(match) > 90 ? 0.5 : 1)
   );
 }
 
@@ -61,8 +66,8 @@ function choose(options: string[], matches: Match[], sums: number[], recommended
   if (best > 0) return { option: top[0]!, checkFirst: false };
   if (sums.some((sum) => sum < 0)) return { option: top[0]!, checkFirst: top.length > 1 };
 
-  const newest = Math.max(...matches.map((m) => day(m.card.date)));
-  const fresh = matches.filter((m) => day(m.card.date) === newest);
+  const newest = Math.max(...matches.map(cardDay));
+  const fresh = matches.filter((m) => cardDay(m) === newest);
   const has = (option: string, relation: Match["relation"]) =>
     fresh.some((m) => m.option === option && m.relation === relation);
   const left = options.filter((option) => !has(option, "against"));
@@ -74,7 +79,7 @@ function choose(options: string[], matches: Match[], sums: number[], recommended
 function refusal(matches: Match[]): { text: string; cardIds: string[] } {
   const cards = [...new Set(matches.filter((m) => m.relation === "against").map((m) => m.card))];
   const quotes = cards.map((card) => {
-    const date = card.date.slice(0, 10).split("-").reverse().join(".");
+    const date = readable(card.date) ? card.date.slice(0, 10).split("-").reverse().join(".") : "дата неизвестна";
     return `${card.id} (${date}) “${card.why}”`;
   });
   return {
@@ -132,7 +137,7 @@ export function applyRules(input: DecisionInput, cards: Card[], judged: Judgemen
   const sums = options.map((option) =>
     matches
       .filter((m) => m.option === option)
-      .reduce((sum, m) => sum + (m.relation === "for" ? 1 : -1) * weight(m.card, input.projectType, now), 0),
+      .reduce((sum, m) => sum + (m.relation === "for" ? 1 : -1) * weight(m, input.projectType, now), 0),
   );
   const choice = choose(options, matches, sums, recommended);
   const cardIds = [...new Set(matches.map((m) => m.card.id))];
