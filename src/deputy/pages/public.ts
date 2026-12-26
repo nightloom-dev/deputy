@@ -4,11 +4,11 @@ import type { Card, EvalResults } from "../../contract.ts";
 import { redact } from "../../redact.ts";
 import type { DecisionRecord, Run } from "../db.ts";
 import { html, page, type Html } from "./html.ts";
-import { quote, VERDICT } from "./quote.ts";
+import { english, quote, VERDICT } from "./quote.ts";
 import { block, urgency, wanted, type Report } from "./report.ts";
 import { tryForm } from "./try.ts";
 import { modeTotals, type ModeTotals } from "./results.ts";
-import { shownStrings, translationOf, type Translations } from "./translations.ts";
+import { shownStrings, type Translations } from "./translations.ts";
 
 export type PublicNight = Pick<Report, "run" | "decisions">;
 
@@ -59,19 +59,15 @@ function summary({ run, decisions }: PublicNight): string {
 }
 
 function item(d: DecisionRecord, cards: Card[], translations: Translations): Html {
-  // Перевод — отдельной строкой под оригиналом (ADR-0021), тоже через redact.
-  const english = (text: string): Html | string => {
-    const translated = translationOf(translations, text);
-    return translated ? html`<p lang="en">${redact(translated)}</p>` : "";
-  };
+  const translated = (text: string) => english(translations, text);
   const { summary, questions, reason, quotes } = shownStrings(d, cards);
   return html`<article>
 <h3>[${status(d)}] ${summary}</h3>
-${english(summary)}
+${translated(summary)}
 <pre>${redact(wanted(d.input))}</pre>
-${questions.map(english)}
-${reason === undefined ? "" : html`<p>Deputy: ${reason}</p>${english(reason)}`}
-${quotes.map(({ card, why }) => html`${quote(card, why)}${english(why)}`)}
+${questions.map(translated)}
+${reason === undefined ? "" : html`<p>Deputy: ${reason}</p>${translated(reason)}`}
+${quotes.map(({ card, why }) => html`${quote(card, why)}${translated(why)}`)}
 </article>`;
 }
 

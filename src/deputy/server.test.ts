@@ -672,7 +672,7 @@ const allowed = (summary: string, patch: Partial<Decision> = {}): Decision => ({
 });
 
 /** /try на подставных часах и адресах; модель отвечает по очереди из next, дальше — разрешает с номером запроса. */
-async function startTry(t: TestContext) {
+async function startTry(t: TestContext, translations?: Translations) {
   let time = Date.parse("2026-12-26T12:00:00.000Z");
   const asked: DecisionInput[] = [];
   const next: (Decision | Promise<Decision>)[] = [];
@@ -680,7 +680,7 @@ async function startTry(t: TestContext) {
     asked.push(input);
     return next.shift() ?? allowed(`ответ ${asked.length}`);
   };
-  const server = await start(t, undefined, undefined, { decide, now: () => new Date(time) });
+  const server = await start(t, undefined, undefined, { decide, now: () => new Date(time), translations });
   const send = (body: string, address: string, site = "same-origin") =>
     fetch(`${server.pub}/try`, { method: "POST", body, headers: { "sec-fetch-site": site, "fly-client-ip": address } });
   const ask = async (call: number, address: string) => (await send(`call=${call}`, address)).text();
@@ -709,6 +709,31 @@ test("/try: живое решение с фразами карточек, на �
   assert.match(page, /d-0001, 2026-12-26: “не тащи Redis/);
   assert.doesNotMatch(page, /abc123secret|чужая фраза|session:s1/);
   assert.doesNotMatch(page, SAVED);
+});
+
+test("/try: перевод под оригиналом — фраза карточки, reason и summary, и в сохранённом ответе тоже", async (t) => {
+  const token = `ghp_${"a1B2".repeat(8)}`;
+  const { db, next, ask } = await startTry(t, {
+    "Добавить очередь": "Add a queue",
+    "Владелец против: password=[секрет]": `Owner objects ${token}`,
+    "не тащи <Redis>": "keep <Redis> out",
+    "чужая фраза": "not cited",
+  });
+  db.addCards([card("d-0001", { why: "не тащи <Redis>" }), card("d-0002", { why: "чужая фраза" })]);
+  const denied = allowed("Добавить очередь", {
+    verdict: { kind: "deny", reason: "Владелец против: password=hunter2" }, basis: "cards", cardIds: ["d-0001"],
+  });
+  next.push(denied, denied, denied, denied, denied);
+  const pages: string[] = [];
+  for (let i = 0; i < 6; i++) pages.push(await ask(1, "203.0.113.1"));
+  assert.match(pages[5]!, SAVED);
+  for (const page of [pages[0]!, pages[5]!]) {
+    assert.match(page, /Добавить очередь<\/strong><\/p>\s*<p lang="en">Add a queue<\/p>/);
+    assert.match(page, /password=\[секрет\]<\/p>\s*<p lang="en">Owner objects \[секрет\]<\/p>/);
+    assert.match(page, /“не тащи &lt;Redis&gt;”<\/blockquote>\s*<p lang="en">keep &lt;Redis&gt; out<\/p>/);
+    assert.ok(!page.includes(token));
+    assert.doesNotMatch(page, /not cited/);
+  }
 });
 
 test("/try: чужой номер и свой текст не доходят до модели", async (t) => {

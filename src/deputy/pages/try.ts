@@ -2,8 +2,9 @@
 import type { Card, Decision, DecisionInput } from "../../contract.ts";
 import { redact } from "../../redact.ts";
 import { html, page, type Html } from "./html.ts";
-import { quote, VERDICT } from "./quote.ts";
+import { english, quote, VERDICT } from "./quote.ts";
 import { wanted } from "./report.ts";
+import type { Translations } from "./translations.ts";
 
 export type TryCall = { id: string; label: string; input: DecisionInput };
 
@@ -32,13 +33,23 @@ export const tryForm = (): Html => html`<h2>Try it</h2>
   (c) => html`<p><button name="call" value="${c.id}">${c.label}</button></p>`,
 )}</form>`;
 
-const answer = (decision: Decision, cards: Card[]): Html => html`<p><strong>[${VERDICT[decision.verdict.kind]}] ${redact(decision.summary)}</strong></p>
-<p>Deputy: ${redact(decision.verdict.reason)}</p>
-${cards.filter((c) => decision.cardIds.includes(c.id)).map((c) => quote(c, redact(c.why)))}`;
+const answer = (decision: Decision, cards: Card[], translations: Translations): Html => {
+  const summary = redact(decision.summary);
+  const reason = redact(decision.verdict.reason);
+  const quotes = cards.filter((c) => decision.cardIds.includes(c.id)).map((card) => {
+    const why = redact(card.why);
+    return html`${quote(card, why)}${english(translations, why)}`;
+  });
+  return html`<p><strong>[${VERDICT[decision.verdict.kind]}] ${summary}</strong></p>
+${english(translations, summary)}
+<p>Deputy: ${reason}</p>
+${english(translations, reason)}
+${quotes}`;
+};
 
 /** saved — ответ не живой, а сохранённый: лимит исчерпан. Без decision сохранять было ещё нечего. */
-export function tryPage({ call, decision, saved, cards }: {
-  call: TryCall; decision?: Decision; saved: boolean; cards: Card[];
+export function tryPage({ call, decision, saved, cards, translations = {} }: {
+  call: TryCall; decision?: Decision; saved: boolean; cards: Card[]; translations?: Translations;
 }): string {
   const note = decision
     ? "Saved answer: the limit of live checks is used up."
@@ -46,5 +57,5 @@ export function tryPage({ call, decision, saved, cards }: {
   return page("en", call.label, html`<p><a href="/">Back</a></p>
 <pre>${wanted(call.input.input)}</pre>
 ${saved ? html`<p><em>${note}</em></p>` : ""}
-${decision ? answer(decision, cards) : ""}`);
+${decision ? answer(decision, cards, translations) : ""}`);
 }
