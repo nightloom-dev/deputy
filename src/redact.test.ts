@@ -379,7 +379,8 @@ test('кавычка соседней строки перед `,`, `&`, `|` зн
 test('соседняя строка после оператора, с экранированной кавычкой или длинная значение не прячет', () => {
   const value = '$tr0ng' + 'Pass';
   for (const quote of ['"', "'", '`', '\\"']) {
-    const heads = [...'+-*?!<>;'].map((sign) => `x${sign}${quote}a${quote}`);
+    const heads = [...'+-*?!<>;/%~^'].map((sign) => `x${sign}${quote}a${quote}`);
+    heads.push(`{job=~${quote}a${quote}`);
     heads.push(`x=${quote}a\\${quote}b${quote}`, `x=${quote}a\\${quote}${quote}`, `x=${quote}${'a '.repeat(500)}${quote}`);
     for (const head of heads) {
       const text = `${head},password=${quote}${value}`;
