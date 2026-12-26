@@ -21,6 +21,7 @@
 
 - `runs`: `rules_json`, `limits_json` (`NightLimits`) — без них после перезапуска не собрать `resume`; `stop_reason` —
   `turns`, `budget`, `time` или текст сбоя.
+- `runs.continued` (ADR-0019) — ход после перезапуска `work` уже продолжали. Ставится до `POST /run`, назад не снимается.
 - `decisions`: `checkpoint_error` — почему чекпоинта нет.
 - Четвёртая таблица `try_log`: `id`, `call_id`, `address_hash`, `created_at`, `response_json`. Для лимитов `/try` и
   сохранённых ответов. Адрес только хэшем.

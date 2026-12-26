@@ -3,7 +3,7 @@
 - Владелец: naezo (см. OWNERS)
 - Пути: `src/deputy/night.ts`, `src/deputy/night.test.ts`
 - Контракты: своего нет, потребляет `contracts/runner.md`, `contracts/decide.md`, `contracts/sprites.md`, `contracts/db.md`
-- Связанные ADR: ADR-0005, ADR-0006, ADR-0010
+- Связанные ADR: ADR-0005, ADR-0006, ADR-0010, ADR-0019
 - Для карточки: `read: docs/spec/SPEC.md#4. Как, docs/spec/SPEC.md#7. Оркестратор, docs/architecture/contracts/runner.md#Контракт, docs/architecture/contracts/sprites.md#Контракт, docs/architecture/contracts/db.md#Контракт, docs/architecture/contracts/decide.md#Контракт` и нужные сценарии из AC-21 … AC-26
 
 ## Назначение
@@ -27,6 +27,7 @@
 - Порядок неизменен: запись `pending` → чекпоинт → решение → запись итога → `resume`. На нём держится восстановление.
 - Таблица «Сбои» SPEC §7 — это список тестов. Поддельный runner умеет рвать соединение, падать и повторять события.
 - При старте: решение `pending` без итога — решить заново и продолжить; итог есть, а `resume` не дошёл — отправить снова. На `409` смотри `/state`.
+- Перезапуск `work` продолжаем один раз за запуск: признак — `runs.continued`, а не память (ADR-0019).
 - Чекпоинт не создался — ночь идёт дальше, у решения нет `checkpoint_id`, причина сохранена.
 - Лимиты ночи — `NightLimits`. В `limits` отрезка идёт остаток: из него вычтены `costUsd` и `turns` прошлых отрезков. Время вышло — `POST /stop`.
 - Переделка: ответ владельца идёт в `resume` напрямую, без `decide()` (A-43). События форка читаем с номера `deferred` исходного решения, чужой `runId` пропускаем (A-41).
