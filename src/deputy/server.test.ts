@@ -113,6 +113,21 @@ test("негодный импорт отклоняется целиком", asyn
   assert.equal(db.listCards().length, 0);
 });
 
+test("занятый id — 409 с этим id, из файла не добавляется ничего", async (t) => {
+  const { db, admin } = await start(t);
+  db.addCards([card("d-0001")]);
+  const other = (id: string, line: number): Card => ({ ...card(id), source: `session:s2:${line}` });
+  for (const [file, taken] of [
+    [[card("d-0002"), other("d-0001", 1)], "d-0001"], // id уже в базе
+    [[other("d-0003", 2), other("d-0003", 3)], "d-0003"], // два одинаковых id в файле
+  ] as const) {
+    const response = await post(`${admin}/cards/import`, undefined, JSON.stringify(file));
+    assert.equal(response.status, 409);
+    assert.match(await response.text(), new RegExp(taken));
+  }
+  assert.deepEqual(db.listCards().map((c) => c.id), ["d-0001"]);
+});
+
 test("чужой текст на страницах экранируется", async (t) => {
   const { db, admin } = await start(t);
   const evil = `<script>alert("1")</script>`;
