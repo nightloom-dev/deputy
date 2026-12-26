@@ -63,7 +63,10 @@ export function makeLaunch({ query, classify, cwd, context, sync = () => promisi
           if (kind === "deny" || kind === "hold") return decide("deny", reason);
           const allow = decide("allow", reason);
           if (kind === "allow") return allow;
-          const updatedInput = { ...(input as Record<string, unknown>), answers };
+          // AskUserQuestion ждёт строку на вопрос, выбранное в multiSelect — через запятую.
+          const joined =
+            answers && Object.fromEntries(Object.entries(answers).map(([asked, chosen]) => [asked, [chosen].flat().join(", ")]));
+          const updatedInput = { ...(input as Record<string, unknown>), answers: joined };
           return { hookSpecificOutput: { ...allow.hookSpecificOutput, updatedInput } };
         }
         if (category === null) return {};
