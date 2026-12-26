@@ -330,6 +330,13 @@ describe("зависимости в package.json (AC-15)", () => {
     assert.equal(edit('"name": "a",', '"name": "a", "pnpm": { "overrides": { "x": "1" } },'), "dependency");
     assert.equal(edit('"name": "a",', '"name": "a", "pnpm": { "overrides": {}, "neverBuiltDependencies": [] },'), null);
   });
+  test("смена версии и удаление имеющегося pnpm.overrides — решение", () => {
+    const content = JSON.stringify({ name: "a", pnpm: { overrides: { x: "1" } } });
+    const change = (old_string: string, new_string: string) =>
+      call("Edit", { file_path: `${root}/package.json`, old_string, new_string }, content);
+    assert.equal(change('"x":"1"', '"x":"2"'), "dependency");
+    assert.equal(change('"x":"1"', ""), "dependency");
+  });
   test("правка других полей, порядок и пустая секция — не решение", () => {
     assert.equal(edit('"t": "x"', '"t": "y"'), null);
     assert.equal(edit('"name": "a"', '"name": "b"'), null);
