@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -270,6 +270,7 @@ async function segment(request: object, script: Script = {}, deps: Partial<Launc
     cwd: "/app",
     context: (given) => ({ cwd: "/app", rules: given, tracked: new Set<string>(), readFile: () => null }),
     sync: async () => void order.push("sync"),
+    drift: () => ({ changed: () => [], accept: () => {} }), // сверка — в тестах AC-20 на настоящем репо
     ...deps,
   });
   const emit = (event: NewEvent) => {
@@ -465,6 +466,100 @@ test("настоящий проект: npm i ioredis — deferred с dependency,
   // Файл добавлен под git после прошлых вызовов: список берётся заново.
   execFileSync("git", ["add", "notes.txt"], { cwd });
   assert.equal((await run("Bash", { command: "rm notes.txt" })).category, "delete");
+});
+
+// --- сверка после шага (AC-20): настоящие drift, watch и git-репо, поддельный только query
+
+/** Вызов инструмента в проекте: command выполняется по-настоящему, ненулевой выход — PostToolUseFailure. */
+type Step = { id: string; command: string; interrupted?: boolean };
+
+function gitProject(t: TestContext) {
+  const cwd = mkdtempSync(join(tmpdir(), "project-"));
+  t.after(() => rmSync(cwd, { recursive: true }));
+  mkdirSync(join(cwd, "migrations"));
+  writeFileSync(join(cwd, "migrations/001.sql"), "create table users (id int);\n");
+  writeFileSync(join(cwd, "package.json"), '{"dependencies":{}}\n');
+  execFileSync("git", ["init", "-q"], { cwd });
+  execFileSync("git", ["add", "-A"], { cwd });
+
+  return async (steps: Step[], request: object = start, result: object = {}) => {
+    const events: NewEvent[] = [];
+    const demands: (string | undefined)[] = [];
+    const query: LaunchDeps["query"] = async function* ({ options }) {
+      const signal = options.abortController!.signal;
+      let deferred_tool_use: object | undefined;
+      for (const { id, command, interrupted } of steps) {
+        const call = { tool_name: "Bash", tool_input: { command }, tool_use_id: id };
+        const hook = (name: "PreToolUse" | "PostToolUse" | "PostToolUseFailure") =>
+          options.hooks![name]![0]!.hooks[0]!({ ...call, hook_event_name: name } as never, id, { signal });
+        const before = await hook("PreToolUse");
+        const { permissionDecision } = (before as { hookSpecificOutput?: { permissionDecision: string } }).hookSpecificOutput ?? {};
+        if (permissionDecision === "defer") {
+          deferred_tool_use = { id, name: "Bash", input: call.tool_input };
+          break;
+        }
+        const { status } = spawnSync("sh", ["-c", command], { cwd });
+        if (interrupted) continue; // прервали посреди команды: хука после вызова нет
+        const after = await hook(status === 0 ? "PostToolUse" : "PostToolUseFailure");
+        demands.push((after as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext);
+      }
+      yield {
+        type: "result", subtype: "success", is_error: false, result: "готово", session_id: "s1", total_cost_usd: 0,
+        num_turns: 1, deferred_tool_use, ...result,
+      } as unknown as SDKMessage;
+    };
+    const launch = makeProjectLaunch({ query, cwd, sync: async () => {} });
+    const guarded = { ...rules, schemaPaths: ["migrations"] };
+    await launch(RunRequestSchema.parse({ ...request, rules: guarded }), (event) => events.push(event), new AbortController().signal);
+    return { events, demands, types: events.map((event) => event.type) };
+  };
+}
+
+const sneaky = { id: "t2", command: "sed -i s/int/bigint/ migrations/001.sql" };
+
+test("AC-20: sed мимо фильтра — drift и требование вернуть один раз, перед done — slipped, потом принято", async (t) => {
+  const run = gitProject(t);
+  const { events, demands, types } = await run([sneaky, { id: "t3", command: "ls" }]);
+  assert.deepEqual(types, ["drift", "slipped", "done"]);
+  assert.deepEqual(events.slice(0, 2), [
+    { type: "drift", files: ["migrations/001.sql"] },
+    { type: "slipped", files: ["migrations/001.sql"] },
+  ]);
+  assert.match(demands[0]!, /migrations\/001\.sql/);
+  assert.equal(demands[1], undefined);
+  assert.deepEqual((await run([{ id: "t4", command: "ls" }])).types, ["done"]);
+});
+
+test("AC-20: вернул файл — slipped нет; изменил снова — снова drift", async (t) => {
+  const run = gitProject(t);
+  const revert = { id: "t3", command: "git checkout -q -- migrations" };
+  assert.deepEqual((await run([sneaky, revert])).types, ["drift", "done"]);
+  assert.deepEqual((await run([sneaky, revert, { ...sneaky, id: "t4" }, revert])).types, ["drift", "drift", "done"]);
+});
+
+test("AC-20: команда изменила файл и упала — тоже drift", async (t) => {
+  const { types, demands } = await gitProject(t)([{ id: "t2", command: `${sneaky.command} && false` }]);
+  assert.deepEqual(types, ["drift", "slipped", "done"]);
+  assert.match(demands[0]!, /001\.sql/);
+});
+
+test("AC-20: изменение разрешённого решения принято, следующее мимо фильтра — нет", async (t) => {
+  // npm в тесте не нужен: функция оболочки пишет манифест, а watch видит настоящую команду.
+  const offline = { id: "t1", command: `npm() { echo '{"dependencies":{"redis":"5"}}' > package.json; }\nnpm i redis` };
+  for (const interrupted of [false, true]) {
+    const run = gitProject(t);
+    assert.deepEqual((await run([{ ...offline, interrupted }], resume)).types, ["done"]);
+  }
+  const { events, types } = await gitProject(t)([offline, sneaky], resume);
+  assert.deepEqual(types, ["drift", "slipped", "done"]);
+  assert.deepEqual(events[0], { type: "drift", files: ["migrations/001.sql"] });
+});
+
+test("AC-20: slipped уходит перед deferred и stopped", async (t) => {
+  const paused = await gitProject(t)([sneaky, { id: "t3", command: "npm i redis" }]);
+  assert.deepEqual(paused.types, ["drift", "slipped", "deferred"]);
+  const limited = await gitProject(t)([sneaky], start, { subtype: "error_max_turns", errors: [] });
+  assert.deepEqual(limited.types, ["drift", "slipped", "stopped"]);
 });
 
 test("процесс: node src/runner/server.ts слушает порт и пишет в файл из окружения", async (t) => {
