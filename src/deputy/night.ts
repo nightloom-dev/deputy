@@ -289,6 +289,22 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     };
   }
 
+  /**
+   * Время вышло и чтение уже оборвано: POST /run мог дойти после этого, поэтому свой идущий ход прерываем
+   * перед завершением запуска. Не вышло за все попытки — запуск всё равно завершается.
+   */
+  async function stopOwnTurn({ runId, runner }: Watch) {
+    for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+      try {
+        const state = await runner.state();
+        if (state.runId === runId && state.status === "running") await runner.stop();
+        return;
+      } catch {
+        if (attempt < ATTEMPTS) await pause(backoff(attempt));
+      }
+    }
+  }
+
   /** POST /run с повторами. Отказ (и 409) — не приговор: по /state видно, не принят ли запрос раньше. */
   async function deliver({ runId, runner }: Watch, request: RunRequest) {
     for (let attempt = 1; ; attempt++) {
@@ -405,9 +421,10 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     const hold = () => keepAwake.hold(runId, AWAKE_MINUTES).catch(() => {});
     const renew = setInterval(hold, RENEW_MS);
     let stopClock: (() => void) | undefined;
+    let night: Watch | undefined;
     try {
       await hold();
-      const night: Watch = {
+      night = {
         runId, runner: deps.runner(load(runId).sprite), continued: false, expired: new AbortController(),
       };
       // новый запуск: событий ещё нет, считать нечего
@@ -418,6 +435,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       else if (!recovering) await deliver(night, await startRequest(night));
       await follow(night, recovering && !pending);
     } catch (error) {
+      if (night?.expired.signal.aborted) await stopOwnTurn(night);
       const status = error instanceof LimitReached ? "stopped" : "failed";
       db.updateRun(runId, { status, stopReason: message(error) });
     } finally {

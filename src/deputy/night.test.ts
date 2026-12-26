@@ -752,6 +752,58 @@ test("AC-26: время вышло посреди хода — POST /stop, пр�
   mock.timers.reset();
 });
 
+// первый /state после принятого запроса не отвечает — прерывание повторяется
+for (const lost of [0, 1]) {
+  test(`время вышло, пока resume был в пути, а он принят: свой ход прерван (сбоев /state: ${lost})`, async () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    let accepted = false;
+    let failures = lost;
+    let stops = 0;
+    let accept = () => {};
+    const inFlight = new Promise<void>((resolve) => {
+      accept = resolve;
+    });
+    const stood = stand([], {
+      runner: () => ({
+        run: async (request) => {
+          if (request.mode !== "resume") return;
+          await inFlight;
+          accepted = true;
+        },
+        state: async () => {
+          if (accepted && failures-- > 0) throw new Error("обрыв");
+          return {
+            status: accepted ? "running" : "deferred", runId: "run-night-1", sessionId: "sess-night-1",
+            lastSeq: stood.db.getRun("run-night-1")?.lastSeq ?? 0,
+          };
+        },
+        stop: async () => void stops++,
+        events: async function* (after, signal) {
+          signal?.throwIfAborted();
+          yield* recorded.filter((e) => e.seq > after && e.seq <= 3);
+        },
+      }),
+    });
+    await stood.night.start(task);
+    const elapse = async (ms: number) => {
+      stood.later(ms);
+      mock.timers.tick(ms);
+      await new Promise(setImmediate);
+    };
+    await elapse(0);
+    await elapse(limits.maxHours * 3_600_000);
+    await elapse(30_000);
+    assert.equal(stops, 0);
+    accept();
+    await stood.night.settled();
+
+    assert.equal(stops, 1);
+    const run = stood.db.getRun("run-night-1");
+    assert.deepEqual([run?.status, run?.stopReason], ["stopped", "time"]);
+    mock.timers.reset();
+  });
+}
+
 test("AC-26: после перезапуска остаток считается по базе и событиям runner", async () => {
   const stood = flaky([{ events: done }]);
   crashed(stood);
