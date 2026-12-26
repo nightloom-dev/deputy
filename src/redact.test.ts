@@ -203,3 +203,85 @@ test('JWT с eyJ в середине слова вырезается с перв
   assert.equal(redact(`eyJab.eyJcd.ef.gh.ij`), '[секрет]');
   assert.equal(redact(`eyJab.cd eyJab..ef`), 'eyJab.cd eyJab..ef');
 });
+
+test('незакрытая кавычка: обрезанный текст', () => {
+  const cases: [string, string][] = [
+    ['password="abc123', 'password="[секрет]'],
+    ["token='abc 123\nдальше", "token='[секрет]\nдальше"],
+    ['password="abc\\', 'password="[секрет]'],
+    ['password=\\"abc1', 'password=\\"[секрет]'],
+    ['{\\"token\\":\\"abc1\\', '{\\"token\\":\\"[секрет]'],
+  ];
+  for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
+});
+
+test('кавычка после password= в коде и тексте не считается значением', () => {
+  const samples = ['url.startsWith("token=")', '"token=" + value', 'поле `password=` в форме', 'grep "password=', 'password="$DB_PASSWORD'];
+  for (const text of samples) assert.equal(redact(text), text);
+});
+
+test('значение без кавычек с обратным слэшем', () => {
+  const cases: [string, string][] = [
+    ['password=ab\\cd1', 'password=[секрет]'],
+    ['password=ab\\\\cd1 x', 'password=[секрет] x'],
+    ['token=abc1\\nдальше', 'token=[секрет]\\nдальше'],
+    ['token=abc1(\\f(a)', 'token=[секрет])'],
+    ['token=abc1\\\\nдальше', 'token=[секрет]\\\\nдальше'],
+    ['{\\"c\\":\\"token=abc1\\"}', '{\\"c\\":\\"token=[секрет]\\"}'],
+  ];
+  for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
+});
+
+test('дважды экранированный JSON', () => {
+  const nested = (value: string) => JSON.stringify(JSON.stringify(JSON.stringify({ password: value, a: 1 })));
+  for (const value of ['abc1', 'ab"cd', 'ab\\cd', 'ab\\', 'ab\ncd']) {
+    assert.equal(redact(nested(value)), nested('[секрет]'), value);
+  }
+});
+
+test('пустое значение в кавычках не открывает «незакрытую»', () => {
+  const samples = [
+    'password=""',
+    "token='' дальше",
+    'password: "", user: "a"',
+    '{"password":"", "a":1}',
+    '{\\"password\\":\\"\\",\\"a\\":1}',
+    JSON.stringify(JSON.stringify(JSON.stringify({ password: '', a: 1 }))),
+    "if (token === '') return;",
+    'token=`` + x',
+  ];
+  for (const text of samples) assert.equal(redact(text), text);
+});
+
+test('незакрытая кавычка без значения не прячет следующий секрет в строке', () => {
+  const lines = [
+    'echo "password=" ; curl ?token=hunter2',
+    'grep "password=" .env; export TOKEN=hunter2',
+    'поле `password=` в форме, TOKEN=hunter2',
+    'url.startsWith("token=") && run(PASSWORD=hunter2)',
+    'x.split(\\"token=\\") ; password=hunter2',
+    'password="$(curl ?token=hunter2)',
+    'password=\\"$(curl ?token=hunter2)',
+    'token=$(\\password=hunter2',
+    'token=$(\\x(password = hunter2',
+  ];
+  for (const text of lines) assert.equal(redact(text), text.replace('hunter2', '[секрет]'));
+});
+
+test('регистр: имя — любой, ссылка в незакрытой кавычке — только заглавные', () => {
+  assert.equal(redact('PassWord="abc'), 'PassWord="[секрет]');
+  assert.equal(redact('password="$ecret1'), 'password="[секрет]');
+  assert.equal(redact('password=\\"$DB_PASSWORD'), 'password=\\"$DB_PASSWORD');
+});
+
+test('закрытое экранированное значение с пробела вырезается', () => {
+  assert.equal(redact('password=\\" abc\\"'), 'password=\\"[секрет]\\"');
+  assert.equal(redact('password=\\"\\\\"hunter2\\"'), 'password=\\"[секрет]\\"');
+});
+
+test('много незакрытых кавычек подряд не подвешивают', () => {
+  const started = performance.now();
+  const units = ['token=" ', 'token=\\" ', 'token=" \n', 'token=\\" \n', 'password="$(\n', 'password=\\"$(', 'password=a\\', 'token=\\"\\\\'];
+  for (const unit of units) redact(unit.repeat(100_000 / unit.length));
+  assert.ok(performance.now() - started < 2000);
+});

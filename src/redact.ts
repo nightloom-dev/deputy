@@ -25,27 +25,49 @@ const KEYS: RegExp[] = [
   new RegExp(`${START}(?:fm[12][a-z]?|fo1)_[\\w+/=-]{20,}`, 'g'), // Fly
 ];
 
+// Ссылка на переменную вместо значения. Без скобок — только ЗАГЛАВНЫЕ: `$ecret1` похож на пароль.
+const REF = String.raw`\$(?:[A-Z_][A-Z0-9_]*|env:\w+|\{[\w.]+\}|\{\{[ \w.]+\}\}|\([^)\n]*\))`;
+const QUOTED_REF = new RegExp(`^${REF}$`);
+
+// После незакрытой кавычки это не значение: хвост кода или фразы (`"token=" + x`, `password=` в тексте) или ссылка.
+// Отсекается в самом шаблоне, а не в замене: иначе остаток строки со следующим секретом остался бы непроверенным.
+const VALUE_AHEAD = String.raw`(?![ \t)\]},;+]|${REF}(?:[\r\n]|$))`;
+
 // Имя, оканчивающееся на password или token, затем `=` или `:` (имя может быть в кавычках, как в JSON).
 // Значение в кавычках — любое, с экранированными кавычками внутри; без кавычек — только после `=`.
+// Без закрывающей кавычки (обрезанный текст) значение идёт до конца строки.
+// Регистр имени — классами букв, без флага `i`: в ссылке регистр важен.
 // Части строками: ссылки на группы соседней части в литерале tsc считает ошибкой.
 const TICK = '`';
+const NAMES = ['password', 'passwd', 'token']
+  .map((name) => name.replace(/./g, (letter) => `[${letter}${letter.toUpperCase()}]`))
+  .join('|');
+const NAME_PART = String.raw`(?:${NAMES})(?:\\{0,15}["'])?`;
+const SIGN_PART = String.raw`[ \t]{0,32}(?:={1,3}|:)[ \t]{0,32}`;
+// Значение без кавычек. Слэш — его часть, но не `\n`, `\r`, `\t` и `\"` из JSON. После слэша значение кончается перед
+// следующей парой: `token=$(\password=abc` — код, и вторую пару он поглотить не должен.
+const BARE_CHAR = String.raw`(?!&[\w.-]+=)[^\s"'${TICK}\\]`;
+const BARE_SLASH = String.raw`(?:(?:\\\\)+(?![nrt"'${TICK}\\])|\\(?![nrt\s"'${TICK}\\]))(?:(?!${NAME_PART}${SIGN_PART})${BARE_CHAR})*`;
 const PAIR = new RegExp(
   [
-    String.raw`((?:password|passwd|token)(?:\\?["'])?)([ \t]{0,32}(?:={1,3}|:)[ \t]{0,32})`,
+    `(${NAME_PART})(${SIGN_PART})`,
     '(?:',
     String.raw`(["'${TICK}])(?!\3)((?:\\.|(?!\3)[^\\\n])*(?:\\(?=\3))?)(?=\3)`,
     '|',
-    // `\"…\"` — строка внутри JSON: кавычка в самом значении там записана как `\\\"`.
-    String.raw`(\\["'${TICK}])((?:(?:\\\\){2}|\\\\\5|\\\\[^\\\n]|(?!\5)\\[^\\\n]|[^\\\n])+)(?=\5)`,
+    // Незакрытая кавычка. Отдельной веткой после закрытой: иначе `'abc\'` съел бы всё до конца строки.
+    String.raw`(["'${TICK}])(?!\5)${VALUE_AHEAD}((?:\\.|[^\\\r\n])+\\?)(?=\r|\n|$)`,
     '|',
-    String.raw`((?:(?!&[\w.-]+=)[^\s"'${TICK}\\])+)`,
+    // `\"…\"` — строка внутри JSON, при двойном экранировании `\\\"…\\\"`. При n слэшах у кавычки-границы
+    // слэш в значении записан как 2n+2 слэша, кавычка — как 2n+1 слэш и кавычка.
+    // n+1 слэш и кавычка — неверная запись, но не граница: иначе остаток значения утёк бы.
+    // Значение берётся через lookahead и `\9`: без возвратов внутрь, иначе время экспоненциальное.
+    String.raw`(\\{1,15})(["'${TICK}])(?=((?:\7\7\\\\|\7\7\\\8|\\\7\8|(?!\7\8)[^\n])+))(?:\9(?=\7\8)|${VALUE_AHEAD}\9)`,
+    '|',
+    `((?:${BARE_CHAR})+(?:${BARE_SLASH})*|(?:${BARE_SLASH})+)`,
     ')',
   ].join(''),
-  'gi',
+  'g',
 );
-
-// Ссылка на переменную вместо значения. Без скобок — только ЗАГЛАВНЫЕ: `$ecret1` похож на пароль.
-const QUOTED_REF = /^\$(?:[A-Z_][A-Z0-9_]*|env:\w+|\{[\w.]+\}|\{\{[ \w.]+\}\}|\([^)]*\))$/;
 
 // Знаки после значения без кавычек (`token=abc;`). Циклом: `[;,.)}]+$` на длинном ряду знаков квадратичен.
 function trimTail(bare: string): string {
@@ -62,7 +84,7 @@ const CODE = [
   /^(?:await|new)$/,
   /^(?:process\.env|import\.meta\.env|os\.environ|req(?:uest)?\.(?:headers|body|query|params|cookies)|this|self)(?:\??\.[A-Za-z_]\w*|\[\w*\]?)*$/,
 ];
-const CLOSED_CALL = /^[A-Za-z_]\w*(?:\??\.[A-Za-z_]\w*)*\(.*\)/;
+const CLOSED_CALL = /^[A-Za-z_]\w*(?:\??\.[A-Za-z_]\w*)*\([^\\]*\)/; // слэш в скобках — уже не вызов: `abc1(\f(a)`
 const CALL_BEFORE_QUOTE = /^(?:\$\{)?[A-Za-z_][\w.?]*[([]$/; // `os.getenv("X")`, `${f("X")`
 // Закрытые `${…}` с именем или вызовом и JSX `{a.b}`, `{f()}`. `{word}` и `${X:-abc}` — не код.
 const NAME = String.raw`[A-Za-z_]\w*`;
@@ -84,10 +106,14 @@ function isCode(value: string, bare: string, spaced: boolean, next: string, rest
 }
 
 function redactPair(match: string, ...groups: (string | number | undefined)[]): string {
-  const [name, sign, quote, quoted, escapedQuote, escaped, bare = ''] = groups as (string | undefined)[];
-  const inQuotes = quoted ?? escaped;
+  const [name, sign, quote, quoted, openQuote, tail, slashes, escapedQuote, escaped, bare = ''] = groups as (
+    | string
+    | undefined
+  )[];
+  const inQuotes = quoted ?? tail ?? escaped;
   if (inQuotes !== undefined) {
-    return QUOTED_REF.test(inQuotes) ? match : `${name}${sign}${quote ?? escapedQuote}${SECRET}`;
+    if (QUOTED_REF.test(inQuotes)) return match;
+    return `${name}${sign}${quote ?? openQuote ?? `${slashes}${escapedQuote}`}${SECRET}`;
   }
   const [offset, text] = groups.slice(-2) as [number, string];
   const value = trimTail(bare);
