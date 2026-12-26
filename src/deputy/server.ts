@@ -1,0 +1,123 @@
+// Машина deputy: закрытый сервис admin и публичный http из одного процесса. docs/architecture/contracts/web.md.
+// Вход на admin делает Fly.io, не наш код; наш код принимает POST только со своей страницы.
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { z } from "zod";
+import { CardSchema, type Night } from "../contract.ts";
+import type { Db } from "./db.ts";
+import { cardsPage } from "./pages/cards.ts";
+import { homePage, publicRunPage } from "./pages/public.ts";
+import { reportPage } from "./pages/report.ts";
+
+export type Deps = { db: Db; night: Night };
+
+type Reply = { status: number; type?: string; body?: string; location?: string };
+type Route = {
+  method: "GET" | "POST";
+  path: RegExp;
+  anyOrigin?: true; // только /cards/import: туда ходит скрипт, а не страница
+  handle: (req: IncomingMessage, id: string) => Reply | Promise<Reply>;
+};
+
+const MAX_BODY_BYTES = 5 * 1024 * 1024;
+
+const text = (status: number, body: string): Reply => ({ status, type: "text/plain", body });
+const htmlPage = (body: string): Reply => ({ status: 200, type: "text/html", body });
+const NOT_FOUND = text(404, "not found");
+
+/** null — тело больше лимита; остаток дочитывается, чтобы клиент получил ответ. */
+async function readBody(req: IncomingMessage): Promise<string | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size <= MAX_BODY_BYTES) chunks.push(chunk);
+  }
+  return size > MAX_BODY_BYTES ? null : Buffer.concat(chunks).toString("utf8");
+}
+
+async function importCards(db: Db, req: IncomingMessage): Promise<Reply> {
+  const body = await readBody(req);
+  if (body === null) return text(413, "слишком большой файл");
+  let json: unknown;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    return text(400, "не JSON");
+  }
+  const cards = z.array(CardSchema).safeParse(json);
+  if (!cards.success) return text(400, z.prettifyError(cards.error));
+  return { status: 200, type: "application/json", body: JSON.stringify({ added: db.addCards(cards.data) }) };
+}
+
+const adminRoutes = ({ db }: Deps): Route[] => [
+  { method: "GET", path: /^\/$/, handle: () => htmlPage(reportPage(db.listRuns()[0])) },
+  {
+    method: "GET",
+    path: /^\/runs\/([^/]+)$/,
+    handle: (_req, id) => {
+      const run = db.getRun(id);
+      return run ? htmlPage(reportPage(run)) : NOT_FOUND;
+    },
+  },
+  { method: "GET", path: /^\/cards$/, handle: () => htmlPage(cardsPage(db.listCards())) },
+  { method: "POST", path: /^\/cards\/import$/, anyOrigin: true, handle: (req) => importCards(db, req) },
+  {
+    method: "POST",
+    path: /^\/cards\/([^/]+)\/disable$/,
+    handle: (_req, id) => {
+      if (!db.listCards().some((c) => c.id === id)) return NOT_FOUND;
+      db.disableCard(id);
+      return { status: 303, location: "/cards" };
+    },
+  },
+];
+
+const publicRoutes = ({ db }: Deps): Route[] => [
+  { method: "GET", path: /^\/$/, handle: () => htmlPage(homePage()) },
+  {
+    method: "GET",
+    path: /^\/runs\/([^/]+)$/,
+    // Закрытая ночь и несуществующая отвечают одинаково.
+    handle: (_req, id) => (db.getRun(id)?.public ? htmlPage(publicRunPage(id)) : NOT_FOUND),
+  },
+];
+
+/** Маршрут ищется раньше проверки источника: чужой для порта путь — 404, а не «нет доступа». */
+async function dispatch(routes: Route[], req: IncomingMessage): Promise<Reply> {
+  const [path = ""] = (req.url ?? "").split("?");
+  for (const route of routes) {
+    const match = req.method === route.method ? route.path.exec(path) : null;
+    if (!match) continue;
+    if (route.method === "POST" && !route.anyOrigin && req.headers["sec-fetch-site"] !== "same-origin") {
+      return text(403, "только со своей страницы");
+    }
+    return route.handle(req, match[1] ?? "");
+  }
+  return NOT_FOUND;
+}
+
+function send(res: ServerResponse, { status, type, body, location }: Reply): void {
+  res.writeHead(status, {
+    ...(type && { "content-type": `${type}; charset=utf-8` }),
+    ...(location && { location }),
+    "x-content-type-options": "nosniff",
+  });
+  res.end(body);
+}
+
+const service = (routes: Route[], port: number): Server =>
+  createServer((req, res) => {
+    dispatch(routes, req).then(
+      (reply) => send(res, reply),
+      (error: unknown) => {
+        console.error(error);
+        send(res, text(500, "ошибка сервера"));
+      },
+    );
+  }).listen(port);
+
+/** Поднимает оба сервиса; порт 0 — любой свободный. */
+export const listen = (deps: Deps, ports = { admin: 8081, http: 8080 }): { admin: Server; http: Server } => ({
+  admin: service(adminRoutes(deps), ports.admin),
+  http: service(publicRoutes(deps), ports.http),
+});

@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { test, type TestContext } from "node:test";
+import type { Card, Night } from "../contract.ts";
+import { openDb } from "./db.ts";
+import { listen } from "./server.ts";
+
+// Только то, что важно этим тестам: id (из него и source) и тексты.
+const card = (id: string, texts: { question?: string; why?: string } = {}): Card => ({
+  id,
+  source: `session:s1:${id}`,
+  question: texts.question ?? "Очередь?",
+  why: texts.why ?? "лишний сервис",
+  category: "service",
+  projectType: "хакатон",
+  date: "2026-12-26",
+  chosen: null,
+  recommended: null,
+  options: [],
+  rejected: [],
+  active: true,
+});
+
+const unused = async (): Promise<never> => {
+  throw new Error("night не должен вызываться");
+};
+const night: Night = { start: unused, recover: unused, redo: unused };
+
+const addRun = (db: ReturnType<typeof openDb>, id: string, task: string) =>
+  db.createRun({
+    id, task, sprite: "work", rules: { apiPaths: [], schemaPaths: [], projectType: "хакатон" },
+    limits: { maxTurns: 1, maxBudgetUsd: 1, maxHours: 1 },
+  });
+
+async function start(t: TestContext) {
+  const db = openDb(":memory:");
+  const servers = listen({ db, night }, { admin: 0, http: 0 });
+  const url = async (server: Server) => {
+    if (!server.listening) await once(server, "listening");
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  };
+  const [admin, pub] = await Promise.all([url(servers.admin), url(servers.http)]);
+  t.after(() => {
+    servers.admin.close();
+    servers.http.close();
+    db.close();
+  });
+  return { db, admin, pub };
+}
+
+const post = (url: string, site?: string, body?: string) =>
+  fetch(url, { method: "POST", body, redirect: "manual", headers: site ? { "sec-fetch-site": site } : {} });
+
+test("закрытых маршрутов на публичном порту нет — 404", async (t) => {
+  const { db, admin, pub } = await start(t);
+  db.addCards([card("d-0001")]);
+  assert.equal((await fetch(`${admin}/cards`)).status, 200);
+  assert.equal((await fetch(`${pub}/cards`)).status, 404);
+  assert.equal((await post(`${pub}/cards/import`, undefined, "[]")).status, 404);
+  assert.equal((await post(`${pub}/cards/d-0001/disable`, "same-origin")).status, 404);
+  assert.equal(db.activeCards().length, 1);
+});
+
+test("публичная открывает только ночи с public = 1 и не показывает задачу", async (t) => {
+  const { db, pub } = await start(t);
+  addRun(db, "r1", "секретная задача");
+  assert.equal((await fetch(`${pub}/`)).status, 200);
+  const closed = await fetch(`${pub}/runs/r1`);
+  const missing = await fetch(`${pub}/runs/r2`);
+  assert.equal(closed.status, 404);
+  assert.equal(await closed.text(), await missing.text());
+  db.updateRun("r1", { public: true });
+  const open = await fetch(`${pub}/runs/r1`);
+  assert.equal(open.status, 200);
+  assert.doesNotMatch(await open.text(), /секретная задача/);
+});
+
+test("POST с чужой страницы или без Sec-Fetch-Site отклонён", async (t) => {
+  const { db, admin } = await start(t);
+  db.addCards([card("d-0001")]);
+  for (const site of [undefined, "cross-site", "same-site", "none"]) {
+    assert.equal((await post(`${admin}/cards/d-0001/disable`, site)).status, 403, `site=${site}`);
+  }
+  assert.equal(db.activeCards().length, 1);
+});
+
+test("выключение карточки со своей страницы", async (t) => {
+  const { db, admin } = await start(t);
+  db.addCards([card("d-0001")]);
+  const res = await post(`${admin}/cards/d-0001/disable`, "same-origin");
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get("location"), "/cards");
+  assert.equal(db.activeCards().length, 0);
+  assert.equal((await post(`${admin}/cards/d-9999/disable`, "same-origin")).status, 404);
+});
+
+test("импорт принимается без Sec-Fetch-Site и не создаёт дублей", async (t) => {
+  const { db, admin } = await start(t);
+  const file = JSON.stringify([card("d-0001")]);
+  assert.deepEqual(await (await post(`${admin}/cards/import`, undefined, file)).json(), { added: 1 });
+  assert.deepEqual(await (await post(`${admin}/cards/import`, "cross-site", file)).json(), { added: 0 });
+  assert.equal(db.listCards().length, 1);
+});
+
+test("негодный импорт отклоняется целиком", async (t) => {
+  const { db, admin } = await start(t);
+  const send = async (body: string) => (await post(`${admin}/cards/import`, undefined, body)).status;
+  assert.equal(await send("не json"), 400);
+  assert.equal(await send(JSON.stringify([card("d-0001"), { id: "d-0002" }])), 400);
+  assert.equal(await send(" ".repeat(5 * 1024 * 1024 + 1)), 413);
+  assert.equal(db.listCards().length, 0);
+});
+
+test("чужой текст на страницах экранируется", async (t) => {
+  const { db, admin } = await start(t);
+  const evil = `<script>alert("1")</script>`;
+  addRun(db, "r1", evil);
+  db.addCards([card("d-0001", { question: evil, why: evil })]);
+  for (const path of ["/", "/runs/r1", "/cards"]) {
+    const body = await (await fetch(`${admin}${path}`)).text();
+    assert.doesNotMatch(body, /<script/, path);
+    assert.match(body, /&lt;script&gt;alert\(&quot;1&quot;\)&lt;\/script&gt;/, path);
+  }
+});
