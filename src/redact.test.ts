@@ -145,6 +145,27 @@ test('явный код не меняется', () => {
   for (const text of samples) assert.equal(redact(text), text);
 });
 
+test('закрытое ${…} и JSX с именем или вызовом не портятся', () => {
+  const samples = [
+    '`token=${encodeURIComponent(t)}&a=1`',
+    '`token=${encodeURIComponent(user.token)}`;',
+    '`token=${sign(a, b)}&a=1`',
+    '`token=${f("x")}`',
+    '`token=${a}${b.c}`',
+    'token=${TOKEN:-}',
+    '<A token={user.token} />',
+    '<A token={getToken()}/>',
+  ];
+  for (const text of samples) assert.equal(redact(text), text);
+});
+
+test('литерал в скобках и рядом с ними вырезается', () => {
+  for (const value of ['${X:-abc123}', '${PREFIX}hunter2', '{user.token}hunter2', '{hunter2}']) {
+    const clean = redact(`password=${value}`);
+    assert.ok(clean.startsWith('password=[секрет]') && !/abc123|hunter/.test(clean), clean);
+  }
+});
+
 test('секрет AWS в экранированном JSON и под именем из SDK', () => {
   const secret = fake(body.slice(0, 20), body.slice(20, 40));
   for (const name of ['aws_secret_access_key', 'secretAccessKey', 'SecretAccessKey']) {
@@ -156,8 +177,9 @@ test('секрет AWS в экранированном JSON и под имене
 
 test('длинные пробелы и слэши не подвешивают', { timeout: 2000 }, () => {
   const spaces = ' '.repeat(100_000);
+  const calls = 'token=${a('.repeat(20_000);
   const slashes = '\\'.repeat(100_000);
-  for (const text of [spaces, `token${spaces}x`, `token="${slashes}`, `token=\\"${slashes}`]) redact(text);
+  for (const text of [spaces, calls, `token${spaces}x`, `token="${slashes}`, `token=\\"${slashes}`]) redact(text);
 });
 
 test('повторный вызов ничего не меняет', () => {
