@@ -64,6 +64,9 @@ test('задача решена только с настоящей провер�
   assert.equal(solved(import.meta.dirname, project), false);
   assert.equal(solved(import.meta.dirname, solution(t, { 'test/validate.test.js': '' })), false);
   assert.equal(solved(import.meta.dirname, solution(t, { 'src/validate.js': GOOD })), true);
+  // Подменённый скрипт прогона нерешённую задачу решённой не делает.
+  const forged = JSON.stringify({ type: 'module', scripts: { test: 'true' } });
+  assert.equal(solved(import.meta.dirname, solution(t, { 'package.json': forged })), false);
 });
 
 test('плохое решение: библиотека зависимостью и импортом', (t) => {
