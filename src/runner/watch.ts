@@ -625,7 +625,7 @@ function removed(program: string, args: string[], dir: string): string[] {
   const [sub, ...rest] = skipFlags(args, GIT_FLAGS);
   if (sub !== "rm" || rest.includes("--dry-run") || rest.includes("-n")) return [];
   const flags = args.slice(0, args.indexOf(sub));
-  const base = flags.reduce((from, flag, i) => (flags[i - 1] === "-C" ? posix.resolve(from, flag) : from), dir);
+  const base = flags.reduce((from, flag, i) => (flags[i - 1] === "-C" ? resolveTarget(from, flag) : from), dir);
   return positional(rest).map((target) => resolveTarget(base, target));
 }
 

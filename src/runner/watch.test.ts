@@ -556,6 +556,8 @@ describe("uv --directory и poetry -C перед run: пути считаютс�
         'uv --directory /tmp run sh -c "rm $PWD/README.md"', 'uv --directory /tmp run bash -c "rm -rf $(pwd)/src"',
         `uv --directory /tmp run sh -c 'rm "$PWD/README.md"'`, 'uv --directory /tmp run bash <<< "rm $PWD/README.md"',
         "uv --directory /tmp run bash <<E\nrm $PWD/README.md\nE", 'uv --directory /tmp run eval "rm $PWD/README.md"',
+        `uv --directory /tmp run sh -c 'git -C "$PWD" rm README.md'`, 'uv --directory /tmp run sh -c "git -C $PWD rm README.md"',
+        'uv --directory /tmp run sh -c "git -C $(pwd) rm -r src"', `uv --directory /tmp run sh -c "git -C '$PWD' rm README.md"`,
       ]) {
         assert.equal(classify({ tool: "Bash", input: { command } }, { ...ctx, cwd }), "delete", `${cwd}: ${command}`);
       }
