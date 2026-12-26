@@ -185,7 +185,7 @@ const adminRoutes = ({ db, night, translations = {} }: Deps): Route[] => [
  * Живое решение по готовому вызову. Лимиты проверяются до модели; идущие проверки тоже в счёт, иначе
  * одновременные запросы прошли бы все. Отказ по лимиту не считается и показывает сохранённый ответ.
  */
-function tryCall({ db, decide, now = () => new Date() }: Deps): Route["handle"] {
+function tryCall({ db, decide, translations, now = () => new Date() }: Deps): Route["handle"] {
   const running: string[] = []; // хэши адресов идущих проверок
   return async (req) => {
     const body = await readBody(req);
@@ -203,7 +203,7 @@ function tryCall({ db, decide, now = () => new Date() }: Deps): Route["handle"] 
       db.countTries(since(1), hash) + running.filter((h) => h === hash).length >= TRIES_PER_HOUR ||
       db.countTries(since(24)) + running.length >= TRIES_PER_DAY
     ) {
-      return htmlPage(tryPage({ call, decision: saved, saved: true, cards: db.listCards() }));
+      return htmlPage(tryPage({ call, decision: saved, saved: true, cards: db.listCards(), translations }));
     }
 
     running.push(hash);
@@ -212,7 +212,7 @@ function tryCall({ db, decide, now = () => new Date() }: Deps): Route["handle"] 
       // Сбой модели тоже в счёт, но прежний сохранённый ответ не затирает.
       const keep = decision.basis === "error" ? (db.savedTry(call.id) ?? decision) : decision;
       db.addTry({ callId: call.id, addressHash: hash, response: keep });
-      return htmlPage(tryPage({ call, decision, saved: false, cards: db.listCards() }));
+      return htmlPage(tryPage({ call, decision, saved: false, cards: db.listCards(), translations }));
     } finally {
       running.splice(running.indexOf(hash), 1);
     }
