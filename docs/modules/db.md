@@ -3,7 +3,7 @@
 - Владелец: naezo (см. OWNERS)
 - Пути: `src/deputy/db.ts`, `src/deputy/db.test.ts`
 - Контракты: `contracts/db.md`, `contracts/cards.md`
-- Связанные ADR: ADR-0013
+- Связанные ADR: ADR-0013, ADR-0019
 - Для карточки: `read: docs/spec/SPEC.md#10. Хранение, docs/architecture/contracts/cards.md#Контракт, docs/architecture/contracts/decide.md#Контракт, docs/spec/ACCEPTANCE.md#AC-33`
 
 ## Назначение
