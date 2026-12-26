@@ -575,12 +575,12 @@ test("POST /runs: без задачи, с отрицательным лимит�
 test("POST /runs: при ошибке ввода форма возвращается с введённым текстом, чужое экранировано", async (t) => {
   const { admin } = await start(t);
   const res = await post(`${admin}/runs`, "same-origin", startFields({
-    task: "очередь <писем>", apiPaths: `src/"api"`, maxHours: "1,5",
+    task: "очередь <писем>", apiPaths: `src/"api"`, maxHours: "1,5 часа",
   }));
   const body = await res.text();
   assert.match(body, /<textarea name="task" rows="6">\nочередь &lt;писем&gt;<\/textarea>/);
   assert.match(body, /name="apiPaths" value="src\/&quot;api&quot;"/);
-  assert.match(body, /name="maxHours" value="1,5"/);
+  assert.match(body, /name="maxHours" value="1,5 часа"/);
 });
 
 test("форма на отчёте: задача пустая, правила и лимиты — от последней ночи", async (t) => {
@@ -639,5 +639,8 @@ test("POST /runs: запуск доходит до night.start; пока ноч�
   assert.match(refusal, /\n очередь <\/textarea>/);
 
   db.updateRun("r1", { status: "done" });
-  assert.equal((await post(url, "same-origin", form)).status, 303);
+  // дробь с запятой — то же, что с точкой
+  const comma = startFields({ maxBudgetUsd: "2,5", maxHours: "1,5" });
+  assert.equal((await post(url, "same-origin", comma)).status, 303);
+  assert.deepEqual(started[1]?.limits, { maxTurns: 1, maxBudgetUsd: 2.5, maxHours: 1.5 });
 });
