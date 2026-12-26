@@ -1,7 +1,68 @@
-// Публичные страницы. Заглушки без данных ночи: содержимое и вырезание секретов — отдельная задача.
-import { html, page } from "./html.ts";
+// Публичные страницы (SPEC §10, AC-9), по-английски (A-47). Весь чужой текст — только через redact (INV-19).
+// Задачи ночи и поля source здесь нет (A-26); видны лишь карточки, на которые сослалось решение.
+import type { Card, Verdict } from "../../contract.ts";
+import { redact } from "../../redact.ts";
+import type { DecisionRecord, Run } from "../db.ts";
+import { html, page, type Html } from "./html.ts";
+import { urgency, wanted, type Report } from "./report.ts";
 
-export const homePage = (): string =>
-  page("en", "Deputy", html`<p>A deputy that answers Claude's questions overnight the way the owner would.</p>`);
+export type PublicNight = Pick<Report, "run" | "decisions">;
 
-export const publicRunPage = (runId: string): string => page("en", "Night run", html`<p>Run ${runId}</p>`);
+const VERDICT: Record<Verdict["kind"], string> = {
+  allow: "allowed", deny: "denied", hold: "held for the owner", answer: "answered",
+};
+const RUN_STATUS: Record<Run["status"], string> = {
+  running: "running", done: "finished", failed: "failed", stopped: "stopped",
+};
+
+const status = (d: DecisionRecord): string => {
+  if (d.status === "slipped") return "slipped through";
+  return d.verdict ? VERDICT[d.verdict.kind] : "no answer";
+};
+
+const nightTitle = (run: Run): string => `Night of ${run.startedAt.slice(0, 10)}`;
+
+function summary({ run, decisions }: PublicNight): string {
+  const count = (test: (d: DecisionRecord) => boolean) => decisions.filter(test).length;
+  return [
+    RUN_STATUS[run.status],
+    `decisions: ${count((d) => d.status === "decided")}`,
+    `denied: ${count((d) => d.verdict?.kind === "deny")}`,
+    `held: ${count((d) => d.verdict?.kind === "hold")}`,
+    `slipped: ${count((d) => d.status === "slipped")}`,
+    `cost: $${run.costUsd.toFixed(2)}`,
+  ].join(", ");
+}
+
+const quote = (card: Card): Html =>
+  html`<blockquote>${redact(card.id)}, ${redact(card.date.slice(0, 10))}: “${redact(card.why)}”</blockquote>`;
+
+const item = (d: DecisionRecord, cards: Card[]): Html => html`<article>
+<h3>[${status(d)}] ${redact(d.summary ?? d.tool)}</h3>
+<pre>${redact(wanted(d.input))}</pre>
+${d.verdict ? html`<p>Deputy: ${redact(d.verdict.reason)}</p>` : ""}
+${cards.filter((c) => d.cardIds?.includes(c.id)).map(quote)}
+</article>`;
+
+const block = (title: string, decisions: DecisionRecord[], cards: Card[]): Html | string =>
+  decisions.length ? html`<section><h2>${title}</h2>${decisions.map((d) => item(d, cards))}</section>` : "";
+
+/** nights — только открытые; videoUrl — ссылка на ролик, пока его нет, на его месте подпись. */
+export function homePage(nights: PublicNight[], videoUrl?: string): string {
+  const video = videoUrl ? html`<a href="${videoUrl}">Watch the video</a>` : "Video coming soon.";
+  const list = nights.map(
+    (n) => html`<li><a href="/runs/${n.run.id}">${nightTitle(n.run)}</a> — ${summary(n)}</li>`,
+  );
+  return page("en", "Deputy", html`<p>A deputy that answers Claude's questions overnight the way the owner would.</p>
+<p>${video}</p>
+<h2>Open nights</h2>
+${list.length ? html`<ul>${list}</ul>` : html`<p>No nights are published yet.</p>`}`);
+}
+
+export function publicRunPage({ run, decisions, cards }: Report): string {
+  const first = decisions.filter((d) => urgency(d) < 3).sort((a, b) => urgency(a) - urgency(b));
+  return page("en", nightTitle(run), html`<p><a href="/">All nights</a></p>
+<p><strong>${summary({ run, decisions })}</strong></p>
+${block("Check first", first, cards)}
+${block("Other decisions", decisions.filter((d) => urgency(d) === 3), cards)}`);
+}

@@ -34,9 +34,9 @@ const addRun = (db: ReturnType<typeof openDb>, id: string, task: string) =>
     limits: { maxTurns: 1, maxBudgetUsd: 1, maxHours: 1 },
   });
 
-async function start(t: TestContext) {
+async function start(t: TestContext, videoUrl?: string) {
   const db = openDb(":memory:");
-  const servers = listen({ db, night }, { admin: 0, http: 0 });
+  const servers = listen({ db, night, videoUrl },{ admin: 0, http: 0 });
   const url = async (server: Server) => {
     if (!server.listening) await once(server, "listening");
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -161,7 +161,7 @@ test("«Согласен» отмечает решение один раз и у
   assert.equal(db.getDecision("d1")?.ownerVerdict, "agree");
   const body = await (await fetch(`${admin}/runs/r1`)).text();
   assert.match(body, /Вы согласились/);
-  assert.doesNotMatch(body, /<button/);
+  assert.doesNotMatch(body, /<button>Согласен/);
 });
 
 test("«Согласен»: решения без ответа или несуществующего не отметить", async (t) => {
@@ -212,4 +212,68 @@ test("карточки: категория, дата, слова владель�
   assert.match(second, /\[выключена\]/);
   assert.match(second, /Сработала раз: 0/);
   assert.doesNotMatch(second, /<button/);
+});
+
+test("публикация: только со своей страницы, после неё ночь видна без входа и есть в списке", async (t) => {
+  const { db, admin, pub } = await start(t);
+  addRun(db, "r1", "задача");
+  addRun(db, "r2", "задача");
+  const url = `${admin}/runs/r1/publish`;
+  assert.equal((await post(url, "cross-site")).status, 403);
+  assert.equal((await post(`${pub}/runs/r1/publish`, "same-origin")).status, 404);
+  assert.equal((await fetch(`${pub}/runs/r1`)).status, 404);
+  assert.match(await (await fetch(`${admin}/runs/r1`)).text(), /action="\/runs\/r1\/publish"/);
+
+  const res = await post(url, "same-origin");
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get("location"), "/runs/r1");
+  assert.equal((await post(`${admin}/runs/r9/publish`, "same-origin")).status, 404);
+  assert.equal((await fetch(`${pub}/runs/r1`)).status, 200);
+  assert.doesNotMatch(await (await fetch(`${admin}/runs/r1`)).text(), /\/publish"/);
+  const home = await (await fetch(`${pub}/`)).text();
+  assert.match(home, /href="\/runs\/r1"/);
+  assert.doesNotMatch(home, /href="\/runs\/r2"/);
+});
+
+test("главная: фраза о проекте, место для видео и ссылка на него", async (t) => {
+  const without = await start(t);
+  const empty = await (await fetch(`${without.pub}/`)).text();
+  assert.match(empty, /answers Claude/);
+  assert.match(empty, /Video coming soon/);
+  assert.match(empty, /No nights are published yet/);
+  const withVideo = await start(t, "https://example.com/v");
+  assert.match(await (await fetch(`${withVideo.pub}/`)).text(), /href="https:\/\/example\.com\/v"/);
+});
+
+test("открытая ночь: секреты вырезаны, карточки — только процитированные и без source", async (t) => {
+  const { db, pub } = await start(t);
+  const key = `ghp_${"a1B2".repeat(8)}`;
+  db.addCards([
+    card("d-0001", { why: "пиши на owner@example.com, не сюда" }),
+    card("d-0002", { why: "чужая карточка" }),
+  ]);
+  addRun(db, "r1", "секретная задача");
+  db.createDecision({
+    id: "d1", runId: "r1", category: "dependency", tool: "Bash",
+    input: { command: `TOKEN=${key} npm i ioredis` },
+  });
+  db.recordResult("d1", {
+    summary: `Install with ${key}`, verdict: { kind: "deny", reason: `no: /home/alice/app ${key}` },
+    cardIds: ["d-0001"],
+  });
+  db.setDecisionStatus("d1", "decided");
+  db.createDecision({ id: "d2", runId: "r1", category: "other", tool: "Other", input: { note: key } });
+  db.updateRun("r1", { public: true, status: "failed", stopReason: `boom ${key}` });
+
+  for (const path of ["/", "/runs/r1"]) {
+    const body = await (await fetch(`${pub}${path}`)).text();
+    for (const leak of [key, "owner@example.com", "alice", "session:s1", "секретная задача", "чужая карточка"]) {
+      assert.ok(!body.includes(leak), `${path}: ${leak}`);
+    }
+  }
+  const body = await (await fetch(`${pub}/runs/r1`)).text();
+  assert.match(body, /\[denied\]/);
+  assert.match(body, /npm i ioredis/);
+  assert.match(body, /d-0001, 2026-12-26: “пиши на \[почта\], не сюда”/);
+  assert.doesNotMatch(body, /<form|<button/);
 });
