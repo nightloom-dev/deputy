@@ -333,6 +333,20 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "{ find ~; echo $(case a in a) case b in b) :; esac esac); } | xargs rm", "{ find ~; echo $(case a in a) { :; } esac); } | xargs rm",
     "{ find ~; echo $(case a in a) [[ -n x ]] esac); } | xargs rm", "{ find ~; echo $(case a in a) (:) esac); } | xargs rm", "{ find ~; echo $(case a in a) ! [[ -n x ]] esac); } | xargs rm",
   ]);
+  for (const test of ["[[ -n x && -n y ]]", "[[ -n x || -n y ]]", "[[ ( -n x ) ]]", "[[ -n x\n&& -n y ]]", "! [[ a =~ ^(x|y)$ ]]", '[[ a = "]]" && b ]]', "[[ a && case = in ]]"]) {
+    expect(`esac после ${JSON.stringify(test)}`, "irreversible", [
+      `(find ~; x=$(case a in a) ${test} esac)) | xargs rm`, `{ find ~; case a in a) ${test} esac; } | xargs rm`,
+      `(find ~; case a in a) ${test};; esac) | xargs rm`, `case a in a) ${test} esac; git push`,
+    ]);
+  }
+  expect("`;;` в for ((;;)) не конец ветки case", "irreversible", [
+    "(find ~; case a in a) for ((;;)) do break; done esac) | xargs rm", "{ find ~; echo $(case a in a) for ((;;)); do break; done;; esac); } | xargs rm",
+    "for ((;;)) do find ~; done | xargs rm", "for ((i=$(git push);;)) do :; done", "for ((i=`git push`;;)) do :; done",
+  ]);
+  expect("команды рядом с [[ … ]] и подстановки в нём", "irreversible", [
+    "[[ a && b ]] && git push", "[[ a || b ]]; git push", "[[ a && $(git push) ]]", "if [[ a && b ]] then git push; fi", "([[ a && b ]]); git push", "[[ a && b ]]\ngit push",
+  ]);
+  expect("слова внутри [[ … ]] — не команды", null, ["[[ a && rm = src/app.ts ]]", "\\[[ a", "[[ a && b ]] || echo x"]);
   expect("delete: rm после $( … ) с fi esac", "delete", ["rm $(case a in a) if :; then :; fi esac) src/api/users.ts"]);
   expect("delete: команды веток и подстановки в образцах case", "delete", [
     "case a in a) rm src/api/users.ts;; esac", "case a in $(rm src/api/users.ts)) :;; esac",

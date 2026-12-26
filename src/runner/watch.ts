@@ -62,6 +62,11 @@ function substitutionsIn(text: string): string[] {
   return [...text.matchAll(/\$\(/g)].map(({ index }) => text.slice(index + 2, substitutionEnd(text, index + 2)));
 }
 
+/** То же и в обратных кавычках — в тексте, который сам командой не станет. */
+function allSubstitutionsIn(text: string): string[] {
+  return [...substitutionsIn(text), ...[...text.matchAll(/`([^`]*)`/g)].map((found) => found[1]!)];
+}
+
 /** Делит по `&&`, `||`, `;`, `|`, `&`, переводам строк и скобкам; кавычки не режет. В `cases` — незакрытые `case`. */
 function parse(script: string, cases: Command[] = []): Command[] {
   const commands: Command[] = [];
@@ -72,6 +77,8 @@ function parse(script: string, cases: Command[] = []): Command[] {
   let target: "words" | "redirects" | "heredocs" | "delimiter" = "words";
   let quote = "";
   let branch = false; // дальше образец ветки или `esac`
+  let test = false; // внутри `[[ … ]]`: `&&`, `||` и скобки в нём команд не делят
+  let tested = false; // последнее слово — `]]`, закрывшее проверку
 
   const add = (text: string) => (word = (word ?? "") + text);
   /** Что подставить в слово на место `$( … )`; саму подстановку проверят отдельно. */
@@ -83,7 +90,18 @@ function parse(script: string, cases: Command[] = []): Command[] {
     if (word === null) return;
     if (target === "delimiter") pending.push({ end: word, literal, into: command });
     else {
-      if (word === "esac" && !literal && beforeEsac(command.words)) cases.pop();
+      if (target === "words") {
+        if (tested && !literal && atKeyword([word])) { // `[[ x ]] esac`: ключевое слово — уже другая команда
+          const keyword = word;
+          word = null;
+          endCommand(";");
+          word = keyword;
+        }
+        const first = !literal && atKeyword(command.words);
+        if (word === "esac" && first) cases.pop();
+        tested = test && word === "]]" && !literal;
+        test = (test && !tested) || (word === "[[" && first);
+      }
       command[target].push(word);
     }
     const header = target === "words" && word === "in" && caseWords()?.length === 3;
@@ -127,10 +145,14 @@ function parse(script: string, cases: Command[] = []): Command[] {
         const text = script.slice(from, end);
         const header = cases.at(-1)!;
         header.patterns.push(...text.split("|").map((pattern) => pattern.replace(/["'\\]/g, "").trim()));
-        header.substitutions.push(...substitutionsIn(text), ...[...text.matchAll(/`([^`]*)`/g)].map((found) => found[1]!));
+        header.substitutions.push(...allSubstitutionsIn(text));
         i = end;
         continue;
       }
+    }
+    if (test && !quote && "&|();\n".includes(char)) {
+      endWord();
+      if (test) continue;
     }
     if (quote === "'") {
       if (char === "'") quote = "";
@@ -198,6 +220,13 @@ function parse(script: string, cases: Command[] = []): Command[] {
         i--;
         continue;
       }
+      if (next === "(" && command.words.at(-1) === "for") { // `for ((;;))`: `;;` здесь не конец ветки
+        const end = closing(script, i + 1);
+        command.substitutions.push(...allSubstitutionsIn(script.slice(i + 1, end)));
+        endCommand(";");
+        i = end;
+        continue;
+      }
       const empty = /^[ \t]*\)/.exec(script.slice(i + 1));
       const name = command.words.at(-1);
       endCommand(char);
@@ -231,10 +260,9 @@ const KEYWORDS = new Set(["{", "}", "!", "if", "then", "else", "elif", "do", "wh
 const OPENERS = new Set(["{", "if", "while", "until", "for", "select", "case"]);
 const CLOSERS = new Set(["}", "fi", "done", "esac"]);
 
-/** `esac` — ключевое слово, и после закрытой составной команды тоже: `fi esac`, `]] esac`. */
-function beforeEsac(words: string[]): boolean {
-  const first = words.find((word) => !KEYWORDS.has(word) && !CLOSERS.has(word));
-  return first === undefined || (first === "[[" && words.at(-1) === "]]"); // `! [[ x ]] esac`
+/** Дальше может стоять ключевое слово, и после закрытой составной команды тоже: `fi esac`. */
+function atKeyword(words: string[]): boolean {
+  return words.every((word) => KEYWORDS.has(word) || CLOSERS.has(word));
 }
 /** Обёртки перед настоящей командой и их флаги со значением. */
 const WRAPPERS: Record<string, string[]> = {
