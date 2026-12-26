@@ -9,7 +9,7 @@ import type { DriftTracker, Rules } from "../contract.ts";
 const COMPOSE = /^(docker-compose.*|compose.*\.ya?ml)$/;
 const DISPOSABLE = /(^|\/)(node_modules|dist)(\/|$)/;
 // Чужие папки зависимостей и сборки: игнорируемый compose или манифест в них кладёт установщик, а не Claude.
-const FOREIGN = /(^|\/)(\.?venv|vendor|target)\//;
+const FOREIGN = /(^|\/)(\.?venv|vendor|target|build|\.next|\.output)\//;
 const NPM_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
   "bundleDependencies", "bundledDependencies"];
 const CARGO_SECTION = /(^|\.)(dev-|build-)?dependencies(\.|$)/;
