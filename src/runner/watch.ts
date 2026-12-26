@@ -169,7 +169,7 @@ const WRAPPERS: Record<string, string[]> = {
     "--prompt", "--close-from", "--other-user", "--role", "--type"],
   env: ["-u", "-C", "--unset", "--chdir"], nohup: [], time: [], command: [], exec: [], stdbuf: [],
   nice: ["-n", "--adjustment"], timeout: ["-s", "-k", "--signal", "--kill-after"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E", "-a", "-s",
-    "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-lines", "--max-chars"],
+    "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars"], // `--max-lines` берёт значение только через `=`
   npx: ["-p", "--package"], bunx: [],
 };
 

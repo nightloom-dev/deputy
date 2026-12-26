@@ -178,8 +178,9 @@ describe("флаги со значением и остальные формы (A
   ]);
   expect("irreversible: значение флага перед подкомандой", "irreversible", [
     "cargo --config x publish", "vercel --token x deploy", "netlify --auth x deploy", "xargs -a f git push",
-    "xargs --arg-file f git push",
+    "xargs --arg-file f git push", "xargs --max-lines git push",
   ]);
+  expect("delete: у --max-lines нет значения отдельным словом", "delete", ["xargs --max-lines rm src/app.ts"]);
   expect("schema: значение флага перед подкомандой", "schema", [
     "flask --app web db upgrade", "flask -A web db upgrade", "dbmate -u x up", "dbmate -e DB_URL up",
     "python manage.py --settings x migrate", "rake -s db:migrate",
