@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
 import { mock, test } from "node:test";
 import { RunnerEventSchema, type Decide, type RunnerEvent, type RunRequest, type Sprites } from "../contract.ts";
 import { openDb } from "./db.ts";
-import { makeNight, makeRunner, type NightDeps, type Runner } from "./night.ts";
+import { makeKeepAwake, makeNight, makeRunner, type NightDeps, type Runner } from "./night.ts";
 
 const recorded: RunnerEvent[] = readFileSync(new URL("../../fixtures/night.jsonl", import.meta.url), "utf8")
   .trim()
@@ -231,6 +233,54 @@ test("keep-awake продлевается каждые 10 минут и не п�
   mock.timers.tick(30 * 60_000);
   assert.equal(holds.length, 3);
   mock.timers.reset();
+});
+
+test("keep-awake по умолчанию — команды sprite-env", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sprite-env-"));
+  const log = join(dir, "log");
+  writeFileSync(join(dir, "sprite-env"), `#!/bin/sh\necho "$@" >> "${log}"\n`);
+  chmodSync(join(dir, "sprite-env"), 0o755);
+  const path = process.env.PATH;
+  process.env.PATH = `${dir}${delimiter}${path}`;
+  try {
+    const keepAwake = makeKeepAwake();
+    await keepAwake.hold("run-1", 15);
+    await keepAwake.release("run-1");
+    assert.equal(readFileSync(log, "utf8"), "keep-awake --for 15m\nkeep-awake --release\n");
+  } finally {
+    process.env.PATH = path;
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("keep-awake: начатое продление заканчивается раньше отпускания, сбой не ломает очередь", async () => {
+  const calls: string[] = [];
+  let fail: (error: Error) => void = () => {};
+  const keepAwake = makeKeepAwake((args) => {
+    calls.push(args.join(" "));
+    if (calls.length > 1) return Promise.resolve();
+    return new Promise((_, reject) => {
+      fail = reject;
+    });
+  });
+  const hold = assert.rejects(keepAwake.hold("run-1", 15), /нет связи/);
+  const release = keepAwake.release("run-1");
+  await new Promise(setImmediate);
+  assert.deepEqual(calls, ["keep-awake --for 15m"]);
+  fail(new Error("нет связи"));
+  await Promise.all([hold, release]);
+  assert.deepEqual(calls, ["keep-awake --for 15m", "keep-awake --release"]);
+});
+
+test("keep-awake: аренда одна на машину — отпускается после последней ночи", async () => {
+  const calls: string[] = [];
+  const keepAwake = makeKeepAwake(async (args) => void calls.push(args.join(" ")));
+  await keepAwake.hold("run-1", 15);
+  await keepAwake.hold("run-2", 15);
+  await keepAwake.release("run-1");
+  assert.deepEqual(calls, ["keep-awake --for 15m", "keep-awake --for 15m"]);
+  await keepAwake.release("run-2");
+  assert.equal(calls.at(-1), "keep-awake --release");
 });
 
 test("клиент runner: адрес, POST /run и поток /events с пустыми строками и разрывами посреди строки", async () => {

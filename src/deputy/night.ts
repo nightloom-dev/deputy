@@ -1,6 +1,8 @@
 // Цикл ночи (SPEC §4, §7). Порядок шага неизменен: pending → чекпоинт → решение → итог → resume.
 // Восстановление, переподключение, лимиты и переделка — отдельные задачи модуля.
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
 import {
   RunnerEventSchema,
   type Decide, type Night, type NightLimits, type Rules, type RunnerEvent, type RunRequest, type Sprites,
@@ -9,6 +11,7 @@ import type { Db } from "./db.ts";
 
 const AWAKE_MINUTES = 15;
 const RENEW_MS = 10 * 60_000;
+const LEASE_TIMEOUT_MS = 30_000; // зависшая команда не должна держать очередь вызовов
 
 /** HTTP-клиент runner одного Sprite (contracts/runner.md). */
 export type Runner = {
@@ -47,6 +50,32 @@ type KeepAwake = {
   hold: (name: string, minutes: number) => Promise<void>;
   release: (name: string) => Promise<void>;
 };
+
+const spriteEnv = (args: string[]) => promisify(execFile)("sprite-env", args, { timeout: LEASE_TIMEOUT_MS });
+
+/**
+ * Keep-awake своего Sprite (на Sprites 2 — `sprite-env keep-awake`). Аренда на машину одна и имени не имеет:
+ * отпускаем, когда не осталось ни одного имени. Команды идут по очереди — продление не обгонит отпускание.
+ */
+export function makeKeepAwake(exec: (args: string[]) => Promise<unknown> = spriteEnv): KeepAwake {
+  const held = new Set<string>();
+  let last: Promise<unknown> = Promise.resolve();
+  const queue = async (args: string[]) => {
+    const next = last.then(() => exec(["keep-awake", ...args]));
+    last = next.catch(() => {}); // ошибку получает вызвавший, очередь идёт дальше
+    await next;
+  };
+  return {
+    hold: async (name, minutes) => {
+      held.add(name);
+      await queue(["--for", `${minutes}m`]);
+    },
+    release: async (name) => {
+      held.delete(name);
+      if (held.size === 0) await queue(["--release"]);
+    },
+  };
+}
 
 export type NightDeps = {
   db: Db;
