@@ -241,20 +241,25 @@ function launchedBy(program: string, args: string[]): string[] | null {
   if (!["bundle", "poetry", "uv"].includes(program)) return null;
   const [sub, ...rest] = skipFlags(args, ownFlags(program));
   if (sub !== "exec" && sub !== "run") return null;
-  // После `run` действуют и глобальные флаги, у uv ещё свои.
-  return skipFlags(rest, [...ownFlags(program), ...(program === "uv" ? UV_RUN_FLAGS : [])]);
+  return skipFlags(rest, valueFlags(program));
 }
 
-/** Папка из `uv --directory` и `poetry -C` перед подкомандой; повторный флаг перебивает прежний. */
+/** Флаги со значением после `run`: действуют и глобальные, у uv ещё свои. */
+function valueFlags(program: string): string[] {
+  return [...ownFlags(program), ...(program === "uv" ? UV_RUN_FLAGS : [])];
+}
+
+/** Папка из `uv --directory` и `poetry -C` по обе стороны от `run`; повторный флаг перебивает прежний. */
 function directoryFlags(program: string, args: string[]): string[] {
   const names = program === "uv" ? ["--directory"] : program === "poetry" ? ["-C", "--directory"] : [];
   let found: string | undefined;
-  for (let i = 0; i < args.length && args[i]!.startsWith("-"); i++) {
+  // Здесь всё до запускаемой команды: флаги, их значения и само `run`.
+  for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     const joined = program === "poetry" ? /^(?:--directory=|-C=?)(.+)$/ : /^--directory=(.+)$/;
     if (names.includes(arg)) found = args[++i];
     else if (names.length && joined.test(arg)) found = joined.exec(arg)![1];
-    else if (ownFlags(program).includes(arg)) i++;
+    else if (valueFlags(program).includes(arg)) i++;
   }
   return found === undefined ? [] : [found];
 }
