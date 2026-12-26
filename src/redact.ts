@@ -169,7 +169,9 @@ function redactCutValues(text: string): string {
       else if (!odd.delete(mark[0])) odd.add(mark[0]);
     }
     // Без букв и цифр это не значение, а хвост кода: `token=`);` в конце многострочного шаблона.
-    if (start < done || odd.has(own) || !/[\p{L}\d]/u.test(value)) continue;
+    // Экранированная кавычка в остатке строки — признак значения, а не кода: тогда счёту кавычек не верим.
+    const escaped = value.includes(`${slashes}${slashes}\\${quote}`);
+    if (start < done || (odd.has(own) && !escaped) || !/[\p{L}\d]/u.test(value)) continue;
     result += text.slice(done, start) + SECRET;
     done = start + value.length;
   }

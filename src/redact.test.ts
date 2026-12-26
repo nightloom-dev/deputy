@@ -559,3 +559,21 @@ test('много заголовков и адресов подряд не под
   }
   assert.ok(performance.now() - started < 2000);
 });
+
+test('значение с экранированной кавычкой вырезается, даже если его кавычка сочтена закрывающей', () => {
+  for (const start of [' ', '\t', ')', ']', '}', ',', ';', '+']) {
+    const pairs: [string, string][] = [
+      ['"', '\\"'],
+      ["'", "\\'"],
+      ['`', '\\`'],
+      ['\\"', '\\\\\\"'],
+    ];
+    for (const [quote, inner] of pairs) {
+      const head = `${quote} password=${quote}`;
+      const clean = redact(`${head}${start}hunter2${inner} x\nдальше`);
+      // `'+abc\' x` — закрытое значение: у `'` слэш перед пробелом ничего не экранирует.
+      const tail = quote === "'" ? `${inner.slice(1)} x` : '';
+      assert.equal(clean, `${head}[секрет]${tail}\nдальше`, clean);
+    }
+  }
+});
