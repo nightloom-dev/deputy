@@ -14,6 +14,10 @@ HTTP-сервис на `work`: запускает Claude Code через Agent S
 
 `POST /run`, `GET /events?after=N`, `GET /state`, порт 8090. Для `eval` — та же функция запуска без HTTP.
 
+Процесс — `node src/runner/server.ts`. Окружение, всё необязательное: `DEPUTY_PROJECT_DIR` — папка проекта под git
+(по умолчанию `~/project`), `DEPUTY_EVENTS_FILE` (по умолчанию `/opt/deputy/data/events.jsonl`), `DEPUTY_RUNNER_PORT`
+(по умолчанию 8090). Для `eval` с настоящим watch — `makeProjectLaunch`.
+
 ## Зависит от
 
 `src/contract.ts`, `watch`, `drift`, `@anthropic-ai/claude-agent-sdk`. `query` и путь к файлу событий приходят аргументом.
