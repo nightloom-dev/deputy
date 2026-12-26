@@ -53,8 +53,10 @@ const revertDemand = (files: string[]) =>
 const HOLD_MS = 600_000;
 
 /**
- * Держит ли ещё кто-то файл открытым. Дескриптор наследуют все потомки shell — `( X & )`, `bash -c "X &"`,
- * setsid, disown, — и свой `trap … EXIT` команды этому не мешает. Только Linux (/proc): runner живёт на Sprite.
+ * Держит ли ещё кто-то файл открытым. Дескриптор наследуют потомки shell — `( X & )`, `bash -c "X &"`,
+ * setsid, disown, — и свой `trap … EXIT` команды этому не мешает. Не видны те, кто закрыл унаследованные
+ * дескрипторы: `spawn` из node, `subprocess` из python с close_fds, вероятно и sudo (closefrom, чужой uid в /proc).
+ * Отсоединившийся так процесс не ждём: его изменения accept() может опередить. Только Linux (/proc): runner живёт на Sprite.
  */
 async function isHeld(file: string): Promise<boolean> {
   for (const pid of await readdir("/proc").catch(() => [])) {
@@ -105,7 +107,7 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
             approved = toolUseId;
             if (tool !== "Bash") return allow;
             const { command, run_in_background } = input as { command: string; run_in_background?: boolean };
-            // PostToolUse не должен принять изменения раньше, чем они сделаны: по этому файлу он ждёт всех потомков.
+            // PostToolUse не должен принять изменения раньше, чем они сделаны: по этому файлу он ждёт потомков (см. isHeld).
             held = join(realpathSync(mkdtempSync(join(tmpdir(), "deputy-call-"))), "held");
             const updatedInput = {
               ...(input as Record<string, unknown>),
