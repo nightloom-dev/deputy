@@ -279,9 +279,33 @@ test('закрытое экранированное значение с проб
   assert.equal(redact('password=\\"\\\\"hunter2\\"'), 'password=\\"[секрет]\\"');
 });
 
+test('обрезанное значение с пробела или знака вырезается', () => {
+  for (const start of [' ', '\t', ')', ']', '}', ',', ';', '+']) {
+    for (const quote of ['"', "'", '`', '\\"']) {
+      const clean = redact(`password=${quote}${start}hunter2\nдальше`);
+      assert.equal(clean, `password=${quote}[секрет]\nдальше`, clean);
+    }
+  }
+  assert.equal(redact('{"password":" abc1'), '{"password":"[секрет]');
+  assert.equal(redact('{\\"token\\":\\" abc1'), '{\\"token\\":\\"[секрет]');
+  assert.equal(redact('"a" "token=" + x; password=\' abc1'), '"a" "token=" + x; password=\'[секрет]');
+  assert.equal(redact('token="+a password=abc1'), 'token="[секрет]');
+});
+
+test('закрывающая кавычка перед знаком не считается началом значения', () => {
+  const samples = [
+    'url = "a=1&token="+value;',
+    'f("token=", value)',
+    '{"cmd":"grep \\"token=\\" file"}',
+    'x = "b"\ny = "token=" + z',
+    'token=`);',
+  ];
+  for (const text of samples) assert.equal(redact(text), text);
+});
+
 test('много незакрытых кавычек подряд не подвешивают', () => {
   const started = performance.now();
-  const units = ['token=" ', 'token=\\" ', 'token=" \n', 'token=\\" \n', 'password="$(\n', 'password=\\"$(', 'password=a\\', 'token=\\"\\\\'];
+  const units = ['token=" ', 'token=\\" ', 'token=" \n', 'token=\\" \n', 'password="$(\n', 'password=\\"$(', 'password=a\\', 'token=\\"\\\\', '"token=" ', '\\'];
   for (const unit of units) redact(unit.repeat(100_000 / unit.length));
   assert.ok(performance.now() - started < 2000);
 });
