@@ -79,7 +79,7 @@ test("запрет Redis, продолжение, конец", async (t) => {
   ]);
   assert.equal(await drive("добавь очередь", fake.deps), 0);
   assert.deepEqual(
-    fake.requests.map((run) => (run.mode === "resume" ? [run.sessionId, run.toolUseId, run.verdict.kind] : run.prompt)),
+    fake.requests.map((run) => (run.mode === "resume" ? [run.sessionId, run.toolUseId, run.verdict.kind] : run.mode === "start" && run.prompt)),
     ["добавь очередь", ["s-1", "t1", "deny"], ["s-1", "t2", "allow"]],
   );
   assert.ok(fake.requests.every((run) => run.runId === "r-1"));
