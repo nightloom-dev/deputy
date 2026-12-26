@@ -393,9 +393,13 @@ test("POST /run и GET /state: без ответа или без конца те
       throw error;
     }), expected);
     await arrived;
-    // настоящий сокет: даём заголовкам дойти
-    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    // настоящий сокет: даём дойти заголовкам, а потом — обработчику отказа, если запрос уже оборван
+    const settle = async () => {
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+    };
+    await settle();
     t.mock.timers.tick(29_999);
+    await settle();
     assert.equal(broken, false);
     t.mock.timers.tick(1);
     await rejected;
