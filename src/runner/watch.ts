@@ -737,9 +737,13 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     }
     found.push(inspect(code));
 
-    if (SHELL.test(program)) {
-      for (const inner of shellInput(args, heredocs, piped)) found.push(classifyScript(inner, ctx, dir));
-    } else if (program === "eval") found.push(classifyScript(args.join(" "), ctx, dir));
+    // Кавычки после разбора не различить: `$PWD` во вложенном скрипте — папка обёртки (`'…'`) или оболочки (`"…"`),
+    // поэтому проверяем оба прочтения.
+    const runs = (scripts: string[]) => {
+      for (const inner of new Set([...scripts, ...expanded(scripts)])) found.push(classifyScript(inner, ctx, dir));
+    };
+    if (SHELL.test(program)) runs(shellInput(args, heredocs, piped));
+    else if (program === "eval") runs([args.join(" ")]);
     else if (/^(python[\d.]*|node|ruby|perl)$/.test(program) &&
         heredocs.some((body) => PROTECTED.some((pattern) => pattern.test(body)))) found.push("irreversible");
 
