@@ -52,11 +52,21 @@ const CODE = [
   /^(?:process\.env|import\.meta\.env|os\.environ|req(?:uest)?\.(?:headers|body|query|params|cookies)|this|self)(?:\??\.[A-Za-z_]\w*|\[\w*\]?)*$/,
 ];
 const CLOSED_CALL = /^[A-Za-z_]\w*(?:\??\.[A-Za-z_]\w*)*\(.*\)/;
-const CALL_BEFORE_QUOTE = /^[A-Za-z_][\w.?]*[([]$/; // `os.getenv("X")`
+const CALL_BEFORE_QUOTE = /^(?:\$\{)?[A-Za-z_][\w.?]*[([]$/; // `os.getenv("X")`, `${f("X")`
+// Закрытые `${…}` с именем или вызовом и JSX `{a.b}`, `{f()}`. `{word}` и `${X:-abc}` — не код.
+const NAME = String.raw`[A-Za-z_]\w*`;
+const MEMBER = String.raw`\??\.${NAME}`;
+const ARGS = String.raw`\([^\n{}]{0,200}\)`; // длина ограничена: иначе квадратичное время
+const BRACED_CODE = new RegExp(
+  String.raw`^(?:\$\{(?:${NAME}(?:${MEMBER})*(?:${ARGS})?|${NAME}:-)\}|\{${NAME}(?:(?:${MEMBER})+|(?:${MEMBER})*${ARGS})\})+`,
+);
 // С пробелами вокруг `=` это чаще строка кода, чем настройка: поле, элемент, начало вызова — тоже код.
 const SPACED_CODE = /^[A-Za-z_]\w*(?:\??\.[A-Za-z_]|\(|\[)/;
 
-function isCode(value: string, bare: string, spaced: boolean, next: string): boolean {
+function isCode(value: string, bare: string, spaced: boolean, next: string, rest: string): boolean {
+  // После скобок в значении остаётся только пунктуация: `${PREFIX}hunter2` — не код.
+  const braced = BRACED_CODE.exec(rest)?.[0];
+  if (braced && /^(?:[;,.)}\]]|\/?>)*$/.test(bare.slice(braced.length))) return true;
   if (CODE.some((code) => code.test(value)) || CLOSED_CALL.test(bare)) return true;
   if (CALL_BEFORE_QUOTE.test(bare) && /["'`]/.test(next)) return true;
   return spaced && SPACED_CODE.test(value);
@@ -71,7 +81,8 @@ function redactPair(match: string, ...groups: (string | number | undefined)[]): 
   const [offset, text] = groups.slice(-2) as [number, string];
   const value = bare.replace(/[;,.)}]+$/, '');
   if (!/^[ \t]*=[ \t]*$/.test(sign!) || !value) return match;
-  if (isCode(value, bare, sign !== '=', text.charAt(offset + match.length))) return match;
+  const end = offset + match.length;
+  if (isCode(value, bare, sign !== '=', text.charAt(end), text.slice(end - bare.length))) return match;
   // `token = userToken` — присваивание переменной; `password = hunter2` — значение.
   if (sign !== '=' && /^[A-Za-z_]+$/.test(value)) return match;
   return `${name}${sign}${SECRET}${bare.slice(value.length)}`;
