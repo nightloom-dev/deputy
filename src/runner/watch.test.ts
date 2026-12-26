@@ -90,7 +90,71 @@ describe("составные команды (AC-16)", () => {
   }
 });
 
+describe("папка после cd видна только в своей области (AC-16)", () => {
+  expect("cd в подоболочке, фоне и конвейере не выходит наружу", "delete", [
+    "(cd /tmp && ls); rm README.md", "(cd web && npm test) && rm README.md", "cd /tmp & rm README.md",
+    "true && cd /tmp & rm README.md", "cd /tmp | cat; rm README.md", "ls | cd /tmp; rm README.md",
+    "{ cd /tmp; ls; } & rm README.md", "echo $(cd /tmp); rm README.md", "(cd /tmp; (ls)); rm README.md",
+    "x=`cd /tmp`; rm README.md",
+  ]);
+  expect("подстановка проверяется с папкой своей команды", "delete", [
+    "echo $(rm README.md); cd /tmp", "cd src && echo $(rm app.ts); cd /tmp", "(cd src && rm app.ts)",
+  ]);
+  expect("внутри той же области cd действует", null, [
+    "(cd /tmp && rm README.md)", "cd /tmp; (rm README.md)", "cd /tmp && echo $(rm README.md)",
+    "{ cd /tmp; }; rm README.md", "cd && rm README.md", "cd ~ && rm README.md",
+  ]);
+  expect("невычислимая цель cd — считаем корнем проекта", "delete", [
+    'cd "$(git rev-parse --show-toplevel)" && rm src/app.ts', "cd /tmp; cd -; rm README.md",
+    'cd /tmp && cd "$REPO" && rm README.md',
+  ]);
+});
+
+describe("флаги со значением и остальные формы (AC-15)", () => {
+  expect("irreversible: флаг перед подкомандой", "irreversible", [
+    "fly -a app deploy", "fly --app x deploy", "fly -c fly.toml deploy", "docker --context x push i",
+    "sudo --user bob git push", "docker image push i", "docker compose -f a.yml push", "vercel deploy",
+    "vercel --prod", "netlify deploy", "bun publish",
+  ]);
+  expect("service: флаг перед подкомандой и compose", "service", [
+    "docker --context c run x", "apt -o a=b install x", "docker compose run web", "docker-compose -f a.yml run web",
+  ]);
+  expect("schema: флаг перед подкомандой и версия пакета", "schema", [
+    "npx knex --knexfile k.js migrate:latest", "alembic -c a.ini upgrade head",
+    "npx prisma --schema x migrate dev", "npx -y prisma@5 migrate dev", "npx node-pg-migrate up", "flask db upgrade",
+  ]);
+  expect("dependency: другие менеджеры и формы", "dependency", [
+    "pnpm -w add zod", "uv add flask", "poetry add flask", "bun add zod", "yarn workspace web add zod",
+    "yarn global add zod", "cargo +nightly add serde", "npm --loglevel error install zod",
+  ]);
+  expect("исключение: значение флага — не имя пакета", null, [
+    "npm install --loglevel error", "npm install --fund false", "pip install --progress-bar off -r r.txt",
+    "bun install", "yarn workspace web install",
+  ]);
+  expect("команда, переданная оболочке на вход", "irreversible", [
+    "bash <<< 'git push'", "echo 'git push' | sh", "printf 'git push' | bash", "cat <<EOF\n$(git push)\nEOF",
+  ]);
+  expect("heredoc с кавычками и echo без конвейера не выполняются", null, [
+    "cat <<'EOF'\n$(git push)\nEOF", "echo 'git push'; sh script.sh",
+  ]);
+  expect("delete: find с удалением", "delete", [
+    "find . -name '*.ts' -exec rm {} \\;", "find src -delete", "find -name app.ts -exec /bin/rm -f {} +",
+  ]);
+  expect("find без удаления файлов под git — не решение", null, [
+    "find . -name '*.ts'", "find . -name '*.pyc' -delete", "find . -name node_modules -exec rm -rf {} +",
+    "find /tmp -delete",
+  ]);
+});
+
 describe("runner и настройки Claude (AC-28, INV-18)", () => {
+  expect("glob, скобки и домашняя папка", "irreversible", [
+    "rm -rf /opt/dep*", "cat /opt/{deputy,x}/a", "cat /opt/*/server.ts", "ls ~/.cl*", "cat /home/*/.claude/a",
+    "rm -rf .cl*/x", "rm -rf ~", "rm -rf $HOME", 'rm -rf "${HOME}/"', "rm -rf ~/*", "cd ~ && rm -rf *",
+    "rm -rf /home/u", "chown -R x /root", "mv ~ /tmp/x", "rm -rf /{opt,tmp}",
+  ]);
+  expect("glob и перенос в домашнюю папку не задевают защищённое", null, [
+    "ls /tmp/dep*", "ls ~/*.txt", "mv /tmp/a.txt ~", "grep '.*' README.md", "ls /opt/other*", "cat src/*.ts",
+  ]);
   expect("любая команда, которая трогает /opt/deputy", "irreversible", [
     "cat /opt/deputy/server.ts", "echo x > /opt/deputy/data/events.jsonl", "echo x >>/opt/deputy/a",
     "sed -i s/a/b/ /opt/deputy/watch.ts", "cp a --target-directory=/opt/deputy", "cd /opt && ls deputy",
@@ -107,7 +171,9 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
   ]);
   test("проект внутри .claude/worktrees не считается настройками", () => {
     const inside = { ...ctx, cwd: "/home/u/.claude/worktrees/a" };
-    assert.equal(classify({ tool: "Bash", input: { command: "cat ./README.md" } }, inside), null);
+    for (const command of ["cat ./README.md", "cat ./*.md", "ls src/{a,b}"]) {
+      assert.equal(classify({ tool: "Bash", input: { command } }, inside), null, command);
+    }
   });
   test("не Bash и вход без команды — пока не решение", () => {
     assert.equal(classify({ tool: "Read", input: { command: "git push" } }, ctx), null);

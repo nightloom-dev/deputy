@@ -12,7 +12,19 @@ function strictest(found: (Category | null)[]): Category | null {
 
 // --- разбор shell
 
-type Command = { words: string[]; redirects: string[]; heredocs: string[] };
+type Command = {
+  words: string[];
+  redirects: string[];
+  heredocs: string[]; // и here-string: всё, что уходит команде на вход
+  substitutions: string[]; // `$( … )` и обратные кавычки: выполняются в папке своей команды
+  open: number; // сколько подоболочек открылось перед командой
+  close: number; // и закрылось после неё
+  op: string; // разделитель после команды
+};
+
+function emptyCommand(): Command {
+  return { words: [], redirects: [], heredocs: [], substitutions: [], open: 0, close: 0, op: "" };
+}
 
 /** Конец `$( … )`: индекс парной скобки с учётом кавычек и вложенности. */
 function closing(script: string, from: number): number {
@@ -30,29 +42,36 @@ function closing(script: string, from: number): number {
   return script.length;
 }
 
+/** `$( … )` в теле heredoc без кавычек у разделителя тоже выполняется. */
+function substitutionsIn(text: string): string[] {
+  return [...text.matchAll(/\$\(/g)].map(({ index }) => text.slice(index + 2, closing(text, index + 2)));
+}
+
 /** Делит по `&&`, `||`, `;`, `|`, `&`, переводам строк и скобкам; кавычки не режет. */
 function parse(script: string): Command[] {
   const commands: Command[] = [];
-  const nested: string[] = [];
-  const pending: { end: string; into: string[] }[] = [];
-  let command: Command = { words: [], redirects: [], heredocs: [] };
+  const pending: { end: string; literal: boolean; into: Command }[] = [];
+  let command = emptyCommand();
   let word: string | null = null;
-  let target: "words" | "redirects" | "heredoc" = "words";
+  let literal = false; // в слове были кавычки или `\`
+  let target: "words" | "redirects" | "heredocs" | "delimiter" = "words";
   let quote = "";
 
   const add = (text: string) => (word = (word ?? "") + text);
   const endWord = () => {
     if (word === null) return;
-    if (target === "heredoc") pending.push({ end: word, into: command.heredocs });
+    if (target === "delimiter") pending.push({ end: word, literal, into: command });
     else command[target].push(word);
     word = null;
+    literal = false;
     target = "words";
   };
-  const endCommand = () => {
+  const endCommand = (op: string) => {
     endWord();
-    if (command.words.length || command.redirects.length) commands.push(command);
-    command = { words: [], redirects: [], heredocs: [] };
     target = "words";
+    if (!command.words.length && !command.redirects.length && !command.heredocs.length) return;
+    commands.push(Object.assign(command, { op }));
+    command = emptyCommand();
   };
 
   for (let i = 0; i < script.length; i++) {
@@ -62,16 +81,17 @@ function parse(script: string): Command[] {
       if (char === "'") quote = "";
       else add(char);
     } else if (char === "\\") {
+      literal = true;
       if (next !== "\n") add(next);
       i++;
     } else if (char === "$" && next === "(") {
       const end = closing(script, i + 2);
-      nested.push(script.slice(i + 2, end));
+      command.substitutions.push(script.slice(i + 2, end));
       add("$()");
       i = end;
     } else if (char === "`") {
       const end = script.indexOf("`", i + 1);
-      nested.push(script.slice(i + 1, end < 0 ? script.length : end));
+      command.substitutions.push(script.slice(i + 1, end < 0 ? script.length : end));
       add("$()");
       i = end < 0 ? script.length : end;
     } else if (quote === '"') {
@@ -79,6 +99,7 @@ function parse(script: string): Command[] {
       else add(char);
     } else if (char === "'" || char === '"') {
       quote = char;
+      literal = true;
       add("");
     } else if (char === " " || char === "\t") {
       endWord();
@@ -89,12 +110,13 @@ function parse(script: string): Command[] {
       if (word !== null && /^\d+$/.test(word)) word = null; // номер потока в `2>`
       endWord();
       const operator = /^(<<<|<<-?|&>>?|>>|>&|>\||<&|<>|>|<)/.exec(script.slice(i))?.[0] ?? char;
-      target = operator === "<<" || operator === "<<-" ? "heredoc" : "redirects";
+      if (operator === "<<<") target = "heredocs";
+      else target = operator === "<<" || operator === "<<-" ? "delimiter" : "redirects";
       i += operator.length - 1;
     } else if (char === "\n") {
       endWord();
       // Тела heredoc начинаются со следующей строки — это данные, а не команды.
-      for (const { end, into } of pending.splice(0)) {
+      for (const { end, literal: quoted, into } of pending.splice(0)) {
         const body: string[] = [];
         while (i < script.length) {
           const stop = script.indexOf("\n", i + 1);
@@ -103,15 +125,26 @@ function parse(script: string): Command[] {
           if (line.trim() === end) break;
           body.push(line);
         }
-        into.push(body.join("\n"));
+        into.heredocs.push(body.join("\n"));
+        if (!quoted) into.substitutions.push(...substitutionsIn(body.join("\n")));
       }
-      endCommand();
-    } else if (";|&()".includes(char)) {
-      endCommand();
+      endCommand(";");
+    } else if (char === "(") {
+      endCommand(char);
+      command.open++;
+    } else if (char === ")") {
+      endCommand(char);
+      const last = commands.at(-1);
+      if (command.open) command.open--;
+      else if (last) last.close++;
+    } else if (";|&".includes(char)) {
+      const double = char !== ";" && next === char;
+      endCommand(double ? char + char : char);
+      if (double || (char === "|" && next === "&")) i++;
     } else add(char);
   }
-  endCommand();
-  return [...commands, ...nested.flatMap(parse)];
+  endCommand("");
+  return commands;
 }
 
 // --- программа и аргументы
@@ -119,8 +152,10 @@ function parse(script: string): Command[] {
 const KEYWORDS = new Set(["{", "}", "!", "if", "then", "else", "elif", "do", "while", "until"]);
 /** Обёртки перед настоящей командой и их флаги со значением. */
 const WRAPPERS: Record<string, string[]> = {
-  sudo: ["-u", "-g", "-C", "-D"], env: ["-u", "-C"], nohup: [], time: [], command: [], exec: [], stdbuf: [],
-  nice: ["-n"], timeout: ["-s", "-k", "--signal", "--kill-after"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E"],
+  sudo: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "--user", "--group", "--chdir", "--host",
+    "--prompt", "--close-from", "--other-user", "--role", "--type"],
+  env: ["-u", "-C", "--unset", "--chdir"], nohup: [], time: [], command: [], exec: [], stdbuf: [],
+  nice: ["-n", "--adjustment"], timeout: ["-s", "-k", "--signal", "--kill-after"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E"],
   npx: ["-p", "--package"], bunx: [],
 };
 
@@ -148,7 +183,7 @@ function unwrap(words: string[]): [string, string[]] {
   for (;;) {
     const first = rest[0];
     if (first === undefined) return ["", []];
-    const name = posix.basename(first);
+    const name = posix.basename(first).replace(/(?<=.)@.*$/, ""); // `npx prisma@5`
     if (KEYWORDS.has(first) || /^\w+\+?=/.test(first)) rest = rest.slice(1);
     else if (Object.hasOwn(WRAPPERS, name)) {
       rest = skipFlags(rest.slice(1), WRAPPERS[name]!);
@@ -169,11 +204,52 @@ const PROTECTED = [
   /CLAUDE_CONFIG_DIR/,
 ];
 
+/** Те же места по сегментам — для сверки с glob; `null` — любой сегмент, `~` — домашняя папка. */
+const PROTECTED_SEGMENTS = [
+  ["opt", "deputy"], ["etc", "claude-code"],
+  ...[".claude", ".claude.json"].flatMap((name) => [["~", name], ["root", name], ["home", null, name]]),
+];
+/** Папки, чьё удаление задевает защищённое: корень, /opt и домашняя. */
+const ABOVE_OPT = /^\/(\*|opt(\/\*)?)?$/;
+const HOME_FOLDER = /^\/(~|root|home(\/[^/]+)?)(\/\.?\*)?$/;
+
+/** Слово-путь: `~` и `$HOME` — условная папка `/~`, `$PWD` — текущая. */
+function resolveTarget(dir: string, target: string): string {
+  const expanded = target.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, "/~").replace(/\$\{?PWD\}?/g, dir);
+  return posix.resolve(dir, expanded);
+}
+
+/** Может ли glob раскрыться в защищённый путь или в то, что внутри него. */
+function globHits(path: string, protectedPath: (string | null)[]): boolean {
+  const segments = path.split("/").filter(Boolean);
+  return protectedPath.every((name, i) => {
+    const segment = segments[i];
+    if (segment === undefined) return false;
+    if (name === null || segment === name) return true;
+    // Скрытое имя glob находит, только если начат с точки; голое `.*` — скорее регулярное выражение.
+    if (name.startsWith(".") && !(segment.startsWith(".") && /[\w-]/.test(segment))) return false;
+    return /[*?]/.test(segment) && globToRegExp(segment).test(name);
+  });
+}
+
 function isProtected(word: string, dir: string, root: string): boolean {
-  const path = posix.resolve(dir, word.slice(word.indexOf("=") + 1));
-  // Путь внутри проекта берётся от корня: сам проект может лежать внутри .claude/worktrees.
-  const local = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : path;
-  return PROTECTED.some((pattern) => pattern.test(word) || pattern.test(local));
+  return braces(word.slice(word.indexOf("=") + 1)).some((variant) => {
+    const path = resolveTarget(dir, variant);
+    // Путь внутри проекта берётся от корня: сам проект может лежать внутри .claude/worktrees.
+    const inside = path.startsWith(`${root}/`);
+    const local = inside ? path.slice(root.length + 1) : path;
+    const places = inside ? [[".claude"]] : PROTECTED_SEGMENTS;
+    return PROTECTED.some((pattern) => [word, variant, local].some((text) => pattern.test(text))) ||
+      places.some((place) => globHits(local, place));
+  });
+}
+
+/** `rm`, `mv`, `chmod`, `chown` над папкой, внутри которой лежит защищённое. */
+function hitsAbove(program: string, args: string[], dir: string): boolean {
+  if (!["rm", "mv", "chmod", "chown"].includes(program)) return false;
+  const paths = positional(args).flatMap(braces).map((target) => resolveTarget(dir, target));
+  const sources = program === "mv" ? paths.slice(0, -1) : paths; // перенос *в* домашнюю папку безопасен
+  return paths.some((path) => ABOVE_OPT.test(path)) || sources.some((path) => HOME_FOLDER.test(path));
 }
 
 // --- удаление
@@ -206,15 +282,35 @@ function hitsTracked(target: string, ctx: WatchContext): boolean {
 
 // --- таблица SPEC §6
 
-const NODE_FLAGS = ["--prefix", "-w", "--workspace", "--registry", "--omit", "--include", "--cache", "--tag",
-  "--filter", "-F", "-C", "--dir", "--cwd"];
+const NODE_FLAGS: Record<string, string[]> = {
+  npm: ["--prefix", "-C", "-w", "--workspace", "--registry", "--omit", "--include", "--cache", "--tag", "--loglevel",
+    "--userconfig", "--install-strategy", "--save-prefix", "--before", "--os", "--cpu", "--libc", "--script-shell",
+    "--fetch-retries", "--fetch-timeout", "--maxsockets"],
+  pnpm: ["--filter", "-F", "-C", "--dir", "--registry", "--loglevel", "--reporter", "--store-dir", "--config",
+    "--virtual-store-dir", "--modules-dir", "--lockfile-dir", "--network-concurrency", "--child-concurrency"],
+  yarn: ["--cwd", "--registry", "--cache-folder", "--modules-folder", "--network-timeout", "--network-concurrency",
+    "--mutex"],
+  bun: ["--cwd", "--registry", "--cache-dir", "--config", "--backend"],
+};
 const PIP_FLAGS = ["-r", "--requirement", "-c", "--constraint", "-e", "--editable", "-i", "--index-url",
-  "--extra-index-url", "-t", "--target", "-f", "--find-links", "--prefix", "--root", "--python"];
+  "--extra-index-url", "-t", "--target", "-f", "--find-links", "--prefix", "--root", "--python", "--progress-bar",
+  "--log", "--cache-dir", "--timeout", "--retries", "--proxy", "--trusted-host", "--cert", "--client-cert",
+  "--platform", "--python-version", "--abi", "--implementation", "--src", "--upgrade-strategy", "--no-binary",
+  "--only-binary", "--report", "--exists-action", "-d", "--dest", "-C", "--config-settings", "--global-option",
+  "--use-feature", "--use-deprecated", "--keyring-provider", "--root-user-action"];
 const GIT_FLAGS = ["-C", "-c", "--git-dir", "--work-tree", "--namespace"];
+const FLY_FLAGS = ["-a", "--app", "-c", "--config", "-t", "--access-token", "-r", "--region"];
+const DOCKER_FLAGS = ["-c", "--context", "-H", "--host", "--config", "-l", "--log-level"];
+const COMPOSE_FLAGS = ["-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory"];
+const APT_FLAGS = ["-o", "--option", "-c", "--config-file", "-t", "--target-release"];
+const MIGRATION_FLAGS = ["-c", "--config", "--knexfile", "--cwd", "--env", "--schema", "--name", "-n", "-x", "-d",
+  "--dataSource", "--url", "--database-url", "--database", "-database", "--source", "--path", "-path", "--dir",
+  "-dir", "--migrations-dir", "--workdir", "--project"];
 const NODE_DEPENDENCY: Record<string, string[]> = {
   npm: ["i", "install", "add", "uninstall", "remove", "rm", "un"],
   pnpm: ["i", "install", "add", "remove", "rm", "uninstall"],
   yarn: ["add", "remove"],
+  bun: ["i", "install", "add", "remove", "rm"],
 };
 /** Изменяющие команды миграций; чтение и статус сюда не входят. */
 const MIGRATIONS: Record<string, RegExp> = {
@@ -234,6 +330,8 @@ const MIGRATIONS: Record<string, RegExp> = {
   supabase: /^(db (push|reset)|migration (new|up|repair|squash))\b/,
   dbmate: /^(up|down|new|migrate|rollback|drop|create)\b/,
   goose: /\b(up|up-by-one|up-to|down|down-to|redo|reset|create)\b/,
+  "node-pg-migrate": /^(up|down|redo|create)\b/,
+  flask: /^db (upgrade|downgrade|migrate|revision|stamp|merge)\b/,
   migrate: /\b(up|down|force|drop|goto|create)\b/,
 };
 
@@ -241,17 +339,21 @@ function migration(program: string, args: string[]): Category | null {
   if (/^python[\d.]*$/.test(program)) [program = "", ...args] = [posix.basename(args[0] ?? ""), ...args.slice(1)];
   if (args.some((arg) => ["--plan", "--check", "--dry-run", "--help", "-h"].includes(arg))) return null;
   const pattern = Object.hasOwn(MIGRATIONS, program) ? MIGRATIONS[program]! : null;
-  return pattern?.test(positional(args).join(" ")) ? "schema" : null;
+  return pattern?.test(positional(args, MIGRATION_FLAGS).join(" ")) ? "schema" : null;
 }
 
-/** npm, pnpm, yarn: зависимости, публикация, скрипты миграций и запуск бинарей. */
+/** npm, pnpm, yarn, bun: зависимости, публикация, скрипты миграций и запуск бинарей. */
 function nodeManager(program: string, args: string[]): Category | null {
-  const [sub = "", ...rest] = positional(args, NODE_FLAGS);
+  const flags = NODE_FLAGS[program]!;
+  // `--fund false`: значение булева флага — не имя пакета.
+  const [sub = "", ...rest] = positional(args, flags).filter((arg) => arg !== "true" && arg !== "false");
   const after = args.slice(args.indexOf(sub) + 1);
   if (sub === "publish") return "irreversible";
+  if (program === "yarn" && sub === "global") return nodeManager(program, after);
+  if (program === "yarn" && sub === "workspace") return nodeManager(program, after.slice(1));
   // Локальный путь (`.`, `./pkg`) — не имя пакета.
   if (NODE_DEPENDENCY[program]!.includes(sub)) return rest.some((name) => !/^[./]/.test(name)) ? "dependency" : null;
-  if (sub === "exec" || sub === "dlx") return inspect(skipFlags(after, []));
+  if (sub === "exec" || sub === "dlx" || sub === "x") return inspect(skipFlags(after, []));
   if (sub === "run" || sub === "run-script") return scriptName(rest[0] ?? "");
   // `pnpm prisma …`, `yarn db:migrate` — бинарь или скрипт без `run`.
   return program === "npm" ? null : (scriptName(sub) ?? inspect([sub, ...after]));
@@ -268,10 +370,24 @@ function git(args: string[]): Category | null {
   return sub === "clean" ? "delete" : null;
 }
 
+function docker(args: string[]): Category | null {
+  const [first, second] = positional(args, DOCKER_FLAGS);
+  if (first === "compose") return compose(args.slice(args.indexOf(first) + 1));
+  const sub = first === "container" || first === "image" ? second : first;
+  if (sub === "push") return "irreversible";
+  return sub === "run" ? "service" : null;
+}
+
+function compose(args: string[]): Category | null {
+  const [sub] = positional(args, COMPOSE_FLAGS);
+  if (sub === "push") return "irreversible";
+  return sub === "run" ? "service" : null;
+}
+
 /** Категория по самой команде, без учёта путей. */
 function inspect(words: string[]): Category | null {
   const [program, args] = unwrap(words);
-  const [first, second] = positional(args);
+  const [first] = positional(args);
   switch (program) {
     case "git":
       return git(args);
@@ -282,26 +398,37 @@ function inspect(words: string[]): Category | null {
     case "npm":
     case "pnpm":
     case "yarn":
+    case "bun":
       return nodeManager(program, args);
     case "fly":
     case "flyctl":
+      return positional(args, FLY_FLAGS)[0] === "deploy" ? "irreversible" : null;
+    case "vercel":
+      return first === "deploy" || args.includes("--prod") ? "irreversible" : null;
+    case "netlify":
       return first === "deploy" ? "irreversible" : null;
     case "docker":
-      if (first === "push") return "irreversible";
-      return first === "run" || (first === "container" && second === "run") ? "service" : null;
+      return docker(args);
+    case "docker-compose":
+      return compose(args);
     case "apt":
     case "apt-get":
-      return first === "install" ? "service" : null;
-    case "cargo":
-      if (first === "publish") return "irreversible";
-      return first === "add" || first === "remove" ? "dependency" : null;
+      return positional(args, APT_FLAGS)[0] === "install" ? "service" : null;
+    case "cargo": {
+      const [sub] = positional(args.filter((arg) => !arg.startsWith("+"))); // `+nightly` — выбор тулчейна
+      if (sub === "publish") return "irreversible";
+      return sub === "add" || sub === "remove" ? "dependency" : null;
+    }
     case "pip":
     case "pip3": {
       const [sub, ...names] = positional(args, PIP_FLAGS);
       return sub === "install" && names.some((name) => !/^[./]/.test(name)) ? "dependency" : null;
     }
     case "uv":
-      return first === "pip" ? inspect(["pip", ...args.slice(args.indexOf("pip") + 1)]) : null;
+      if (first === "pip") return inspect(["pip", ...args.slice(args.indexOf("pip") + 1)]);
+      return first === "add" || first === "remove" ? "dependency" : null;
+    case "poetry":
+      return first === "add" || first === "remove" ? "dependency" : null;
     case "twine":
       return first === "upload" ? "irreversible" : null;
     case "claude": // `claude config set`, `claude mcp add` меняют настройки
@@ -327,30 +454,74 @@ function removed(program: string, args: string[], dir: string): string[] {
   return positional(rest).map((target) => resolveTarget(base, target));
 }
 
-function resolveTarget(dir: string, target: string): string {
-  return posix.resolve(dir, target.replace(/\$\{?PWD\}?/g, dir));
+/** `find … -delete` и `find … -exec rm`: задевает ли найденное файлы под git. */
+function findRemoves(args: string[], dir: string, ctx: WatchContext): boolean {
+  const deletes = args.includes("-delete") ||
+    args.some((arg, i) => /^-(exec|execdir)$/.test(arg) && posix.basename(args[i + 1] ?? "") === "rm");
+  if (!deletes) return false;
+  const first = args.findIndex((arg) => /^[-(!]/.test(arg));
+  const starts = first === 0 ? ["."] : args.slice(0, first);
+  // Имя сужает поиск; с отрицанием и `-o` берётся всё дерево.
+  const simple = !args.some((arg) => ["!", "-not", "-o"].includes(arg));
+  const name = simple && args.includes("-name") ? globToRegExp(args[args.indexOf("-name") + 1] ?? "*") : null;
+  const tracked = new Set([...ctx.tracked].filter((file) => !name || name.test(posix.basename(file))));
+  return starts.some((start) => hitsTracked(resolveTarget(dir, start), { ...ctx, tracked }));
+}
+
+/** Куда перейдёт `cd`; цель, которую не вычислить, — осторожно считаем корнем проекта. */
+function changeDir(args: string[], dir: string, root: string): string {
+  if (args.includes("-")) return root;
+  const target = positional(args)[0] ?? "~";
+  return /\$(?!\{?(HOME|PWD)\b)/.test(target) ? root : resolveTarget(dir, target);
+}
+
+/** Текст, который уходит оболочке на выполнение: `-c`, heredoc, here-string или `echo … |`. */
+function shellInput(args: string[], heredocs: string[], piped: Command | undefined): string[] {
+  const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
+  if (flag >= 0) return [args[flag + 1] ?? ""];
+  if (!piped) return heredocs;
+  const [program, text] = unwrap(piped.words);
+  return program === "echo" || program === "printf" ? [...heredocs, positional(text).join(" ")] : heredocs;
 }
 
 function classifyScript(script: string, ctx: WatchContext, start: string): Category | null {
   const found: (Category | null)[] = [];
   let dir = start;
-  for (const { words, redirects, heredocs } of parse(script)) {
+  let list = start; // папка в начале списка `a && b`: в неё вернёт `&`
+  const subshells: [string, string][] = [];
+  const groups: [string, string][] = [];
+  let previous: Command | undefined;
+  for (const command of parse(script)) {
+    const { words, redirects, heredocs, substitutions, open, close, op } = command;
+    for (let i = 0; i < open; i++) subshells.push([dir, list]);
+    if (open) list = dir;
+    const piped = previous?.op === "|" ? previous : undefined;
     const [program, args] = unwrap(words);
+    for (const inner of substitutions) found.push(classifyScript(inner, ctx, dir));
     if ([...words, ...redirects].some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
-    // Удаление или перенос папки над /opt/deputy задевает и его.
-    if (["rm", "mv", "chmod", "chown"].includes(program) &&
-        args.some((arg) => /^\/(opt(\/\*?)?|\*)?$/.test(posix.resolve(dir, arg)))) found.push("irreversible");
-    if (removed(program, args, dir).some((target) => hitsTracked(target, ctx))) found.push("delete");
+    if (hitsAbove(program, args, dir)) found.push("irreversible");
+    const targets = removed(program, args, dir);
+    if (targets.some((target) => hitsTracked(target, ctx))) found.push("delete");
+    if (program === "find" && findRemoves(args, dir, ctx)) found.push("delete");
     found.push(inspect(words));
 
     if (/^(ba|z|da)?sh$/.test(program)) {
-      const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
-      for (const inner of flag < 0 ? heredocs : [args[flag + 1] ?? ""]) found.push(classifyScript(inner, ctx, dir));
+      for (const inner of shellInput(args, heredocs, piped)) found.push(classifyScript(inner, ctx, dir));
     } else if (program === "eval") found.push(classifyScript(args.join(" "), ctx, dir));
     else if (/^(python[\d.]*|node|ruby|perl)$/.test(program) &&
         heredocs.some((body) => PROTECTED.some((pattern) => pattern.test(body)))) found.push("irreversible");
 
-    if (program === "cd") dir = posix.resolve(dir, positional(args)[0] ?? ".");
+    // Группа `{ … }` и часть конвейера в фоне или в конвейере папку наружу не меняют.
+    if (words[0] === "{") groups.push([dir, list]);
+    if (program === "cd" && op !== "|" && !piped) dir = changeDir(args, dir, ctx.cwd);
+    if (words[0] === "}") {
+      const before = groups.pop();
+      if (before && (op === "|" || op === "&")) [dir, list] = before;
+    }
+    if (op === "&") dir = list;
+    for (let i = 0; i < close; i++) [dir, list] = subshells.pop() ?? [dir, list];
+    if (op === ";" || op === "&") list = dir;
+    previous = command;
   }
   return strictest(found);
 }
