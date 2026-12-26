@@ -54,11 +54,13 @@ function parseArgs(args: string[]): Include[] {
   return includes;
 }
 
-/** Claude Code называет папку сессий по пути проекта: всё, кроме букв и цифр, — дефис. */
-function sessionsDir(project: string, home: string): string {
+function projectPath(project: string, home: string): string {
   const path = project.replace(/^~(?=\/|$)/, home);
-  return (path.startsWith("/") ? resolve(path) : path).replace(/[^A-Za-z0-9]/g, "-");
+  return path.startsWith("/") ? resolve(path) : path;
 }
+
+/** Claude Code называет папку сессий по пути проекта: всё, кроме букв и цифр, — дефис. */
+const sessionsDir = (path: string): string => path.replace(/[^A-Za-z0-9]/g, "-");
 
 /** Файлы сессий проекта; null — папки нет. Чужие папки не открываются, ссылки не проходятся. */
 async function sessionFiles(dir: string, files: Files): Promise<string[] | null> {
@@ -92,6 +94,7 @@ type Block = z.infer<typeof Block>;
 const Line = z.object({
   type: z.string(),
   sessionId: z.string().optional(),
+  cwd: z.string().optional(),
   timestamp: z.string().optional(),
   isSidechain: z.boolean().optional(), // переписка субагента: там пишет не владелец
   isMeta: z.boolean().optional(),
@@ -174,8 +177,14 @@ type Rejection = { source: string; date: string; tool: string; input: string };
  */
 type Calls = { seen: Set<string>; unresolved: Map<string, { report: ProjectReport; reason: string }> };
 
-/** Фрагменты одного файла. */
-function parseSession(text: string, file: string, projectType: string, known: Calls, report: ProjectReport): Fragment[] {
+/** Фрагменты одного файла. project — полный путь проекта из --include. */
+function parseSession(
+  text: string,
+  file: string,
+  { project, projectType }: Include,
+  known: Calls,
+  report: ProjectReport,
+): Fragment[] {
   const found: Fragment[] = [];
   const calls = new Map<string, Block>();
   let waiting: (Rejection & { id: string })[] = []; // отказы, после которых владелец ещё ничего не написал
@@ -203,6 +212,12 @@ function parseSession(text: string, file: string, projectType: string, known: Ca
       continue;
     }
     if (line.isSidechain) continue;
+    // Одна папка сессий бывает у разных проектов (/w/shop/old и /w/shop-old), поэтому верим только cwd записи.
+    if (line.message && line.cwd !== project && !line.cwd?.startsWith(join(project, "/"))) {
+      drop(); // что было в пропущенной записи, неизвестно: следующее сообщение уже не про отказ
+      skip(line.cwd ? "запись другого проекта" : "запись без cwd");
+      continue;
+    }
 
     const message = ownerText(line);
     if (message) {
@@ -258,11 +273,13 @@ export async function readSessions(
   for (const { project, projectType } of parseArgs(args)) {
     const report: ProjectReport = { project, files: 0, answers: 0, rejections: 0, skipped: {} };
     reports.push(report);
-    const paths = await sessionFiles(join(home, ".claude", "projects", sessionsDir(project, home)), files);
+    const path = projectPath(project, home);
+    const paths = await sessionFiles(join(home, ".claude", "projects", sessionsDir(path)), files);
     if (!paths) report.skipped["папка проекта не найдена"] = 1;
-    for (const path of paths ?? []) {
+    for (const file of paths ?? []) {
       report.files++;
-      fragments.push(...parseSession(await files.readFile(path), path, projectType, known, report));
+      const text = await files.readFile(file);
+      fragments.push(...parseSession(text, file, { project: path, projectType }, known, report));
     }
   }
   for (const [id, { report, reason }] of known.unresolved) if (!known.seen.has(id)) count(report, reason);

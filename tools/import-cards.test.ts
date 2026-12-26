@@ -10,7 +10,7 @@ const REJECTED = "The user doesn't want to proceed with this tool use. The tool 
 
 // Все записи выдуманы; формат — SPEC §9.
 const entry = (type: string, content: unknown, extra: object = {}) => ({
-  type, sessionId: "s1", timestamp: "2026-12-20T10:00:00Z", message: { content }, ...extra,
+  type, sessionId: "s1", cwd: "/w/shop", timestamp: "2026-12-20T10:00:00Z", message: { content }, ...extra,
 });
 const use = (id: string, name: string, input: unknown) => entry("assistant", [{ type: "tool_use", id, name, input }]);
 const result = (id: string, content: string, extra: object = {}, isError = false) =>
@@ -72,6 +72,36 @@ test("открыты только папки из --include, вложенные 
   assert.deepEqual(calls.filter((path) => !allowed.some((dir) => path === dir || path.startsWith(dir + "/"))), []);
   assert.equal(reports[0]!.files, 2);
   assert.deepEqual(reports[1]!.skipped, { "папка проекта не найдена": 1 });
+});
+
+test("проекты с одной папкой сессий: читаются только записи своего cwd", async () => {
+  const refused = (id: string, cwd: string | undefined) =>
+    [use(id, "Bash", {}), refusal(id), say(`нет, ${id}`)].map((line) => ({ ...line, cwd }));
+  const root = await home({
+    "-w-shop-old/a.jsonl": refused("t1", "/w/shop-old"),
+    "-w-shop-old/b.jsonl": refused("t2", "/w/shop/old"),
+    "-w-shop-old/c.jsonl": refused("t3", "/w/shop-old/src"),
+    "-w-shop-old/d.jsonl": refused("t4", undefined),
+  });
+  for (const [project, whys] of [["/w/shop-old/", ["нет, t1", "нет, t3"]], ["/w/shop/old", ["нет, t2"]]] as const) {
+    const { fragments, reports } = await readSessions(["--include", `${project}=хакатон`], root);
+    assert.deepEqual(fragments.map((f) => f.why), whys);
+    assert.deepEqual(reports[0]!.skipped, {
+      "запись другого проекта": 12 - 3 * whys.length - 3,
+      "запись без cwd": 3,
+    });
+  }
+});
+
+test("чужая запись между отказом и сообщением владельца: отказ не засчитан", async () => {
+  const { fragments, reports } = await run([
+    use("t1", "Bash", {}),
+    refusal("t1"),
+    { ...say("это в другом проекте"), cwd: "/w-shop" },
+    say("это уже не про отказ"),
+  ]);
+  assert.deepEqual(fragments, []);
+  assert.deepEqual(reports[0]!.skipped, { "запись другого проекта": 1, "отказ без сообщения владельца": 1 });
 });
 
 test("ответ на вопрос: выбор и отвергнутое из toolUseResult, у каждого вопроса свой source", async () => {
