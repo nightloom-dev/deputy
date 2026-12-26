@@ -342,6 +342,11 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "find ~ | while read f; do l=\"$l $f\"; done; rm $l",
     "mapfile -td '' a < <(find src ~ -print0); rm \"${a[@]}\"", "readarray -td '' a < <(find ~ -print0); rm \"${a[@]}\"",
   ]);
+  expect("найденное над защищённым пишут в элемент массива, и другой элемент его не стирает", "irreversible", [
+    "a[0]=$(find ~); rm ${a[0]}", "export a[0]=$(find ~); rm ${a[0]}", "a[$i]+=$(find ~); rm ${a[@]}",
+    "a[0]=$(find ~); a[1]=x; rm ${a[@]}", "x=$(find ~); a[0]=$x; rm ${a[0]}",
+  ]);
+  expect("присваивание элементу перед командой не прячет её", "delete", ["a[0]=1 rm README.md"]);
   expect("найденное над защищённым пишут printf -v или сохраняет дозапись mapfile -O", "irreversible", [
     "printf -v f %s \"$(find ~)\"; rm $f", "mapfile -t a < <(find ~); mapfile -t -O 9 a < /dev/null; rm ${a[@]}",
   ]);

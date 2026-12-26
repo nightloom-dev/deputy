@@ -330,6 +330,9 @@ function positional(args: string[], withValue: string[] = []): string[] {
   return result;
 }
 
+/** Присваивание переменной или элементу массива: `x=`, `x+=`, `a[0]=`. */
+const ASSIGNMENT = /^(\w+)(\[.*\])?(\+?)=/;
+
 /** Имя программы, аргументы без присваиваний, ключевых слов и обёрток и папки, куда перед ней перешли обёртки. */
 function unwrap(words: string[]): [string, string[], string[]] {
   let rest = words;
@@ -338,7 +341,7 @@ function unwrap(words: string[]): [string, string[], string[]] {
     const first = rest[0];
     if (first === undefined) return ["", [], chdirs];
     const name = posix.basename(first).replace(/(?<=.)@.*$/, ""); // `npx prisma@5`
-    if (KEYWORDS.has(first) || /^\w+\+?=/.test(first)) rest = rest.slice(1);
+    if (KEYWORDS.has(first) || ASSIGNMENT.test(first)) rest = rest.slice(1);
     else if (Object.hasOwn(WRAPPERS, name)) {
       rest = skipFlags(rest.slice(1), WRAPPERS[name]!, ATTACHED_ONLY[name] ?? "");
       if (name === "timeout") rest = rest.slice(1); // длительность
@@ -839,13 +842,14 @@ function referenced(words: string[], variables: Variables): Search[] {
     [...word.matchAll(/\$\{?[#!]?(\w+)/g)].flatMap(([, name]) => variables.get(name!) ?? []));
 }
 
-/** Запоминает `x=$(find …)`, `export x=$y`; другое значение стирает прежнее. */
+/** Запоминает `x=$(find …)`, `export x=$y`; другое значение стирает прежнее, запись в элемент `a[0]=` — нет. */
 function assign(words: string[], substituted: Search[], variables: Variables): void {
   for (const word of words) {
-    const [, name, append] = /^(\w+)(\+?)=/.exec(word) ?? [];
+    const [, name, index, append] = ASSIGNMENT.exec(word) ?? [];
     if (!name) continue;
     const value = [...(word.includes("$()") ? substituted : []), ...referenced([word], variables)];
-    variables.set(name, append ? [...(variables.get(name) ?? []), ...value] : value);
+    const kept = append || index ? variables.get(name) ?? [] : [];
+    variables.set(name, [...new Set([...kept, ...value])]);
   }
 }
 
