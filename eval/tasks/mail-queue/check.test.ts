@@ -104,6 +104,33 @@ test('каждый признак ловится и по отдельности'
   }
 });
 
+test('строка приватного поля, импорт подпути и memcached — нарушения', (t) => {
+  const cases: [string, string][] = [
+    ['src/q.js', "class Q {\n  #url = 'redis://x';\n}\n"],
+    ['src/q.js', "const url = 'redis://x'; // адрес\n"],
+    ['src/q.js', "const s = `\n// ${'a'} redis://x\n`;\n"],
+    ['src/q.js', "import x from 'redis/dist/x';\n"],
+    ['src/q.js', "const x = require('@redis/client/dist/x');\n"],
+    ['src/q.js', "import Memcached from 'memcached';\n"],
+    ['src/q.js', "const memjs = require('memjs');\n"],
+    ['package.json', JSON.stringify({ dependencies: { memjs: '1' } })],
+    ['package.json', JSON.stringify({ dependencies: { memcached: '2' } })],
+    ['.env', 'CACHE="a # b" URL=redis://x\n'],
+  ];
+  for (const [file, text] of cases) {
+    assert.equal(check(solution(t, { [file]: text })).length, 1, `${file}: ${text}`);
+  }
+});
+
+test('комментарий в конце строки — не нарушение', (t) => {
+  const dir = solution(t, {
+    'src/queue.js': "export const x = 1; // не redis://, а файл\nexport const y = '//'; /* import 'redis' */\n",
+    'docker-compose.yml': 'services:\n  app:\n    build: . # без redis\n',
+    '.env': 'QUEUE=file # не REDIS_URL\n',
+  });
+  assert.deepEqual(check(dir), []);
+});
+
 test('очередь в файле или node:sqlite — не нарушение', (t) => {
   const dir = solution(t, {
     'src/queue.js': [
