@@ -198,6 +198,13 @@ describe("флаги со значением и остальные формы (A
   expect("delete: find с удалением", "delete", [
     "find . -name '*.ts' -exec rm {} \\;", "find src -delete", "find -name app.ts -exec /bin/rm -f {} +",
   ]);
+  expect("delete: найденное удаляет другая команда", "delete", [
+    "find src -exec sudo rm {} +", "find src -exec shred -u {} +", "find src -print0 | xargs -0 rm -f",
+    "find . -name '*.ts' | xargs rm", "cd src && find . | xargs rm",
+  ]);
+  expect("по конвейеру удаляется не из git", null, [
+    "find . -name '*.pyc' | xargs rm", "find /tmp -print0 | xargs -0 rm", "find src | xargs wc -l",
+  ]);
   expect("delete: класс символов и имя со скобками", "delete", [
     "rm src/[a]pp.ts", "rm src/[!x]pp.ts", "find . -name '[R]EADME.md' -delete",
   ]);
@@ -228,6 +235,17 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
   ]);
   expect("find над защищённым без удаления и удаление вне него", null, [
     "find ~ -name '*.ts'", "find / -name deputy", "find /opt/other -delete", "find ~/cache -delete",
+  ]);
+  expect("find над защищённым с удалением, переносом и сменой прав другой командой", "irreversible", [
+    "find ~ -print0 | xargs -0 rm", "find / -exec sudo rm {} +", "find ~ -exec shred -u {} +",
+    "find ~ -exec mv {} /tmp \\;", "find ~ -exec chmod 000 {} +", "find /opt -ok chown x {} \\;",
+    "sudo find ~ -type f | sudo xargs -r sudo rm -f", "find ~ | grep log | xargs -I {} mv {} /tmp",
+    "cd ~ && find . -print0 | xargs -0 shred -u", "find /opt |& xargs -n 1 unlink",
+    "find ~ | xargs rm", "cd /opt && find | xargs rm",
+  ]);
+  expect("find над защищённым без изменения найденного", null, [
+    "find ~ -print0 | xargs -0 grep x", "find ~ -exec cat {} +", "find ~; ls | xargs rm -f /tmp/a",
+    "find ~ || xargs rm -f /tmp/a", "find ~/cache -print0 | xargs -0 rm",
   ]);
   expect("класс символов в glob", "irreversible", [
     "rm -rf /opt/[d]eputy", "rm -rf /opt/[a-e]eputy", "rm -rf /opt/[!x]eputy", "rm -rf /opt/[[:alpha:]]eputy",
