@@ -539,4 +539,14 @@ describe("uv --directory и poetry -C перед run: пути считаютс�
     "uv --directory /opt run rm -rf deputy", "poetry -C /opt run touch deputy/x", "uv --directory .. run rm -rf ..",
     "cd /opt && uv --directory /tmp run cat a > deputy/x",
   ]);
+  expect("delete: папка задана после run", "delete", [
+    "uv run --directory src rm app.ts", "uv run --directory=src rm app.ts", "poetry run -C src rm app.ts",
+    "poetry run -Csrc rm app.ts", "poetry run --directory=src rm app.ts", "uv run --with x --directory src rm app.ts",
+    "uv --directory docs run --directory src rm app.ts", "uv run --directory src -- rm app.ts",
+  ]);
+  expect("после run: вне папки и флаги самой команды", null, [
+    "uv run --directory /tmp rm README.md", "poetry run -C src rm README.md", "uv run -C src rm app.ts",
+    "uv run ls --directory src; rm app.ts",
+  ]);
+  expect("irreversible: папка после run над защищённым", "irreversible", ["uv run --directory /opt rm -rf deputy"]);
 });
