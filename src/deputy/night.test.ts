@@ -89,6 +89,13 @@ function stand(events: RunnerEvent[] = recorded, patch: Partial<NightDeps> = {})
   return { db, night, steps, requests, later };
 }
 
+/** Двигает часы ночи вместе с подставными таймерами и даёт отработать промисам. */
+const elapser = (later: (ms: number) => void) => async (ms: number) => {
+  later(ms);
+  mock.timers.tick(ms);
+  await new Promise(setImmediate);
+};
+
 test("AC-2: записанная ночь проходит без вмешательства, порядок шагов соблюдён", async () => {
   const { db, night, steps } = stand();
   assert.equal(await night.start(task), "run-night-1");
@@ -733,11 +740,7 @@ test("AC-26: время вышло посреди хода — POST /stop, пр�
     }),
   });
   await stood.night.start(task);
-  const elapse = async (ms: number) => {
-    stood.later(ms);
-    mock.timers.tick(ms);
-    await new Promise(setImmediate);
-  };
+  const elapse = elapser(stood.later);
   await elapse(hours - 1);
   await elapse(1);
   assert.equal(stops, 0);
@@ -785,11 +788,7 @@ for (const lost of [0, 1]) {
       }),
     });
     await stood.night.start(task);
-    const elapse = async (ms: number) => {
-      stood.later(ms);
-      mock.timers.tick(ms);
-      await new Promise(setImmediate);
-    };
+    const elapse = elapser(stood.later);
     await elapse(0);
     await elapse(limits.maxHours * 3_600_000);
     await elapse(30_000);
@@ -872,11 +871,7 @@ for (const counting of [false, true]) {
     if (counting) crashed(stood);
     else db.createRun({ id: "run-night-1", sprite: "work", task: task.task, rules, limits });
     await stood.night.recover();
-    const elapse = async (ms: number) => {
-      stood.later(ms);
-      mock.timers.tick(ms);
-      await new Promise(setImmediate);
-    };
+    const elapse = elapser(stood.later);
     await elapse(0); // recover только начал ночь: даём завести часы
     await elapse(limits.maxHours * 3_600_000);
     assert.equal(db.getRun("run-night-1")?.status, "running");
