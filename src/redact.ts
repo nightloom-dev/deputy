@@ -64,6 +64,9 @@ const PAIR = new RegExp(
     String.raw`(\\{1,15})(["'${TICK}])(?=((?:\7\7\\\\|\7\7\\\8|\\\7\8|(?!\7\8)[^\n])+))(?:\9(?=\7\8)|${VALUE_AHEAD}\9)`,
     '|',
     `((?:${BARE_CHAR})+(?:${BARE_SLASH})*|(?:${BARE_SLASH})+)`,
+    '|',
+    // Удвоенные и утроенные кавычки: `""x`, `"""x"""`. После двух пробел, знак или вызов метода — это пустая строка в коде.
+    String.raw`((["'])\12(?:\12(?!\12)|(?![\s"'${TICK})\]},;:+&>]|<\/|\/>|\.\w+\(|\\[nrt"'${TICK}])))((?:\\.|(?!\12)[^\\\r\n])+\\?)`,
     ')',
   ].join(''),
   'g',
@@ -106,18 +109,17 @@ function isCode(value: string, bare: string, spaced: boolean, next: string, rest
 }
 
 function redactPair(match: string, ...groups: (string | number | undefined)[]): string {
-  const [name, sign, quote, quoted, openQuote, tail, slashes, escapedQuote, escaped, bare = ''] = groups as (
-    | string
-    | undefined
-  )[];
-  const inQuotes = quoted ?? tail ?? escaped;
+  const [name, sign, quote, quoted, openQuote, tail, slashes, escapedQuote, escaped, bare = '', quotes, , inRun] =
+    groups as (string | undefined)[];
+  const inQuotes = quoted ?? tail ?? escaped ?? inRun;
   if (inQuotes !== undefined) {
     if (QUOTED_REF.test(inQuotes)) return match;
-    return `${name}${sign}${quote ?? openQuote ?? `${slashes}${escapedQuote}`}${SECRET}`;
+    return `${name}${sign}${quote ?? openQuote ?? quotes ?? `${slashes}${escapedQuote}`}${SECRET}`;
   }
   const [offset, text] = groups.slice(-2) as [number, string];
   const value = trimTail(bare);
-  if (!/^[ \t]*=[ \t]*$/.test(sign!) || !value) return match;
+  // Значение из одних `=` — хвост `==` перед пустой строкой: `password == ""`.
+  if (!/^[ \t]*=[ \t]*$/.test(sign!) || !value || /^=+$/.test(value)) return match;
   const end = offset + match.length;
   if (isCode(value, bare, sign !== '=', text.charAt(end), text.slice(end - bare.length))) return match;
   // `token = userToken` — присваивание переменной; `password = hunter2` — значение.
