@@ -477,6 +477,14 @@ function crashed(stood: ReturnType<typeof flaky>, result?: Parameters<NightDeps[
   if (result) db.recordResult("d1", result);
 }
 
+/** Упал после записи итога: дошёл ли resume, по базе не видно. */
+async function recoverDecided(stood: ReturnType<typeof flaky>) {
+  crashed(stood, { verdict: { kind: "allow", reason: "да" } });
+  stood.db.setDecisionStatus("d1", "decided");
+  await stood.night.recover();
+  await stood.night.settled();
+}
+
 test("AC-22: после перезапуска решение pending решается заново и ночь продолжается", async () => {
   const stood = flaky([{ events: done }]);
   crashed(stood);
@@ -504,10 +512,7 @@ test("AC-22: записанный чекпоинт и итог не повтор
 
 test("AC-22: итог есть, а resume не дошёл — runner ждёт, отправляем снова", async () => {
   const stood = flaky([{ events: done }], [{ status: "deferred", lastSeq: 3 }]);
-  crashed(stood, { verdict: { kind: "allow", reason: "да" } });
-  stood.db.setDecisionStatus("d1", "decided");
-  await stood.night.recover();
-  await stood.night.settled();
+  await recoverDecided(stood);
 
   assert.deepEqual(stood.resumes(), ["toolu_night_1"]);
   assert.deepEqual(stood.result(), ["done", null]);
@@ -515,10 +520,7 @@ test("AC-22: итог есть, а resume не дошёл — runner ждёт, �
 
 test("AC-22: resume дошёл — после перезапуска только дочитываем; runner молчит — ждём его", async () => {
   const stood = flaky([{ events: done }], [new Error("work просыпается"), { lastSeq: 9 }]);
-  crashed(stood, { verdict: { kind: "allow", reason: "да" } });
-  stood.db.setDecisionStatus("d1", "decided");
-  await stood.night.recover();
-  await stood.night.settled();
+  await recoverDecided(stood);
 
   assert.deepEqual(stood.sent, []);
   assert.deepEqual(stood.afters, [3]);
