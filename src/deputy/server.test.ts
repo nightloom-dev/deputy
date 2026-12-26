@@ -124,3 +124,56 @@ test("чужой текст на страницах экранируется", a
     assert.match(body, /&lt;script&gt;alert\(&quot;1&quot;\)&lt;\/script&gt;/, path);
   }
 });
+
+const addDecision = (db: ReturnType<typeof openDb>, id: string) =>
+  db.createDecision({ id, runId: "r1", category: "dependency", tool: "Bash", input: { command: `echo ${id}` } });
+
+test("«Согласен» отмечает решение один раз и убирает кнопку", async (t) => {
+  const { db, admin } = await start(t);
+  addRun(db, "r1", "задача");
+  addDecision(db, "d1");
+  db.recordResult("d1", { verdict: { kind: "allow", reason: "делай" } });
+  db.setDecisionStatus("d1", "decided");
+  const url = `${admin}/decisions/d1/agree`;
+
+  assert.equal((await post(url, "cross-site")).status, 403);
+  assert.equal(db.getDecision("d1")?.ownerVerdict, null);
+  for (let press = 0; press < 2; press++) {
+    const res = await post(url, "same-origin");
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get("location"), "/runs/r1#d-d1");
+  }
+  assert.equal(db.getDecision("d1")?.ownerVerdict, "agree");
+  const body = await (await fetch(`${admin}/runs/r1`)).text();
+  assert.match(body, /Вы согласились/);
+  assert.doesNotMatch(body, /<button/);
+});
+
+test("«Согласен»: решения без ответа или несуществующего не отметить", async (t) => {
+  const { db, admin } = await start(t);
+  addRun(db, "r1", "задача");
+  addDecision(db, "d1");
+  assert.equal((await post(`${admin}/decisions/d1/agree`, "same-origin")).status, 409);
+  assert.equal((await post(`${admin}/decisions/d9/agree`, "same-origin")).status, 404);
+  assert.equal(db.getDecision("d1")?.ownerVerdict, null);
+});
+
+test("отчёт: причина остановки словами, нерешённое и дорогое без основания — в «Проверь первым»", async (t) => {
+  const { db, admin } = await start(t);
+  addRun(db, "r1", "задача");
+  for (const [id, needsOwner] of [["d1", false], ["d2", true]] as const) {
+    addDecision(db, id);
+    db.recordResult(id, { verdict: { kind: "allow", reason: "делай" }, needsOwner });
+    db.setDecisionStatus(id, "decided");
+  }
+  addDecision(db, "d3");
+  db.updateRun("r1", { status: "stopped", stopReason: "budget" });
+
+  const body = await (await fetch(`${admin}/`)).text();
+  assert.match(body, /Ночь остановлена\. Причина остановки: кончился бюджет/);
+  const at = (mark: string) => body.indexOf(mark);
+  const order = ["Проверь первым", "echo d2", "echo d3", "Остальные решения", "echo d1"].map(at);
+  assert.deepEqual(order, order.toSorted((a, b) => a - b));
+  assert.ok(order[0]! > 0);
+  assert.match(body, /\[без ответа\]/);
+});
