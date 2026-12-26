@@ -627,7 +627,7 @@ test("POST /runs: запуск доходит до night.start; пока ноч�
       return id;
     },
   };
-  const { admin: server, http } = listen({ db, night: fakeNight }, { admin: 0, http: 0 });
+  const { admin: server, http } = listen({ db, night: fakeNight, decide: async () => allowed("да") }, { admin: 0, http: 0 });
   t.after(() => {
     server.close();
     http.close();
