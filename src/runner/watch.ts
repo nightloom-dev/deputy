@@ -684,15 +684,31 @@ function assign(words: string[], substituted: Search[], variables: Variables): v
   }
 }
 
+/** Имена у `read` и `mapfile`: в связке (`-td ''`, `-rn100`) значение берёт первый такой флаг — остаток или слово следом. */
+function variableNames(args: string[], withValue: string): string[] {
+  const names: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (!arg.startsWith("-")) {
+      names.push(arg);
+      continue;
+    }
+    const at = [...arg].findIndex((letter, j) => j > 0 && withValue.includes(letter));
+    if (at < 0) continue;
+    const attached = arg.slice(at + 1);
+    // Значение `-a` — само имя массива: слово следом остаётся в списке имён.
+    if (arg[at] === "a") names.push(...(attached ? [attached] : []));
+    else if (!attached) i++;
+  }
+  return names;
+}
+
 /** Переменные, которые команда заполняет из списка или со входа: `for f in`, `read`, `mapfile`. */
 function filled(program: string, args: string[]): string[] {
   if (program === "for" || program === "select") return args.slice(0, 1);
-  if (program === "mapfile" || program === "readarray") {
-    return [positional(args, ["-d", "-n", "-O", "-s", "-u", "-C", "-c"])[0] ?? "MAPFILE"];
-  }
+  if (program === "mapfile" || program === "readarray") return [variableNames(args, "dnOsuCc")[0] ?? "MAPFILE"];
   if (program !== "read") return [];
-  // Имя после `-a` остаётся обычным аргументом: это и есть массив.
-  const names = positional(args, ["-d", "-i", "-n", "-N", "-p", "-t", "-u"]).filter((name) => /^\w+$/.test(name));
+  const names = variableNames(args, "adinNptu").filter((name) => /^\w+$/.test(name));
   return names.length ? names : ["REPLY"];
 }
 
