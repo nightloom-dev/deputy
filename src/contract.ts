@@ -39,6 +39,7 @@ export const RunRequestSchema = z.discriminatedUnion("mode", [
     toolUseId: z.string().min(1),
     verdict: VerdictSchema,
   }),
+  RunBaseSchema.extend({ mode: z.literal("continue"), sessionId: z.string().min(1) }), // ADR-0025: ход оборвался до первой паузы
 ]);
 export type RunRequest = z.infer<typeof RunRequestSchema>;
 
