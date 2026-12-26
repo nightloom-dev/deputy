@@ -466,3 +466,18 @@ test('не трогает ссылки на переменные в заголо
   ];
   for (const text of samples) assert.equal(redact(text), text);
 });
+
+test('обрезанное значение с экранированной кавычкой внутри вырезается целиком', () => {
+  for (const quote of ['"', "'", '`']) {
+    for (const value of [`abc1\\${quote}def2`, `\\${quote}def2`, ` abc1\\${quote}def2`, `+abc1\\${quote} def2`]) {
+      // `'abc\' x` — закрытое значение: у `'` слэш перед пробелом ничего не экранирует.
+      if (quote === "'" && value.endsWith(' def2')) continue;
+      const clean = redact(`password=${quote}${value}\nдальше`);
+      assert.equal(clean, `password=${quote}[секрет]\nдальше`, clean);
+    }
+  }
+  assert.equal(redact('password="abc1\\" def2'), 'password="[секрет]');
+  assert.equal(redact('{"password":"abc1\\"def2'), '{"password":"[секрет]');
+  assert.equal(redact('{\\"token\\":\\" abc1\\\\\\"def2'), '{\\"token\\":\\"[секрет]');
+  assert.equal(redact('password="abc1\\"\nx'), 'password="[секрет]"\nx');
+});
