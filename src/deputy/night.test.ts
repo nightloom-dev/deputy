@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type ServerResponse } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { mock, test } from "node:test";
+import { mock, test, type TestContext } from "node:test";
 import {
   RunnerEventSchema, type Decide, type RunnerEvent, type RunnerState, type RunRequest, type Sprites,
 } from "../contract.ts";
@@ -328,6 +328,14 @@ test("клиент runner: адрес, POST /run и поток /events с пус
   ]);
 });
 
+/** Клиент runner против настоящего локального сервера: сокеты живые, их обрывает конец теста. */
+async function serve(t: TestContext, server: Server) {
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => void server.close().closeAllConnections());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return makeRunner("work", (url, init) => fetch(base + new URL(String(url)).pathname, init));
+}
+
 test("GET /events: пустые строки держат соединение, тишина рвёт его", async (t) => {
   const [first] = recorded;
   let stream: ServerResponse | undefined;
@@ -335,10 +343,7 @@ test("GET /events: пустые строки держат соединение, 
     stream = res;
     res.write(`${JSON.stringify(first)}\n`);
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => void server.close().closeAllConnections());
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const runner = makeRunner("work", (url, init) => fetch(base + new URL(String(url)).pathname, init));
+  const runner = await serve(t, server);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const events = runner.events(0)[Symbol.asyncIterator]();
   assert.deepEqual((await events.next()).value, first);
@@ -369,10 +374,7 @@ test("POST /run и GET /state: без ответа или без конца те
     if (half) res.writeHead(200).write("{");
     heard();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => void server.close().closeAllConnections());
-  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const runner = makeRunner("work", (url, init) => fetch(base + new URL(String(url)).pathname, init));
+  const runner = await serve(t, server);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const request: RunRequest = {
     runId: "r1", rules, limits: { maxTurns: 1, maxBudgetUsd: 1 }, mode: "start", prompt: "задача",
