@@ -49,7 +49,9 @@ function stand(events: RunnerEvent[] = recorded, patch: Partial<NightDeps> = {})
       const answered = db.listDecisions(request.runId).find((d) => d.toolUseId === request.toolUseId);
       steps.push(`resume ${request.toolUseId} ${state(answered?.id ?? "")}`);
     },
-    state: async () => ({ status: "done", runId: "run-night-1", sessionId: "sess-night-1", lastSeq: 0 }),
+    state: async () => ({ // файл событий на work цел
+      status: "done", runId: "run-night-1", sessionId: "sess-night-1", lastSeq: db.getRun("run-night-1")?.lastSeq ?? 0,
+    }),
     stop: async () => void steps.push("stop"),
     // как настоящий runner: после deferred молчит, пока на этот вызов не ответили
     events: async function* (after) {
@@ -390,7 +392,8 @@ function flaky(
       state: async () => {
         const next = states.length > 1 ? states.shift() : states[0];
         if (next instanceof Error) throw next;
-        return { status: "running", runId: "run-night-1", sessionId: "sess-night-1", lastSeq: 0, ...next };
+        const lastSeq = stood.db.getRun("run-night-1")?.lastSeq ?? 0; // файл событий на work цел
+        return { status: "running", runId: "run-night-1", sessionId: "sess-night-1", lastSeq, ...next };
       },
       stop: async () => void stood.steps.push("stop"),
       events: async function* (after) {
@@ -773,4 +776,83 @@ test("AC-26: события для подсчёта ходов не читают
   });
   await recoverDecided(stood);
   assert.equal(stood.result()[0], "failed");
+});
+
+for (const status of ["running", "idle"] as const) {
+  test(`файл событий на work откатан (${status}): поток не читаем, запуск failed, свой ход прерван`, async () => {
+    const stood = flaky([{ silent: true }], [{ status, lastSeq: 2 }]);
+    await recoverDecided(stood);
+
+    assert.deepEqual(stood.sent, []);
+    assert.deepEqual(stood.afters, []);
+    assert.equal(stood.steps.includes("stop"), status === "running");
+    assert.deepEqual(stood.result(), ["failed", "work потерял события: у runner последний 2, прочитано 3"]);
+  });
+}
+
+test("файл событий пропал перед resume: ходы не считаем по пустому потоку, запуск failed", async () => {
+  const stood = flaky([{ silent: true }], [{ status: "idle", runId: null, lastSeq: 0 }]);
+  crashed(stood);
+  await stood.night.recover();
+  await stood.night.settled();
+
+  assert.deepEqual(stood.sent, []);
+  assert.deepEqual(stood.result(), ["failed", "work потерял события: у runner последний 0, прочитано 3"]);
+});
+
+// пустой last_seq — зависает чтение после него, непустой с решением pending — подсчёт ходов
+for (const counting of [false, true]) {
+  test(`время вышло, а хода нет и поток молчит${counting ? " (подсчёт ходов)" : ""}: stopped по времени`, async () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    const stood = stand([], {
+      runner: () => ({
+        run: async () => assert.fail("время вышло"),
+        state: async () => ({ status: "deferred", runId: "run-night-1", sessionId: "sess-night-1", lastSeq: 3 }),
+        stop: async () => assert.fail("хода нет"),
+        // открытое соединение без событий: кончается только по signal
+        events: async function* (_after, signal) {
+          await new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+          yield* [];
+        },
+      }),
+    });
+    const { db } = stood;
+    db.createRun({ id: "run-night-1", sprite: "work", task: task.task, rules, limits });
+    if (counting) {
+      db.handleEvent("run-night-1", 3, () => {
+        db.updateRun("run-night-1", { sessionId: "sess-night-1" });
+        db.createDecision({
+          id: "d1", runId: "run-night-1", toolUseId: "toolu_night_1", category: "dependency", tool: "Bash", input: {},
+        });
+      });
+    }
+    await stood.night.recover();
+    const elapse = async (ms: number) => {
+      stood.later(ms);
+      mock.timers.tick(ms);
+      await new Promise(setImmediate);
+    };
+    await elapse(0); // recover только начал ночь: даём завести часы
+    await elapse(limits.maxHours * 3_600_000);
+    assert.equal(db.getRun("run-night-1")?.status, "running");
+    await elapse(30_000);
+    await stood.night.settled();
+
+    const run = db.getRun("run-night-1");
+    assert.deepEqual([run?.status, run?.stopReason], ["stopped", "time"]);
+    mock.timers.reset();
+  });
+}
+
+test("клиент runner: signal обрывает открытый GET /events", async () => {
+  const expired = new AbortController();
+  const runner = makeRunner("work", async (_url, init) => new Response(new ReadableStream({
+    start: (stream) => init?.signal?.addEventListener("abort", () => stream.error(init.signal?.reason)),
+  })));
+  const reading = assert.rejects(async () => {
+    for await (const event of runner.events(0, expired.signal)) assert.fail(event.type);
+  }, /хватит/);
+  await new Promise(setImmediate);
+  expired.abort(new Error("хватит"));
+  await reading;
 });
