@@ -1,14 +1,15 @@
 // Цикл ночи (SPEC §4, §7). Порядок шага неизменен: pending → чекпоинт → решение → итог → resume.
 // Сбои — таблица SPEC §7. Сбой никогда не превращается в разрешение.
-// Лимиты ночи — остаток на каждый отрезок, часы считаются здесь (A-25). Переделка — отдельная задача модуля.
+// Лимиты ночи — остаток на каждый отрезок, часы считаются здесь (A-25).
+// Переделка — форк с чекпоинта решения и та же сессия на нём с ответом владельца, без decide (ADR-0010, A-43).
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import {
-  RunnerEventSchema, RunnerStateSchema,
-  type Decide, type Night, type RunnerEvent, type RunnerState, type RunRequest, type Sprites,
+  ACTION_OPTION, RunnerEventSchema, RunnerStateSchema,
+  type Card, type Decide, type Night, type RunnerEvent, type RunnerState, type RunRequest, type Sprites, type Verdict,
 } from "../contract.ts";
-import type { Db } from "./db.ts";
+import type { Db, DecisionRecord } from "./db.ts";
 
 const AWAKE_MINUTES = 15;
 const RENEW_MS = 10 * 60_000;
@@ -19,6 +20,8 @@ const ATTEMPTS = 8; // подряд без толку: с паузами это 
 const backoff = (attempt: number) => Math.min(1000 * 2 ** (attempt - 1), 30_000);
 const STOP_RETRY_MS = 30_000;
 const MAX_TIMER_MS = 2 ** 31 - 1; // дольше setTimeout не умеет
+// после голого отказа Claude заканчивает вопросом владельцу (H-3): ночью отвечать некому
+const CARRY_ON = "Сам выбери замену и продолжай задачу";
 
 /** Лимит всей ночи вышел: новый отрезок не начинаем. message — stop_reason. */
 class LimitReached extends Error {}
@@ -136,6 +139,48 @@ export type NightDeps = {
   /** Пауза перед повтором. */
   pause?: (ms: number) => Promise<void>;
 };
+
+type Asked = { question: string; options: { label: string }[] };
+
+/** Ответ владельца на решение (A-43): разрешённое — запрет, запрещённое и отложенное — разрешение. */
+function ownerVerdict(decision: DecisionRecord, previous: Verdict, reason: string, answers?: Verdict["answers"]): Verdict {
+  if (decision.category !== "question") {
+    return previous.kind === "allow"
+      ? { kind: "deny", reason: `${reason}\n${CARRY_ON}` }
+      : { kind: "allow", reason };
+  }
+  const asked = (decision.input as { questions: Asked[] }).questions.map((q) => q.question);
+  const given = Object.keys(answers ?? {});
+  if (!given.length || !given.every((question) => asked.includes(question))) {
+    throw new Error("переделка вопроса: нужен новый вариант ответа на заданный вопрос");
+  }
+  return { kind: "answer", reason, answers: { ...previous.answers, ...answers } };
+}
+
+/** Что именно владелец выбрал или отверг — поля карточки redo:<id> (contracts/cards.md). */
+function redoChoice(decision: DecisionRecord, verdict: Verdict, answers: Verdict["answers"]) {
+  if (verdict.kind !== "answer") {
+    const allowed = verdict.kind === "allow";
+    return {
+      question: decision.summary ?? decision.tool,
+      options: [ACTION_OPTION],
+      recommended: null,
+      chosen: allowed ? ACTION_OPTION : null,
+      rejected: allowed ? [] : [ACTION_OPTION],
+    };
+  }
+  // вызов с несколькими вопросами даёт одну карточку: про первый из переделанных
+  const { question, options } = (decision.input as { questions: Asked[] }).questions.find((q) => answers?.[q.question])!;
+  const chosen = [answers![question]!].flat();
+  const labels = options.map((o) => o.label);
+  return {
+    question,
+    options: labels,
+    recommended: labels.find((label) => /\(recommended\)/i.test(label)) ?? null,
+    chosen: chosen.join(", "),
+    rejected: labels.filter((label) => !chosen.includes(label)),
+  };
+}
 
 /** Ночь в памяти: всё остальное берётся из базы, поэтому переживает перезапуск. */
 type Watch = { runId: string; runner: Runner; turns?: number; expired: AbortController };
@@ -261,6 +306,10 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     return { ...(await segment(night)), mode: "resume", sessionId, toolUseId, verdict };
   }
 
+  /** Последний ответ, который эта ночь отдаёт в сессию. */
+  const lastAnswered = (runId: string) =>
+    db.listDecisions(runId).filter((d) => d.toolUseId && d.status === "decided").at(-1);
+
   /**
    * Время ночи вышло — прерываем идущий ход, и повторяем, пока ночь не кончится. Хода нет и с прошлой проверки
    * ничего не прочитано — ждать нечего: обрываем чтение, запуск завершается по времени. Возвращает отмену.
@@ -356,6 +405,8 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     await checkLog(night, state);
     const run = load(night.runId);
     const ours = state.runId === run.id;
+    // форк ещё с событиями исходной ночи: ответ владельца до runner не дошёл, это не продолжение
+    if (!ours && run.parentRunId) return deliver(night, await resumeRequest(night, lastAnswered(run.id)!.id));
     // есть непрочитанные события или ход идёт — достаточно читать дальше
     if (ours && (state.lastSeq > run.lastSeq || ["running", "done", "stopped"].includes(state.status))) return;
     // признак пишется до POST /run: лучше остановить ночь, чем продолжить её дважды (ADR-0019)
@@ -368,7 +419,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       if (ours) once();
       return deliver(night, await startRequest(night));
     }
-    const last = db.listDecisions(run.id).filter((d) => d.toolUseId && d.status === "decided").at(-1);
+    const last = lastAnswered(run.id);
     // deferred — runner ждёт ответ, который не дошёл; иначе work потерял ход: продолжаем один раз
     if (!ours || state.status !== "deferred") {
       once();
@@ -440,7 +491,11 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       stopClock = watchClock(night);
       const pending = db.listDecisions(runId).find((d) => d.status === "pending");
       if (pending) await answer(night, pending.id);
-      else if (!recovering) await deliver(night, await startRequest(night));
+      else if (!recovering) {
+        // переделка начинается с записанного ответа владельца, обычная ночь — с задачи
+        const redone = lastAnswered(runId);
+        await deliver(night, redone ? await resumeRequest(night, redone.id) : await startRequest(night));
+      }
       await follow(night, recovering && !pending);
     } catch (error) {
       if (night?.expired.signal.aborted) await stopOwnTurn(night);
@@ -458,6 +513,94 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     running.add(night);
   }
 
+  /** Номер последнего события в форке — это deferred решения: с него читаем новую ночь (A-41). */
+  async function forkSeq(sprite: string) {
+    const runner = deps.runner(sprite);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return (await runner.state()).lastSeq; // первый запрос будит форк
+      } catch (error) {
+        if (attempt === ATTEMPTS) throw error;
+        await pause(backoff(attempt));
+      }
+    }
+  }
+
+  /** Форк с чекпоинта решения. Прошлый форк сначала удаляется: на Free три Sprite. */
+  async function makeFork(checkpointId: string, source: string, name: string, replaceFork: boolean) {
+    const previous = db.listRuns().find((run) => run.parentRunId);
+    let kept = "";
+    if (previous) {
+      if (!replaceFork) throw new Error(`уже есть форк ${previous.sprite}: подтвердите его удаление`);
+      // его может уже не быть (прошлая попытка удалила и не создала новый); занято место — откажет сам fork
+      await sprites.destroy(previous.sprite).catch((error: unknown) => {
+        kept = `; прошлый форк не удалён: ${message(error)}`;
+      });
+    }
+    try {
+      await sprites.fork(source, checkpointId, name);
+      return await forkSeq(name);
+    } catch (error) {
+      await sprites.destroy(name).catch(() => {}); // недоделанный форк не должен занимать место
+      throw new Error(`форк не создан: ${message(error)}${kept}`, { cause: error });
+    }
+  }
+
+  async function redo({ decisionId, reason, answers, replaceFork }: Parameters<Night["redo"]>[0]) {
+    const decision = db.getDecision(decisionId);
+    if (!decision) throw new Error(`нет такой записи: ${decisionId}`);
+    const words = reason.trim();
+    if (!words) throw new Error("переделка: напишите причину");
+    const parent = load(decision.runId);
+    // единственное место для форка занято им самим
+    if (parent.parentRunId) throw new Error("это уже переделка: переделывайте решение исходной ночи");
+    if (!decision.checkpointId) {
+      throw new Error(`чекпоинта нет: ${decision.checkpointError ?? "действие отложено без паузы"}`);
+    }
+    const { toolUseId, verdict: previous } = decision;
+    const { sessionId } = parent;
+    if (!sessionId || !toolUseId || !previous || decision.status !== "decided") {
+      throw new Error("решение ещё не принято: переделывать нечего");
+    }
+    const verdict = ownerVerdict(decision, previous, words, answers);
+
+    const runId = newId();
+    const sprite = `redo-${runId}`;
+    const seq = await makeFork(decision.checkpointId, parent.sprite, sprite, replaceFork);
+
+    const card: Card = {
+      ...redoChoice(decision, verdict, answers),
+      id: `redo-${decision.id}`,
+      why: words,
+      category: decision.category,
+      projectType: parent.rules.projectType,
+      source: `redo:${decision.id}`,
+      date: now().toISOString(),
+      active: true,
+    };
+    db.addCards([card]);
+    db.setOwnerVerdict(decision.id, "redo", words);
+    const { task, rules, limits } = parent;
+    db.createRun({ id: runId, sprite, task, rules, limits, parentRunId: parent.id, redoDecisionId: decision.id });
+    // ответ владельца записан решением новой ночи: после перезапуска deputy отправит его же
+    db.handleEvent(runId, seq, () => {
+      const id = newId();
+      const { category, tool, input, summary } = decision;
+      db.updateRun(runId, { sessionId });
+      db.createDecision({ id, runId, toolUseId, category, tool, input });
+      db.recordResult(id, {
+        summary: summary ?? undefined, verdict, basis: "cards", cardIds: [card.id], needsOwner: false,
+        checkpointError: "ответ владельца: переделывают решение исходной ночи",
+      });
+      db.setDecisionStatus(id, "decided");
+    });
+    launch(runId, false);
+    return runId;
+  }
+
+  // переделки по очереди: две сразу не увидели бы форк друг друга
+  let redoing: Promise<unknown> = Promise.resolve();
+
   return {
     start: async ({ task, rules, limits }) => {
       const runId = newId();
@@ -468,8 +611,10 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     recover: async () => {
       for (const run of db.unfinishedRuns()) launch(run.id, true);
     },
-    redo: async () => {
-      throw new Error("не готово: переделка");
+    redo: (args) => {
+      const next = redoing.then(() => redo(args));
+      redoing = next.catch(() => {}); // отказ получает вызвавший
+      return next;
     },
     settled: async () => {
       await Promise.all(running);

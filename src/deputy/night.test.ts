@@ -414,11 +414,6 @@ test("POST /run, POST /stop и GET /state: без ответа или без к�
   }
 });
 
-test("redo пока не готова", async () => {
-  const { night } = stand();
-  await assert.rejects(night.redo({ decisionId: "d1", reason: "x", replaceFork: false }), /не готово/);
-});
-
 type Segment = { events?: RunnerEvent[]; broken?: boolean; silent?: boolean | Promise<void> };
 
 /**
@@ -1011,4 +1006,186 @@ test("клиент runner: signal обрывает открытый GET /events"
   await new Promise(setImmediate);
   expired.abort(new Error("хватит"));
   await reading;
+});
+
+/** Законченная ночь с одним решением и поддельные Sprites; runner форка помнит события исходной ночи. */
+async function redoStand(options: { decide?: Decide; events?: RunnerEvent[]; sprites?: Partial<Sprites> } = {}) {
+  const night1 = options.events ?? [...seq(1, 3), ...done];
+  const forkLog: RunnerEvent[] = night1.filter((e) => e.seq <= 3);
+  const platform: string[] = [];
+  const sent: [string, RunRequest][] = [];
+  const afters: number[] = [];
+  let judged = 0;
+  const own = (request: RunRequest): RunnerEvent =>
+    ({ ...done[0]!, seq: 4, runId: request.runId, ts: "2026-12-27T07:00:00Z" });
+  const stood: ReturnType<typeof stand> = stand([], {
+    decide: async (input) => {
+      judged++;
+      return (options.decide ?? decide)(input);
+    },
+    sprites: {
+      checkpoint: async () => {},
+      fork: async (sprite, checkpointId, name) => void platform.push(`fork ${sprite} ${checkpointId} ${name}`),
+      destroy: async (sprite) => void platform.push(`destroy ${sprite}`),
+      ...options.sprites,
+    },
+    runner: (sprite) => ({
+      run: async (request) => {
+        sent.push([sprite, request]);
+        if (sprite !== "work") forkLog.push(own(request));
+      },
+      state: async () => {
+        const last = (sprite === "work" ? night1 : forkLog).at(-1)!;
+        return { status: "deferred", runId: last.runId, sessionId: "sess-night-1", lastSeq: last.seq };
+      },
+      stop: async () => assert.fail("время не вышло"),
+      events: async function* (after) {
+        if (sprite !== "work") afters.push(after);
+        yield* (sprite === "work" ? night1 : forkLog).filter((e) => e.seq > after);
+      },
+    }),
+  });
+  await stood.night.start(task);
+  await stood.night.settled();
+  const redo = async (args: Partial<Parameters<typeof stood.night.redo>[0]> = {}) => {
+    const runId = await stood.night.redo({ decisionId: "d1", reason: "Redis не берём", replaceFork: false, ...args });
+    await stood.night.settled();
+    return runId;
+  };
+  const onFork = () => sent.filter(([sprite]) => sprite !== "work");
+  return { ...stood, redo, platform, sent, onFork, afters, judged: () => judged };
+}
+
+const allow: Decide = async (input) => ({ ...(await decide(input)), verdict: { kind: "allow", reason: "да" } });
+
+test("AC-7: переделка — форк с чекпоинта, та же сессия с ответом владельца, новый связанный запуск", async () => {
+  const { db, redo, platform, onFork, afters, judged } = await redoStand({ decide: allow });
+  const before = db.getRun("run-night-1");
+  const runId = await redo();
+
+  assert.deepEqual(platform, [`fork work d1 redo-${runId}`]);
+  assert.equal(judged(), 1, "ответ владельца идёт без decide");
+  const reason = "Redis не берём\nСам выбери замену и продолжай задачу";
+  assert.deepEqual(onFork(), [[`redo-${runId}`, {
+    runId, rules, limits: { maxTurns: 100, maxBudgetUsd: 5 },
+    mode: "resume", sessionId: "sess-night-1", toolUseId: "toolu_night_1", verdict: { kind: "deny", reason },
+  }]]);
+  assert.deepEqual(afters, [3]);
+  const run = db.getRun(runId);
+  assert.deepEqual(
+    [run?.parentRunId, run?.redoDecisionId, run?.sprite, run?.status, run?.lastSeq],
+    ["run-night-1", "d1", `redo-${runId}`, "done", 4],
+  );
+  assert.deepEqual(db.getRun("run-night-1"), before, "исходная ночь не тронута");
+  assert.deepEqual([db.getDecision("d1")?.ownerVerdict, db.getDecision("d1")?.ownerReason], ["redo", "Redis не берём"]);
+  const [card] = db.activeCards();
+  assert.deepEqual(
+    [card?.source, card?.why, card?.chosen, card?.rejected, card?.projectType],
+    ["redo:d1", "Redis не берём", null, ["сделать"], "хакатон"],
+  );
+});
+
+test("AC-7: запрещённое переделывается в разрешённое, причина — только слова владельца", async () => {
+  const { db, redo, onFork } = await redoStand();
+  await redo({ reason: "Redis можно" });
+
+  const [, request] = onFork()[0]!;
+  assert.deepEqual(request.mode === "resume" && request.verdict, { kind: "allow", reason: "Redis можно" });
+  assert.equal(db.activeCards()[0]?.chosen, "сделать");
+});
+
+test("AC-7: вопрос переделывается выбранным вариантом; без него — отказ до форка", async () => {
+  const question = "Где хранить очередь?";
+  const events = [...seq(1), RunnerEventSchema.parse({
+    ...recorded[2]!, tool: "AskUserQuestion", category: "question",
+    input: { questions: [{ question, options: [{ label: "Redis (Recommended)" }, { label: "Postgres" }] }] },
+  }), ...done];
+  events.splice(1, 0, ...seq(2));
+  const { db, redo, onFork, platform } = await redoStand({
+    events,
+    decide: async (input) => ({
+      ...(await decide(input)),
+      verdict: { kind: "answer", reason: "рекомендация", answers: { [question]: "Redis (Recommended)" } },
+    }),
+  });
+
+  await assert.rejects(redo(), /вариант/);
+  await assert.rejects(redo({ answers: { "другое?": "Postgres" } }), /вариант/);
+  assert.deepEqual(platform, []);
+  await redo({ answers: { [question]: "Postgres" } });
+
+  const [, request] = onFork()[0]!;
+  assert.deepEqual(request.mode === "resume" && request.verdict, {
+    kind: "answer", reason: "Redis не берём", answers: { [question]: "Postgres" },
+  });
+  const [card] = db.activeCards();
+  assert.deepEqual(
+    [card?.question, card?.chosen, card?.rejected, card?.recommended],
+    [question, "Postgres", ["Redis (Recommended)"], "Redis (Recommended)"],
+  );
+});
+
+test("AC-7: чекпоинта нет — отказ с причиной, форк не создаётся", async () => {
+  const { redo, platform } = await redoStand({
+    sprites: {
+      checkpoint: async () => {
+        throw new Error("503 storage_busy");
+      },
+    },
+  });
+  await assert.rejects(redo(), /чекпоинта нет: 503 storage_busy/);
+  await assert.rejects(redo({ decisionId: "нет" }), /нет такой записи/);
+  await assert.rejects(redo({ reason: "  " }), /причину/);
+  assert.deepEqual(platform, []);
+});
+
+test("AC-7: сбой форка не трогает исходную ночь и ничего не записывает", async () => {
+  const { db, redo, platform, onFork } = await redoStand({
+    sprites: {
+      fork: async () => {
+        throw new Error("409 fork_source_busy");
+      },
+    },
+  });
+  const snapshot = () => [db.listRuns(), db.listDecisions("run-night-1"), db.listCards()];
+  const before = snapshot();
+
+  await assert.rejects(redo(), /форк не создан: 409 fork_source_busy/);
+  assert.deepEqual(snapshot(), before);
+  assert.deepEqual(onFork(), []);
+  assert.match(platform.join(), /^destroy redo-/, "недоделанный форк убран");
+});
+
+test("прошлый форк удаляется только с согласия владельца; решение самого форка не переделывается", async () => {
+  const { db, redo, platform } = await redoStand();
+  const first = await redo();
+  await assert.rejects(redo(), /подтвердите/);
+  const copy = db.listDecisions(first)[0]!;
+  await assert.rejects(redo({ decisionId: copy.id, replaceFork: true }), /уже переделка/);
+  platform.length = 0;
+
+  const second = await redo({ replaceFork: true });
+  assert.deepEqual(platform, [`destroy redo-${first}`, `fork work d1 redo-${second}`]);
+});
+
+test("перезапуск deputy до доставки: в форк уходит тот же ответ владельца, продолжение не потрачено", async () => {
+  const stood = flaky([{ events: done }], [{ status: "deferred", runId: "run-old", lastSeq: 3 }, {}]);
+  const { db } = stood;
+  db.createRun({ id: "run-old", sprite: "work", task: task.task, rules, limits });
+  db.updateRun("run-old", { status: "done" });
+  db.createRun({ id: "run-night-1", sprite: "redo-1", task: task.task, rules, limits, parentRunId: "run-old" });
+  db.handleEvent("run-night-1", 3, () => {
+    db.updateRun("run-night-1", { sessionId: "sess-night-1" });
+    db.createDecision({
+      id: "d9", runId: "run-night-1", toolUseId: "toolu_night_1", category: "dependency", tool: "Bash", input: {},
+      status: "decided",
+    });
+    db.recordResult("d9", { verdict: { kind: "deny", reason: "слова владельца" } });
+  });
+  await stood.night.recover();
+  await stood.night.settled();
+
+  assert.deepEqual(stood.sent.map((r) => r.mode === "resume" && r.verdict.reason), ["слова владельца"]);
+  assert.equal(db.getRun("run-night-1")?.continued, false);
+  assert.deepEqual(stood.result(), ["done", null]);
 });
