@@ -15,9 +15,10 @@ import { makeJudge } from "./judge.ts";
 import { makeKeepAwake, makeNight, makeRunner } from "./night.ts";
 import { cardsPage } from "./pages/cards.ts";
 import { homePage, publicRunPage } from "./pages/public.ts";
+import { asked, type Forks } from "./pages/redo.ts";
 import { reportPage } from "./pages/report.ts";
 import { loadResults } from "./pages/results.ts";
-import { html } from "./pages/html.ts";
+import { html, page } from "./pages/html.ts";
 import { lastValues, START_FIELDS, startPage, type StartValues } from "./pages/start.ts";
 import { loadTranslations, translatable, type Translations } from "./pages/translations.ts";
 import { TRY_CALLS, tryPage } from "./pages/try.ts";
@@ -117,8 +118,16 @@ async function startRun(db: Db, night: Night, req: IncomingMessage): Promise<Rep
 
 const nightData = (db: Db, run: Run) => ({ run, decisions: db.listDecisions(run.id), cards: db.listCards() });
 
+/** Переделка ночи — последняя; на странице самой переделки показана она, даже если уже заменена. */
+function forks(db: Db, run: Run): Forks {
+  const runs = db.listRuns();
+  const original = run.parentRunId ? db.getRun(run.parentRunId) : run;
+  const redone = run.parentRunId ? run : runs.find((r) => r.parentRunId === run.id);
+  return { lastFork: runs.find((r) => r.parentRunId), versions: original && redone && [original, redone] };
+}
+
 const report = (db: Db, run: Run | undefined): Reply =>
-  htmlPage(reportPage(run && nightData(db, run), lastValues(db.listRuns()[0])));
+  htmlPage(reportPage(run && { ...nightData(db, run), ...forks(db, run) }, lastValues(db.listRuns()[0])));
 
 /** Весь файл переводов и строки этой ночи без перевода с пустым значением (ADR-0021). */
 function translationsFile(db: Db, id: string, translations: Translations): Reply {
@@ -150,6 +159,32 @@ function agree(db: Db, id: string): Reply {
   return { status: 303, location: `/runs/${decision.runId}#d-${id}` };
 }
 
+/** Что не так с переделкой, знает night: его причину показываем владельцу как есть. */
+async function redo(db: Db, night: Night, req: IncomingMessage, id: string): Promise<Reply> {
+  const body = await readBody(req);
+  if (body === null) return text(413, "слишком большая причина");
+  const decision = db.getDecision(id);
+  if (!decision) return NOT_FOUND;
+  const form = new URLSearchParams(body);
+  const answers = Object.fromEntries(
+    asked(decision.input).flatMap(({ question, multiSelect }, i) => {
+      const picked = form.getAll(`answer-${i}`);
+      return picked.length ? [[question, multiSelect ? picked : picked[0]!]] : [];
+    }),
+  );
+  try {
+    const runId = await night.redo({
+      decisionId: id, reason: form.get("reason") ?? "", answers, replaceFork: form.has("replaceFork"),
+    });
+    return { status: 303, location: `/runs/${runId}` };
+  } catch (error) {
+    console.error(error);
+    const problem = error instanceof Error ? error.message : String(error);
+    const back = html`<p><a href="/runs/${decision.runId}#d-${id}">Вернуться к отчёту</a></p>`;
+    return { ...htmlPage(page("ru", "Переделка не запущена", html`<p>${problem}</p>${back}`)), status: 409 };
+  }
+}
+
 const adminRoutes = ({ db, night, translations = {} }: Deps): Route[] => [
   { method: "GET", path: /^\/$/, handle: () => report(db, db.listRuns()[0]) },
   {
@@ -168,6 +203,7 @@ const adminRoutes = ({ db, night, translations = {} }: Deps): Route[] => [
   { method: "POST", path: /^\/runs$/, handle: (req) => startRun(db, night, req) },
   { method: "POST", path: /^\/runs\/([^/]+)\/publish$/, handle: (_req, id) => publish(db, id) },
   { method: "POST", path: /^\/decisions\/([^/]+)\/agree$/, handle: (_req, id) => agree(db, id) },
+  { method: "POST", path: /^\/decisions\/([^/]+)\/redo$/, handle: (req, id) => redo(db, night, req, id) },
   { method: "GET", path: /^\/cards$/, handle: () => cardList(db) },
   { method: "POST", path: /^\/cards\/import$/, anyOrigin: true, handle: (req) => importCards(db, req) },
   {

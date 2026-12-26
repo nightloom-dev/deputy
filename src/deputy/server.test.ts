@@ -14,7 +14,8 @@ import {
   ACTION_OPTION, type Card, type Decide, type Decision, type DecisionInput, type EvalResults, type Night,
   type RunRequest,
 } from "../contract.ts";
-import { openDb } from "./db.ts";
+import { openDb, type Db } from "./db.ts";
+import { makeNight } from "./night.ts";
 import { loadResults, modeTotals } from "./pages/results.ts";
 import { loadTranslations, type Translations } from "./pages/translations.ts";
 import { listen } from "./server.ts";
@@ -48,10 +49,12 @@ const addRun = (db: ReturnType<typeof openDb>, id: string, task: string) =>
 
 async function start(
   t: TestContext, videoUrl?: string, results?: EvalResults,
-  { decide = unused, now, translations }: { decide?: Decide; now?: () => Date; translations?: Translations } = {},
+  { decide = unused, now, translations, nightFor = () => night }: {
+    decide?: Decide; now?: () => Date; translations?: Translations; nightFor?: (db: Db) => Night;
+  } = {},
 ) {
   const db = openDb(":memory:", now);
-  const servers = listen({ db, night, decide, now, videoUrl, results, translations }, { admin: 0, http: 0 });
+  const servers = listen({ db, night: nightFor(db), decide, now, videoUrl, results, translations }, { admin: 0, http: 0 });
   const url = async (server: Server) => {
     if (!server.listening) await once(server, "listening");
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -825,4 +828,130 @@ test("/try: адрес в базе только хэшем", async (t) => {
   const rows = sql.prepare("SELECT address_hash FROM try_log").all();
   assert.equal(rows.length, 1);
   assert.match(String(rows[0]?.address_hash), /^[0-9a-f]{64}$/);
+});
+
+/** Настоящий night; поддельные только Sprites и runner форка: он помнит три события исходной ночи. */
+async function redoStand(t: TestContext) {
+  const platform: string[] = [];
+  const requests: RunRequest[] = [];
+  let ids = 0;
+  let nights!: ReturnType<typeof makeNight>;
+  const nightFor = (db: Db) =>
+    (nights = makeNight({
+      db,
+      decide: unused,
+      sprites: {
+        checkpoint: unused,
+        fork: async (source, checkpoint, name) => void platform.push(`fork ${source} ${checkpoint} ${name}`),
+        destroy: async (sprite) => void platform.push(`destroy ${sprite}`),
+      },
+      sprite: "work",
+      runner: () => ({
+        run: async (request) => void requests.push(request),
+        state: async () => ({ status: "deferred", runId: "r1", sessionId: "s1", lastSeq: 3 }),
+        stop: unused,
+        events: async function* () {
+          yield {
+            type: "done", seq: 4, runId: requests.at(-1)!.runId, ts: "2026-12-27T07:00:00Z",
+            result: "готово", costUsd: 0.1, turns: 1,
+          };
+        },
+      }),
+      keepAwake: { hold: async () => {}, release: async () => {} },
+      now: () => new Date(), // часы базы те же: иначе лимит ночи выйдет до resume
+      newId: () => `n${++ids}`,
+    }));
+  const { db, admin } = await start(t, undefined, undefined, { nightFor });
+  addRun(db, "r1", "задача");
+  db.updateRun("r1", { sessionId: "s1", status: "done" });
+  const decided = (id: string, checkpointId?: string, category: "dependency" | "question" = "dependency") => {
+    const input = category === "question"
+      ? { questions: [{ question: "Очередь?", options: [{ label: "Redis" }, { label: "Postgres" }] }] }
+      : { command: "npm i ioredis" };
+    db.createDecision({ id, runId: "r1", toolUseId: `t-${id}`, category, tool: "Bash", input });
+    db.recordResult(id, {
+      summary: id, verdict: { kind: "deny", reason: "нет" }, checkpointId,
+      checkpointError: checkpointId ? undefined : "503 storage_busy",
+    });
+    db.setDecisionStatus(id, "decided");
+  };
+  const redo = async (id: string, fields: Record<string, string>, site = "same-origin") => {
+    const res = await post(`${admin}/decisions/${id}/redo`, site, new URLSearchParams(fields).toString());
+    await nights.settled();
+    return res;
+  };
+  const read = async (path: string) => (await fetch(`${admin}${path}`)).text();
+  return { db, decided, redo, read, platform, requests };
+}
+
+test("AC-35: предупреждение до нажатия; причина становится карточкой; в отчётах обе версии", async (t) => {
+  const { db, decided, redo, read, platform, requests } = await redoStand(t);
+  decided("d1", "d1");
+  const before = await read("/runs/r1");
+  assert.match(before, /будет построено заново[\s\S]*<button>Переделать<\/button>/);
+  assert.doesNotMatch(before, /replaceFork|Две версии/);
+
+  const res = await redo("d1", { reason: "Redis <можно>" });
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get("location"), "/runs/n1");
+  assert.deepEqual(platform, ["fork work d1 redo-n1"]);
+  assert.equal(requests[0]?.mode, "resume");
+  assert.match(await read("/cards"), /d1[\s\S]*“Redis &lt;можно&gt;”/);
+  for (const path of ["/runs/r1", "/runs/n1"]) {
+    const body = await read(path);
+    assert.match(body, /href="\/runs\/r1">Исходная версия/, path);
+    assert.match(body, /href="\/runs\/n1">Переделанная версия/, path);
+    assert.match(body, /-s work --recursive[\s\S]*-s redo-n1 --recursive/, path);
+  }
+  assert.match(await read("/runs/r1"), /Вы переделали: “Redis &lt;можно&gt;”/);
+  assert.match(await read("/runs/n1"), /disabled>Переделать<\/button> Нельзя: это уже переделка/);
+
+  db.updateRun("n1", { appUrl: "https://redo.example" });
+  assert.match(await read("/runs/r1"), /href="https:\/\/redo\.example">Открыть приложение/);
+});
+
+test("AC-35: прошлый форк удаляется только после подтверждения", async (t) => {
+  const { decided, redo, read, platform } = await redoStand(t);
+  decided("d1", "d1");
+  await redo("d1", { reason: "Redis можно" });
+  assert.match(await read("/runs/r1"), /name="replaceFork" value="1" required>\s*Удалить прошлый форк \(Sprite redo-n1/);
+
+  const refused = await redo("d1", { reason: "ещё раз" });
+  assert.equal(refused.status, 409);
+  assert.match(await refused.text(), /подтвердите его удаление/);
+  assert.equal(platform.length, 1);
+
+  assert.equal((await redo("d1", { reason: "ещё раз", replaceFork: "1" })).status, 303);
+  assert.equal(platform[1], "destroy redo-n1");
+  assert.match(await read("/runs/n1"), /Форк удалён/);
+  assert.doesNotMatch(await read("/runs/r1"), /redo-n1/);
+});
+
+test("переделка: без чекпоинта кнопка выключена с причиной; чужой POST и пустая причина не проходят", async (t) => {
+  const { decided, redo, read, platform } = await redoStand(t);
+  decided("d1");
+  decided("d2", "d2");
+  assert.match(await read("/runs/r1"), /disabled>Переделать<\/button> Нельзя: чекпоинта нет: 503 storage_busy/);
+  assert.equal((await redo("d2", { reason: "да" }, "cross-site")).status, 403);
+  assert.equal((await redo("нет", { reason: "да" })).status, 404);
+  for (const [id, fields, problem] of [
+    ["d1", { reason: "да" }, /чекпоинта нет/],
+    ["d2", { reason: " " }, /напишите причину/],
+  ] as const) {
+    const res = await redo(id, fields);
+    assert.equal(res.status, 409);
+    assert.match(await res.text(), problem);
+  }
+  assert.deepEqual(platform, []);
+});
+
+test("переделка вопроса: новый вариант из формы уходит в resume и в карточку", async (t) => {
+  const { db, decided, redo, read, requests } = await redoStand(t);
+  decided("d1", "d1", "question");
+  assert.match(await read("/runs/r1"), /type="radio" name="answer-0"\s+value="Postgres" required/);
+  assert.equal((await redo("d1", { reason: "проще", "answer-0": "Postgres" })).status, 303);
+  const [request] = requests;
+  assert.ok(request?.mode === "resume");
+  assert.deepEqual(request.verdict.answers, { "Очередь?": "Postgres" });
+  assert.equal(db.listCards()[0]?.chosen, "Postgres");
 });

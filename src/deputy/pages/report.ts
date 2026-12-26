@@ -2,6 +2,7 @@
 import type { Card, Verdict } from "../../contract.ts";
 import type { DecisionRecord, Run } from "../db.ts";
 import { html, page, ruDate, type Html } from "./html.ts";
+import { redoForm, versionsBlock, type Forks } from "./redo.ts";
 import { startForm, type StartValues } from "./start.ts";
 
 export type Report = { run: Run; decisions: DecisionRecord[]; cards: Card[] };
@@ -39,15 +40,19 @@ export const urgency = (d: DecisionRecord): number => {
 
 const quote = (card: Card): Html => html`<blockquote>${card.id}, ${ruDate(card.date)}: “${card.why}”</blockquote>`;
 
-function item(d: DecisionRecord, cards: Card[]): Html {
+function item(d: DecisionRecord, cards: Card[], run: Run, lastFork?: Run): Html {
   const agree = html`<form method="post" action="/decisions/${d.id}/agree"><button>Согласен</button></form>`;
-  const owner = d.ownerVerdict === "agree" ? html`<p>Вы согласились</p>` : "";
+  const owner =
+    d.ownerVerdict === "redo"
+      ? html`<p>Вы переделали: “${d.ownerReason ?? ""}”</p>`
+      : d.ownerVerdict === "agree" ? html`<p>Вы согласились</p>` : "";
   return html`<article id="d-${d.id}">
 <h3>[${status(d)}] ${d.summary ?? d.tool}</h3>
 <pre>${wanted(d.input)}</pre>
 ${d.verdict ? html`<p>Заместитель: ${d.verdict.reason}</p>` : ""}
 ${cards.filter((c) => d.cardIds?.includes(c.id)).map(quote)}
 ${d.ownerVerdict === null && d.status !== "pending" ? agree : owner}
+${redoForm(d, run, lastFork)}
 </article>`;
 }
 
@@ -59,7 +64,7 @@ const publication = (run: Run): Html =>
     ? html`<p>Ночь открыта на публичной странице</p>`
     : html`<form method="post" action="/runs/${run.id}/publish"><button>Показать на публичной странице</button></form>`;
 
-function body({ run, decisions, cards }: Report): Html {
+function body({ run, decisions, cards, lastFork, versions }: Report & Forks): Html {
   const count = (test: (d: DecisionRecord) => boolean) => decisions.filter(test).length;
   const slipped = count((d) => d.status === "slipped");
   const total = [
@@ -71,17 +76,18 @@ function body({ run, decisions, cards }: Report): Html {
   ].join(", ");
   const stop = run.stopReason ? `. Причина остановки: ${STOP_REASON[run.stopReason] ?? run.stopReason}` : "";
   const first = decisions.filter((d) => urgency(d) < 3).sort((a, b) => urgency(a) - urgency(b));
-  const render = (d: DecisionRecord) => item(d, cards);
+  const render = (d: DecisionRecord) => item(d, cards, run, lastFork);
   return html`<p><strong>${total}</strong></p>
 <p>Ночь ${RUN_STATUS[run.status]}${stop}</p>
 <p>Задача: ${run.task}</p>
 ${block("Проверь первым", first, render)}
 ${block("Остальные решения", decisions.filter((d) => urgency(d) === 3), render)}
+${versionsBlock({ versions, lastFork })}
 ${publication(run)}
 <p><a href="/runs/${run.id}/translations.json" download="translations.json">Файл переводов для публичной страницы</a></p>`;
 }
 
 // Форма — внизу: отчёт читают первым.
-export const reportPage = (report: Report | undefined, start: StartValues): string =>
+export const reportPage = (report: (Report & Forks) | undefined, start: StartValues): string =>
   page("ru", "Отчёт за ночь", html`${report ? body(report) : html`<p>Ночей ещё не было.</p>`}
 <section><h2>Новая ночь</h2>${startForm(start)}</section>`);
