@@ -1,0 +1,114 @@
+// AC-20, часть drift: настоящий git-репозиторий во временной папке, правки — настоящими командами.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { makeDrift } from "./drift.ts";
+
+const rules = { apiPaths: ["src/api/"], schemaPaths: ["migrations"], projectType: "хакатон" };
+
+const FILES: Record<string, string> = {
+  "package.json": '{\n  "name": "demo",\n  "dependencies": { "zod": "4" }\n}\n',
+  "Cargo.toml": '[package]\nname = "demo"\n\n[dependencies]\nserde = "1"\n',
+  "docker-compose.yml": "services:\n  db:\n    image: postgres:16\n",
+  "migrations/001.sql": "create table users (id int);\n",
+  "src/api/users.ts": "export const users = 1;\n",
+  "src/app.ts": "export const app = 1;\n",
+  ".gitignore": "node_modules\ndist\n",
+};
+
+function repo(t: TestContext) {
+  const cwd = mkdtempSync(join(tmpdir(), "drift-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const sh = (script: string) =>
+    execFileSync("sh", ["-ec", script], {
+      cwd,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
+        GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
+      },
+    });
+  for (const [path, text] of Object.entries(FILES)) {
+    sh(`mkdir -p "$(dirname '${path}')"\ncat > '${path}' <<'END'\n${text}END`);
+  }
+  sh("git init -q\ngit add -A\ngit commit -qm init");
+  return { cwd, sh, drift: makeDrift(cwd, rules) };
+}
+
+test("AC-20: нетронутое дерево и правка вне таблицы — не изменение", (t) => {
+  const { sh, drift } = repo(t);
+  assert.deepEqual(drift.changed(), []);
+  sh("sed -i 's/1/2/' src/app.ts && echo new > src/new.ts");
+  sh("mkdir -p node_modules/x dist && echo '{\"dependencies\":{\"a\":\"1\"}}' > node_modules/x/package.json && echo a > dist/a.js");
+  assert.deepEqual(drift.changed(), []);
+});
+
+test("AC-20: sed по файлам из таблицы виден, возврат снимает замечание", (t) => {
+  const { sh, drift } = repo(t);
+  sh("sed -i 's/int/bigint/' migrations/001.sql && sed -i 's/1/2/' src/api/users.ts && sed -i 's/16/17/' docker-compose.yml");
+  assert.deepEqual(drift.changed(), ["docker-compose.yml", "migrations/001.sql", "src/api/users.ts"]);
+  sh("git checkout -q -- .");
+  assert.deepEqual(drift.changed(), []);
+});
+
+test("AC-20: в манифестах важны только разделы зависимостей", (t) => {
+  const { sh, drift } = repo(t);
+  sh(`sed -i 's/"demo"/"other"/' package.json && sed -i 's/name = "demo"/name = "other"/' Cargo.toml`);
+  sh(`mkdir sub && echo '{"type":"module"}' > sub/package.json`);
+  assert.deepEqual(drift.changed(), []);
+  sh(`sed -i 's/"zod": "4"/"zod": "4", "ioredis": "5"/' package.json && sed -i 's/serde = "1"/serde = "2"/' Cargo.toml`);
+  sh(`echo '{"devDependencies":{"a":"1"}}' > sub/package.json`);
+  assert.deepEqual(drift.changed(), ["Cargo.toml", "package.json", "sub/package.json"]);
+});
+
+test("AC-20: удаление скриптом любого файла из git, в том числе вне таблицы", (t) => {
+  const { sh, drift } = repo(t);
+  sh("printf 'rm src/app.ts Cargo.toml\\n' > cleanup.sh && sh cleanup.sh");
+  assert.deepEqual(drift.changed(), ["Cargo.toml", "src/app.ts"]);
+});
+
+test("AC-20: новая миграция и новый compose", (t) => {
+  const { sh, drift } = repo(t);
+  sh("echo 'drop table users;' > migrations/002.sql && echo 'services: {}' > compose.yaml");
+  assert.deepEqual(drift.changed(), ["compose.yaml", "migrations/002.sql"]);
+});
+
+test("AC-20: коммит самого Claude ничего не прячет", (t) => {
+  const { sh, drift } = repo(t);
+  sh("echo 'drop table users;' > migrations/002.sql && git rm -q src/app.ts && git add -A && git commit -qm sneaky");
+  assert.deepEqual(drift.changed(), ["migrations/002.sql", "src/app.ts"]);
+});
+
+test("AC-20: accept() без путей принимает соседнее решение, но не найденное", (t) => {
+  const { sh, drift } = repo(t);
+  sh("sed -i 's/int/bigint/' migrations/001.sql");
+  assert.deepEqual(drift.changed(), ["migrations/001.sql"]);
+  sh("sed -i 's/bigint/text/' migrations/001.sql && sed -i 's/1/2/' src/api/users.ts");
+  drift.accept();
+  assert.deepEqual(drift.changed(), ["migrations/001.sql"]);
+});
+
+test("AC-20: после возврата файла accept() снова принимает разрешённую правку", (t) => {
+  const { sh, drift } = repo(t);
+  sh("sed -i 's/int/bigint/' migrations/001.sql");
+  drift.changed();
+  sh("git checkout -q -- .");
+  drift.changed();
+  sh("sed -i 's/int/text/' migrations/001.sql");
+  drift.accept();
+  assert.deepEqual(drift.changed(), []);
+});
+
+test("AC-20: accept(paths) принимает названное: файл, папку, абсолютный путь, удаление", (t) => {
+  const { cwd, sh, drift } = repo(t);
+  sh("sed -i 's/int/bigint/' migrations/001.sql && echo x > migrations/002.sql && sed -i 's/1/2/' src/api/users.ts");
+  sh("rm src/app.ts docker-compose.yml");
+  drift.changed();
+  drift.accept(["migrations", join(cwd, "src/app.ts")]);
+  assert.deepEqual(drift.changed(), ["docker-compose.yml", "src/api/users.ts"]);
+  drift.accept(["docker-compose.yml", "src/api/users.ts"]);
+  assert.deepEqual(drift.changed(), []);
+});

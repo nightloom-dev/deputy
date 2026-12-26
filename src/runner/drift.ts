@@ -1,0 +1,118 @@
+// Вторая проверка после фильтра (SPEC §6, ADR-0009): рабочее дерево против последнего разрешённого состояния.
+// Сравниваются файлы на диске, а не коммиты, поэтому коммит самого Claude ничего не скрывает.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { basename, join, relative, resolve } from "node:path";
+import type { DriftTracker, Rules } from "../contract.ts";
+
+const COMPOSE = /^(docker-compose.*|compose.*\.ya?ml)$/;
+const DISPOSABLE = /(^|\/)(node_modules|dist)(\/|$)/;
+const NPM_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
+  "bundleDependencies", "bundledDependencies"];
+const CARGO_SECTION = /(^|\.)(dev-|build-)?dependencies(\.|$)/;
+
+/** Путь лежит в одной из папок (или сам назван) из списка. */
+function under(path: string, roots: string[]): boolean {
+  return roots.some((root) => {
+    const clean = root.replace(/^\.\//, "").replace(/\/+$/, "");
+    return clean === "" || clean === "." || path === clean || path.startsWith(`${clean}/`);
+  });
+}
+
+function npmDependencies(text: string): string {
+  try {
+    const manifest = JSON.parse(text) as Record<string, unknown>;
+    return JSON.stringify(NPM_SECTIONS.map((section) =>
+      Object.entries((manifest[section] ?? {}) as object).sort(([a], [b]) => a.localeCompare(b))));
+  } catch {
+    return text; // не разобрать — любое изменение считаем изменением зависимостей
+  }
+}
+
+/** Строки разделов зависимостей без комментариев и пустых строк. */
+function cargoDependencies(text: string): string {
+  let section = "";
+  const found: string[] = [];
+  for (const line of text.split("\n").map((raw) => raw.trim())) {
+    if (line === "" || line.startsWith("#")) continue;
+    const header = /^\[\[?([^\]]+)\]/.exec(line);
+    if (header) section = header[1]!;
+    if (CARGO_SECTION.test(section)) found.push(line);
+  }
+  return found.join("\n");
+}
+
+export function makeDrift(cwd: string, rules: Rules): DriftTracker {
+  const listed = (...flags: string[]) =>
+    execFileSync("git", ["ls-files", "-z", ...flags], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+      .split("\0")
+      .filter((path) => path !== "" && !DISPOSABLE.test(path));
+
+  const inTable = (path: string) =>
+    basename(path) === "package.json" || basename(path) === "Cargo.toml" || COMPOSE.test(basename(path)) ||
+    under(path, rules.schemaPaths) || under(path, rules.apiPaths);
+
+  /** Отпечаток того, что в файле важно; null — файла нет. Вне таблицы важно только, есть ли он. */
+  const read = (path: string): string | null => {
+    const full = join(cwd, path);
+    try {
+      const stat = lstatSync(full);
+      if (stat.isDirectory()) return null;
+      if (!inTable(path)) return "";
+      if (stat.isSymbolicLink()) return `link:${readlinkSync(full)}`;
+      const content = readFileSync(full);
+      if (basename(path) === "package.json") return npmDependencies(content.toString());
+      if (basename(path) === "Cargo.toml") return cargoDependencies(content.toString());
+      return createHash("sha256").update(content).digest("hex");
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === "ENOENT" || code === "ENOTDIR") return null;
+      throw error;
+    }
+  };
+
+  /** Файлы под git (удаление любого — решение) и новые файлы из таблицы, кроме игнорируемых. */
+  const present = () => [...listed("--cached"), ...listed("--others", "--exclude-standard").filter(inTable)];
+
+  /** Разрешённое состояние: только существующие файлы. */
+  const allowed = new Map<string, string>();
+  const allow = (path: string) => {
+    const state = read(path);
+    if (state === null) allowed.delete(path);
+    else allowed.set(path, state);
+  };
+  present().forEach(allow);
+
+  let found = new Set<string>();
+
+  const known = () => [...new Set([...allowed.keys(), ...present()])];
+
+  /** Новый манифест без зависимостей зависимости не меняет. */
+  const emptyManifest = (path: string): string | null => {
+    if (basename(path) === "package.json") return npmDependencies("{}");
+    return basename(path) === "Cargo.toml" ? cargoDependencies("") : null;
+  };
+
+  const differs = (path: string) => {
+    const before = allowed.get(path) ?? null;
+    const now = read(path);
+    return before !== now && !(before === null && now === emptyManifest(path));
+  };
+
+  return {
+    changed: () => {
+      const paths = known().filter(differs).sort();
+      found = new Set(paths);
+      return paths;
+    },
+    accept: (paths) => {
+      if (!paths) return known().filter((path) => !found.has(path)).forEach(allow);
+      const roots = paths.map((path) => relative(cwd, resolve(cwd, path)));
+      for (const path of known().filter((candidate) => under(candidate, roots))) {
+        allow(path);
+        found.delete(path);
+      }
+    },
+  };
+}
