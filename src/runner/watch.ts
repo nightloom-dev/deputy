@@ -380,16 +380,26 @@ const ABOVE_PROTECTED = {
   home: { folders: [["~"], ["root"], ["home"], ["home", null]], contents: /^\.?\*{1,2}$/ },
 };
 
-/** Прячет от `parse` пробелы, кавычки и операторы в пути, который подставляют в скрипт; обратно — `resolveTarget`. */
+/**
+ * Прячет в известном пути то, что `parse`, `braces` и `isProtected` прочли бы как написанное Claude: пробелы, кавычки,
+ * операторы, `{a,b}`, `=`. Обратно — `unmasked`.
+ */
 function masked(path: string): string {
-  return path.replace(/[ \t\r\n"'`\\$;&|<>()#]/g, (char) => String.fromCharCode(0xe000 + char.charCodeAt(0)));
+  return path.replace(/[ \t\r\n"'`\\$;&|<>()#{},=]/g, (char) => String.fromCharCode(0xe000 + char.charCodeAt(0)));
+}
+
+function unmasked(text: string): string {
+  return text.replace(/[\ue000-\ue07f]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xe000));
+}
+
+function escaped(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /** Слово-путь: `~` и `$HOME` — условная папка `/~`, `$PWD` — текущая. */
 function resolveTarget(dir: string, target: string): string {
   const expanded = target.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, "/~").replace(/\$\{?PWD\}?/g, dir);
-  const unmasked = expanded.replace(/[\ue000-\ue07f]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xe000));
-  return posix.resolve(dir, unmasked);
+  return posix.resolve(dir, unmasked(expanded));
 }
 
 /** Может ли glob раскрыться в защищённый путь или в то, что внутри него. */
@@ -406,18 +416,27 @@ function globHits(path: string, protectedPath: (string | null)[]): boolean {
   });
 }
 
+/** Текст без папки проекта: сама она бывает внутри .claude/worktrees и защищённой не считается. */
+function withoutProject(text: string, root: string): string {
+  if (root.endsWith("/.claude")) return text; // проект — сами настройки: абсолютный путь к ним остаётся защищённым
+  return text.replace(new RegExp(`(?<![\\w.-])${escaped(root)}(?![\\w.-])`, "g"), ".");
+}
+
 /** Попадает ли абсолютный путь или glob в защищённое место. */
 function atProtected(path: string, root: string): boolean {
   // Путь внутри проекта берётся от корня: сам проект может лежать внутри .claude/worktrees.
   const inside = path === root || path.startsWith(`${root}/`);
-  const local = inside ? path.slice(root.length + 1) : path;
+  // Вне проекта оказывается и слово-скрипт `rm $PWD/x` целиком: путь проекта внутри него тоже не в счёт.
+  const local = inside ? path.slice(root.length + 1) : withoutProject(path, root);
   const places = inside ? [[".claude"]] : PROTECTED_SEGMENTS;
   return PROTECTED.some((pattern) => pattern.test(local)) || places.some((place) => globHits(local, place));
 }
 
 function isProtected(word: string, dir: string, root: string): boolean {
-  return braces(word.slice(word.indexOf("=") + 1)).some((variant) =>
-    PROTECTED.some((pattern) => pattern.test(word) || pattern.test(variant)) ||
+  const written = (text: string) => withoutProject(unmasked(text), root);
+  const value = word.replaceAll(root, masked(root));
+  return braces(value.slice(value.indexOf("=") + 1), root).some((variant) =>
+    PROTECTED.some((pattern) => pattern.test(written(word)) || pattern.test(written(variant))) ||
     atProtected(resolveTarget(dir, variant), root));
 }
 
@@ -474,11 +493,11 @@ function isAbove(path: string, { folders, contents }: { folders: (string | null)
 }
 
 /** `rm`, `mv`, `chmod`, `chown` и такой же `find` над папкой, внутри которой лежит защищённое. */
-function hitsAbove(program: string, args: string[], dir: string): boolean {
+function hitsAbove(program: string, args: string[], dir: string, root: string): boolean {
   if (!["rm", "mv", "chmod", "chown", "find"].includes(program)) return false;
   if (program === "find" && !findRuns(args, CHANGERS)) return false;
   const targets = program === "find" ? findStarts(args) : positional(args);
-  const paths = targets.flatMap(braces).map((target) => resolveTarget(dir, target));
+  const paths = targets.flatMap((target) => braces(target, root)).map((target) => resolveTarget(dir, target));
   const sources = program === "mv" ? paths.slice(0, -1) : paths; // перенос *в* домашнюю папку безопасен
   return paths.some((path) => isAbove(path, ABOVE_PROTECTED.opt)) ||
     sources.some((path) => isAbove(path, ABOVE_PROTECTED.home));
@@ -488,16 +507,21 @@ function hitsAbove(program: string, args: string[], dir: string): boolean {
 
 const DISPOSABLE = /(^|\/)(node_modules|dist)(\/|$)/;
 
-function braces(path: string): string[] {
+/** Раскрывает `{a,b}` только в написанном Claude: папку проекта `root` — не трогает. */
+function braces(path: string, root: string): string[] {
+  return expandBraces(path.replaceAll(root, masked(root)));
+}
+
+function expandBraces(path: string): string[] {
   const match = /\{([^{}]*,[^{}]*)\}/.exec(path);
   if (!match) return [path];
   const [head, tail] = [path.slice(0, match.index), path.slice(match.index + match[0].length)];
-  return match[1]!.split(",").flatMap((part) => braces(head + part + tail));
+  return match[1]!.split(",").flatMap((part) => expandBraces(head + part + tail));
 }
 
 /** `[…]` в glob — класс символов, а в имени из кавычек — сам текст со скобками: ловим оба. */
 function bracket(token: string): string {
-  const literal = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const literal = escaped(token);
   const negated = /^\[[!^]/.test(token);
   const body = token.slice(negated ? 2 : 1, -1);
   if (body.includes("[:")) return `(?:${literal}|[^/])`; // `[[:alpha:]]` — берём любой символ
@@ -523,13 +547,11 @@ function globToRegExp(glob: string): RegExp {
 
 /** Задевает ли цель `rm` хоть один файл под git, кроме node_modules и dist. */
 function hitsTracked(target: string, ctx: WatchContext): boolean {
-  return braces(target).some((variant) => {
-    const relative = posix.relative(ctx.cwd, variant);
-    // Сам корень или папка выше него — под удар попадает всё.
-    const everything = relative === "" || /^\.\.(\/\.\.)*$/.test(relative);
-    const pattern = globToRegExp(relative);
-    return [...ctx.tracked].some((file) => !DISPOSABLE.test(file) && (everything || pattern.test(file)));
-  });
+  const relative = posix.relative(ctx.cwd, target);
+  // Сам корень или папка выше него — под удар попадает всё.
+  const everything = relative === "" || /^\.\.(\/\.\.)*$/.test(relative);
+  const pattern = globToRegExp(relative);
+  return [...ctx.tracked].some((file) => !DISPOSABLE.test(file) && (everything || pattern.test(file)));
 }
 
 // --- таблица SPEC §6
@@ -715,14 +737,16 @@ function inspect(words: string[]): Category | null {
 }
 
 /** Цели `rm` и `git rm`; `git -C <папка>` меняет, откуда они считаются. */
-function removed(program: string, args: string[], dir: string): string[] {
-  if (program === "rm" || program === "unlink") return positional(args).map((target) => resolveTarget(dir, target));
+function removed(program: string, args: string[], dir: string, root: string): string[] {
+  const resolved = (targets: string[], base: string) =>
+    targets.flatMap((target) => braces(target, root)).map((target) => resolveTarget(base, target));
+  if (program === "rm" || program === "unlink") return resolved(positional(args), dir);
   if (program !== "git") return [];
   const [sub, ...rest] = skipFlags(args, GIT_FLAGS);
   if (sub !== "rm" || rest.includes("--dry-run") || rest.includes("-n")) return [];
   const flags = args.slice(0, args.indexOf(sub));
   const base = flags.reduce((from, flag, i) => (flags[i - 1] === "-C" ? resolveTarget(from, flag) : from), dir);
-  return positional(rest).map((target) => resolveTarget(base, target));
+  return resolved(positional(rest), base);
 }
 
 /** Есть ли среди того, что найдёт `find`, файлы под git. */
@@ -732,12 +756,13 @@ function findsTracked(args: string[], dir: string, ctx: WatchContext): boolean {
   const simple = !args.some((arg) => ["!", "-not", "-o"].includes(arg));
   const name = simple && args.includes("-name") ? globToRegExp(args[args.indexOf("-name") + 1] ?? "*") : null;
   const tracked = new Set([...ctx.tracked].filter((file) => !name || name.test(posix.basename(file))));
-  return starts.some((start) => hitsTracked(resolveTarget(dir, start), { ...ctx, tracked }));
+  return starts.flatMap((start) => braces(start, ctx.cwd))
+    .some((start) => hitsTracked(resolveTarget(dir, start), { ...ctx, tracked }));
 }
 
 /** Что `programs` делают с тем, что нашёл `find`: по конвейеру или через `$( … )`. */
 function consumed(programs: string[], { args, dir }: Search, ctx: WatchContext): Category | null {
-  if (programs.some((program) => CHANGERS.includes(program)) && hitsAbove("find", [...args, "-delete"], dir)) {
+  if (programs.some((program) => CHANGERS.includes(program)) && hitsAbove("find", [...args, "-delete"], dir, ctx.cwd)) {
     return "irreversible";
   }
   return programs.some((program) => REMOVERS.includes(program)) && findsTracked(args, dir, ctx) ? "delete" : null;
@@ -871,8 +896,8 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     const shellDir = dirs[0] ?? ctx.cwd;
     // `uv --directory` и `poetry -C` меняют папку команды, но не оболочки: `$PWD`, `$( … )` и `>` считаются от прежней.
     const dir = chdirs.reduce((from, to) => changeDir([to], from, ctx.cwd), shellDir);
-    const expanded = (list: string[], pwd = shellDir) =>
-      dir === shellDir ? list : list.map((word) => word.replace(/\$\{?PWD\}?/g, () => pwd));
+    const expanded = (list: string[]) =>
+      dir === shellDir ? list : list.map((word) => word.replace(/\$\{?PWD\}?/g, () => masked(shellDir)));
     const paths = expanded(args);
     const substituted: Search[] = [];
     for (const inner of substitutions) {
@@ -885,8 +910,8 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
       substituted, variables);
     if (expanded([...words, ...command.patterns]).some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
     if (redirects.some((word) => isProtected(word, shellDir, ctx.cwd))) found.push("irreversible");
-    if (hitsAbove(program, paths, dir)) found.push("irreversible");
-    const targets = removed(program, paths, dir);
+    if (hitsAbove(program, paths, dir, ctx.cwd)) found.push("irreversible");
+    const targets = removed(program, paths, dir, ctx.cwd);
     if (targets.some((target) => hitsTracked(target, ctx))) found.push("delete");
     if (program === "find" && findRuns(paths, REMOVERS) && findsTracked(paths, dir, ctx)) found.push("delete");
     // Перенаправление после `)` — ещё та же подоболочка.
@@ -914,7 +939,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     // Кавычки после разбора не различить: `$PWD` во вложенном скрипте — папка обёртки (`'…'`) или оболочки (`"…"`),
     // поэтому проверяем оба прочтения.
     const runs = (scripts: string[]) => {
-      for (const inner of new Set([...scripts, ...expanded(scripts, masked(shellDir))])) found.push(classifyScript(inner, ctx, dir));
+      for (const inner of new Set([...scripts, ...expanded(scripts)])) found.push(classifyScript(inner, ctx, dir));
     };
     if (SHELL.test(program)) runs(shellInput(args, heredocs, piped));
     else if (program === "eval") runs([args.join(" ")]);
@@ -1083,7 +1108,7 @@ export const classify: Classify = ({ tool, input }, ctx) => {
   }
   if (tool === "AskUserQuestion") return "question";
   const hitsProtected = toolPaths(tool, fields, ctx.cwd).some((path) =>
-    braces(path).some((variant) => atProtected(resolveTarget(ctx.cwd, variant), ctx.cwd)));
+    braces(path, ctx.cwd).some((variant) => atProtected(resolveTarget(ctx.cwd, variant), ctx.cwd)));
   if (hitsProtected) return "irreversible";
   return ["Write", "Edit", "NotebookEdit"].includes(tool) ? classifyEdit(tool, fields, ctx) : null;
 };
