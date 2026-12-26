@@ -54,9 +54,11 @@ const BARE_SLASH = String.raw`(?:(?:\\\\)+(?![nrt"'${TICK}\\])|\\(?![nrt\s"'${TI
 // Перед `,`, `&`, `|` то же — если до неё в строке есть такая же, открытая после разделителя, оператора или пробела:
 // `x="a",`, `x+"a",`. Экранированная кавычка внутри соседней строки её не кончает: `x="a\"b",`. Длину соседней строки
 // не ограничиваем: просмотр назад кончается на первой неэкранированной такой же кавычке, квадратичного времени нет.
+// Но `…пробел", "&…` — это конец строки и начало следующей (`f("x ", "&token="$T)`): строка `", "` перед `&` — не код.
 function openedBefore(quote: string): string {
   const content = String.raw`(?:\\${quote}|(?!${quote})[^\r\n])*`;
-  const neighbor = String.raw`(?=[,&|])(?<=(?<![^=(\[{:,&|+\-*?!<>; \t\r\n])${quote}${content}${quote})`;
+  const nextArgument = String.raw`(?=&)(?<=[ \t]${quote}[ \t]{0,32},[ \t]{0,32}${quote})`;
+  const neighbor = String.raw`(?=[,&|])(?!${nextArgument})(?<=(?<![^=(\[{:,&|+\-*?!<>; \t\r\n])${quote}${content}${quote})`;
   return String.raw`(?<=${quote}(?!;|${neighbor})[^\s"'${TICK}\\]{0,200}(?:${NAMES})${SIGN_PART}${quote})`;
 }
 function closesString(quote: string): string {
