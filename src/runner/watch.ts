@@ -17,6 +17,7 @@ type Command = {
   redirects: string[];
   heredocs: string[]; // и here-string: всё, что уходит команде на вход
   substitutions: string[]; // `$( … )` и обратные кавычки: выполняются в папке своей команды
+  patterns: string[]; // образцы веток у `case … in`: не команды, но пути в них тоже сверяются
   open: number; // сколько подоболочек открылось перед командой
   close: number; // и закрылось после неё
   definition: boolean; // перед командой стоит `имя()`: это тело функции
@@ -24,7 +25,7 @@ type Command = {
 };
 
 function emptyCommand(): Command {
-  return { words: [], redirects: [], heredocs: [], substitutions: [], open: 0, close: 0, definition: false, op: "" };
+  return { words: [], redirects: [], heredocs: [], substitutions: [], patterns: [], open: 0, close: 0, definition: false, op: "" };
 }
 
 /** Конец `$( … )`: индекс парной скобки с учётом кавычек и вложенности. */
@@ -43,13 +44,31 @@ function closing(script: string, from: number): number {
   return script.length;
 }
 
-/** `$( … )` в теле heredoc без кавычек у разделителя тоже выполняется. */
-function substitutionsIn(text: string): string[] {
-  return [...text.matchAll(/\$\(/g)].map(({ index }) => text.slice(index + 2, closing(text, index + 2)));
+/** Конец `$( … )` с `case` внутри: `)` образца не в счёт — идём дальше, пока `case` не закрыт `esac`. */
+function substitutionEnd(script: string, from: number): number {
+  let end = closing(script, from);
+  while (end < script.length) {
+    const text = script.slice(from, end);
+    const cases: Command[] = [];
+    if (/\bcase\b/.test(text)) parse(text, cases);
+    if (!cases.length) break;
+    end = closing(script, end + 1);
+  }
+  return end;
 }
 
-/** Делит по `&&`, `||`, `;`, `|`, `&`, переводам строк и скобкам; кавычки не режет. */
-function parse(script: string): Command[] {
+/** `$( … )` в теле heredoc без кавычек у разделителя тоже выполняется. */
+function substitutionsIn(text: string): string[] {
+  return [...text.matchAll(/\$\(/g)].map(({ index }) => text.slice(index + 2, substitutionEnd(text, index + 2)));
+}
+
+/** То же и в обратных кавычках — в тексте, который сам командой не станет. */
+function allSubstitutionsIn(text: string): string[] {
+  return [...substitutionsIn(text), ...[...text.matchAll(/`([^`]*)`/g)].map((found) => found[1]!)];
+}
+
+/** Делит по `&&`, `||`, `;`, `|`, `&`, переводам строк и скобкам; кавычки не режет. В `cases` — незакрытые `case`. */
+function parse(script: string, cases: Command[] = []): Command[] {
   const commands: Command[] = [];
   const pending: { end: string; literal: boolean; into: Command }[] = [];
   let command = emptyCommand();
@@ -57,6 +76,9 @@ function parse(script: string): Command[] {
   let literal = false; // в слове были кавычки или `\`
   let target: "words" | "redirects" | "heredocs" | "delimiter" = "words";
   let quote = "";
+  let branch = false; // дальше образец ветки или `esac`
+  let test = false; // внутри `[[ … ]]`: `&&`, `||` и скобки в нём команд не делят
+  let tested = false; // последнее слово — `]]`, закрывшее проверку
 
   const add = (text: string) => (word = (word ?? "") + text);
   /** Что подставить в слово на место `$( … )`; саму подстановку проверят отдельно. */
@@ -67,10 +89,36 @@ function parse(script: string): Command[] {
   const endWord = () => {
     if (word === null) return;
     if (target === "delimiter") pending.push({ end: word, literal, into: command });
-    else command[target].push(word);
+    else {
+      if (target === "words") {
+        if (tested && !literal && atKeyword([word])) { // `[[ x ]] esac`: ключевое слово — уже другая команда
+          const keyword = word;
+          word = null;
+          endCommand(";");
+          word = keyword;
+        }
+        const first = !literal && atKeyword(command.words);
+        if (word === "esac" && first) cases.pop();
+        tested = test && word === "]]" && !literal;
+        test = (test && !tested) || (word === "[[" && first);
+      }
+      command[target].push(word);
+    }
+    const header = target === "words" && word === "in" && caseWords()?.length === 3;
     word = null;
     literal = false;
     target = "words";
+    if (header) {
+      cases.push(command);
+      branch = true;
+      endCommand("in");
+    }
+  };
+  /** Слова текущей команды начиная с `case`: пока это заголовок `case слово in`. */
+  const caseWords = () => {
+    const words = command.words[0] === "function" ? command.words.slice(2) : command.words;
+    const from = words.findIndex((before) => !KEYWORDS.has(before));
+    return words[from] === "case" ? words.slice(from) : null;
   };
   const endCommand = (op: string) => {
     endWord();
@@ -88,6 +136,24 @@ function parse(script: string): Command[] {
   for (let i = 0; i < script.length; i++) {
     const char = script.charAt(i);
     const next = script.charAt(i + 1);
+    // `)` образца ветки не закрывает подоболочку, `|` в нём — не конвейер.
+    if (branch && !" \t\n#".includes(char) && !(char === "\\" && next === "\n")) {
+      branch = false;
+      const from = char === "(" ? i + 1 : i;
+      const end = closing(script, from);
+      if (end < script.length && !/^esac(?![^\s;&|()<>])/.test(script.slice(i))) {
+        const text = script.slice(from, end);
+        const header = cases.at(-1)!;
+        header.patterns.push(...text.split("|").map((pattern) => pattern.replace(/["'\\]/g, "").trim()));
+        header.substitutions.push(...allSubstitutionsIn(text));
+        i = end;
+        continue;
+      }
+    }
+    if (test && !quote && "&|();\n".includes(char)) {
+      endWord();
+      if (test) continue;
+    }
     if (quote === "'") {
       if (char === "'") quote = "";
       else add(char);
@@ -96,7 +162,7 @@ function parse(script: string): Command[] {
       if (next !== "\n") add(next);
       i++;
     } else if (char === "$" && next === "(") {
-      const end = closing(script, i + 2);
+      const end = substitutionEnd(script, i + 2);
       add(substitute(script.slice(i + 2, end)));
       i = end;
     } else if (char === "`") {
@@ -117,7 +183,7 @@ function parse(script: string): Command[] {
       i = (end < 0 ? script.length : end) - 1;
     } else if (char === "<" && next === "(") {
       endWord(); // `<( … )` — та же подстановка: вывод уходит своей команде
-      const end = closing(script, i + 2);
+      const end = substitutionEnd(script, i + 2);
       add(substitute(script.slice(i + 2, end)));
       i = end;
     } else if (char === ">" || char === "<" || (char === "&" && next === ">")) {
@@ -142,14 +208,27 @@ function parse(script: string): Command[] {
         into.heredocs.push(body.join("\n"));
         if (!quoted) into.substitutions.push(...substitutionsIn(body.join("\n")));
       }
-      endCommand(";");
+      // `case слово` и `in` могут стоять на разных строках.
+      if (caseWords()?.length !== 2) endCommand(";");
     } else if (char === "(" && (word as string | null)?.endsWith("=")) {
       const end = closing(script, i + 1); // `x=( … )` — значение массива
       add(substitute(script.slice(i + 1, end)));
       i = end;
     } else if (char === "(") {
+      endWord();
+      if (branch) { // `in(a)`: скобка открывает образец
+        i--;
+        continue;
+      }
+      if (next === "(" && command.words.at(-1) === "for") { // `for ((;;))`: `;;` здесь не конец ветки
+        const end = closing(script, i + 1);
+        command.substitutions.push(...allSubstitutionsIn(script.slice(i + 1, end)));
+        endCommand(";");
+        i = end;
+        continue;
+      }
       const empty = /^[ \t]*\)/.exec(script.slice(i + 1));
-      const name = word ?? command.words.at(-1);
+      const name = command.words.at(-1);
       endCommand(char);
       if (empty && name) { // `имя()` — определение функции
         command.definition = true;
@@ -160,6 +239,10 @@ function parse(script: string): Command[] {
       const last = commands.at(-1);
       if (command.open) command.open--;
       else if (last) last.close++;
+    } else if (cases.length && char === ";" && (next === ";" || next === "&")) {
+      endCommand(";"); // `;;`, `;&`, `;;&` — конец ветки
+      branch = true;
+      i += script.charAt(i + 2) === "&" && next === ";" ? 2 : 1;
     } else if (";|&".includes(char)) {
       const double = char !== ";" && next === char;
       endCommand(double ? char + char : char);
@@ -176,6 +259,11 @@ const KEYWORDS = new Set(["{", "}", "!", "if", "then", "else", "elif", "do", "wh
 /** Составные команды: `cd` внутри них в конвейере, фоне и теле функции наружу не выходит. */
 const OPENERS = new Set(["{", "if", "while", "until", "for", "select", "case"]);
 const CLOSERS = new Set(["}", "fi", "done", "esac"]);
+
+/** Дальше может стоять ключевое слово, и после закрытой составной команды тоже: `fi esac`. */
+function atKeyword(words: string[]): boolean {
+  return words.every((word) => KEYWORDS.has(word) || CLOSERS.has(word));
+}
 /** Обёртки перед настоящей командой и их флаги со значением. */
 const WRAPPERS: Record<string, string[]> = {
   sudo: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "--user", "--group", "--chdir", "--host",
@@ -795,7 +883,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     for (const search of fed) found.push(consumed(applied(code), search, ctx));
     assign(program === "" ? words : /^(export|local|declare|typeset|readonly)$/.test(program) ? args : [],
       substituted, variables);
-    if (expanded(words).some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
+    if (expanded([...words, ...command.patterns]).some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
     if (redirects.some((word) => isProtected(word, shellDir, ctx.cwd))) found.push("irreversible");
     if (hitsAbove(program, paths, dir)) found.push("irreversible");
     const targets = removed(program, paths, dir);
