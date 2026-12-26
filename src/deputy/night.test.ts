@@ -587,6 +587,7 @@ test("resume не дошёл — отправляем снова; на 409 см�
   await lost.night.settled();
   assert.deepEqual(lost.resumes(), ["toolu_night_1", "toolu_night_1"]);
   assert.deepEqual(lost.result(), ["done", null]);
+  assert.equal(lost.db.getRun("run-night-1")?.continued, false);
 
   const taken = flaky([{ events: [...seq(1, 3), ...done] }], [{ status: "running" }], (_, call) => call === 2);
   await taken.night.start(task);
@@ -658,6 +659,7 @@ test("AC-22: итог есть, а resume не дошёл — runner ждёт, �
 
   assert.deepEqual(stood.resumes(), ["toolu_night_1"]);
   assert.deepEqual(stood.result(), ["done", null]);
+  assert.equal(stood.db.getRun("run-night-1")?.continued, false); // ответ на deferred — не продолжение
 });
 
 test("AC-22: resume дошёл — после перезапуска только дочитываем; runner молчит — ждём его", async () => {
