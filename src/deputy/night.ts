@@ -11,6 +11,7 @@ import type { Db } from "./db.ts";
 
 const AWAKE_MINUTES = 15;
 const RENEW_MS = 10 * 60_000;
+const SILENCE_MS = 60_000; // runner шлёт пустую строку каждые 15 с (contracts/runner.md): четыре пропущены — соединения нет
 const LEASE_TIMEOUT_MS = 30_000; // зависшая команда не должна держать очередь вызовов
 const ATTEMPTS = 8; // подряд без толку: с паузами это около двух минут
 const backoff = (attempt: number) => Math.min(1000 * 2 ** (attempt - 1), 30_000);
@@ -35,14 +36,31 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
       if (response.status !== 202) throw new Error(`runner: POST /run ответил ${response.status}`);
     },
     events: async function* (after) {
-      const response = await fetcher(`${base}/events?after=${after}`);
+      const silent = new AbortController();
+      /** Ждём только сеть: пока потребитель занят событием, тишина не считается. */
+      const heard = async <T>(pending: Promise<T>) => {
+        const timer = setTimeout(() => silent.abort(new Error("runner: GET /events молчит")), SILENCE_MS);
+        try {
+          return await pending;
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      const response = await heard(fetcher(`${base}/events?after=${after}`, { signal: silent.signal }));
       if (!response.ok || !response.body) throw new Error(`runner: GET /events ответил ${response.status}`);
-      let rest = "";
-      for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
-        const lines = (rest + chunk).split("\n");
-        rest = lines.pop() ?? "";
-        // пустая строка — сигнал, что соединение живо
-        for (const line of lines) if (line.trim()) yield RunnerEventSchema.parse(JSON.parse(line));
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      try {
+        let rest = "";
+        for (;;) {
+          const { done, value } = await heard(reader.read());
+          if (done) return;
+          const lines = (rest + value).split("\n");
+          rest = lines.pop() ?? "";
+          // пустая строка — сигнал, что соединение живо
+          for (const line of lines) if (line.trim()) yield RunnerEventSchema.parse(JSON.parse(line));
+        }
+      } finally {
+        await reader.cancel().catch(() => {}); // после обрыва поток уже с ошибкой
       }
     },
     state: async () => {
