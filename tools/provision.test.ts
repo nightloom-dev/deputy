@@ -45,11 +45,13 @@ else if (group === "services") {
 } else if (group === "config") {
   change();
   if (args.includes("--url-auth")) state.sprites[args[5]].services.http.exposure = "public";
+  if (args.includes("--private-service")) state.sprites[args[5]].services[after("--private-service")].exposure = "authenticated";
 } else { console.error("подставной fly не знает: " + line); process.exit(2); }
 fs.writeFileSync(file, JSON.stringify(state));
 `;
 
-type State = { sprites: Record<string, unknown>; grants: Record<string, unknown>; changes: string[] };
+type Sprite = { services: Record<string, { exposure: string }> };
+type State = { sprites: Record<string, Sprite>; grants: Record<string, unknown>; changes: string[] };
 
 async function stand() {
   const dir = await mkdtemp(join(tmpdir(), "provision-"));
@@ -76,7 +78,13 @@ async function stand() {
     await writeFile(file, JSON.stringify({ ...state, changes: [] }));
     return { ...result, state };
   };
-  return run;
+  // Кто-то открыл адрес сервиса мимо скрипта.
+  const expose = async (sprite: string, service: string) => {
+    const state = JSON.parse(await readFile(file, "utf8")) as State;
+    state.sprites[sprite]!.services[service]!.exposure = "public";
+    await writeFile(file, JSON.stringify(state));
+  };
+  return Object.assign(run, { expose });
 }
 
 const count = (changes: string[], start: string) => changes.filter((line) => line.startsWith(start)).length;
@@ -112,6 +120,31 @@ test("первый запуск создаёт весь стенд, второй
     [],
   );
   assert.match(second.output, /Sprite work: есть[\s\S]*грант deputy-work-runner: есть[\s\S]*сервис admin на deputy: есть/);
+});
+
+test("окружение ставится на оба Sprite, sudo у пользователя — только на work", async () => {
+  const run = await stand();
+  const { changes } = (await run()).state;
+  const runtime = changes.filter((line) => line.startsWith("sprites exec") && line.includes("useradd"));
+  assert.equal(runtime.length, 2);
+  assert.match(runtime[0] ?? "", /^sprites exec -o test-org -s work [\s\S]* provision deputyd sudo$/);
+  assert.match(runtime[1] ?? "", /^sprites exec -o test-org -s deputy [\s\S]* provision deputyd no$/);
+});
+
+test("открытый адрес runner и admin закрывается повторным запуском", async () => {
+  const run = await stand();
+  await run();
+  await run.expose("work", "runner");
+  await run.expose("deputy", "admin");
+  const result = await run();
+  assert.equal(result.code, 0, result.output);
+  assert.deepEqual(
+    result.state.changes.filter((line) => line.startsWith("sprites config update")),
+    [
+      "sprites config update -o test-org work --private-service runner",
+      "sprites config update -o test-org deputy --private-service admin",
+    ],
+  );
 });
 
 test("сбой шага останавливает скрипт, повторный запуск доделывает", async () => {
