@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
@@ -38,7 +38,7 @@ else if (group === "exec") {
   const command = args[args.indexOf("-lc") + 1];
   if (command.includes('cat "$1/.provision-sum"')) process.stdout.write(state.sums[name] ?? "");
   else { change(); if (command.includes('tee "$1/.provision-sum"')) state.sums[name] = args.at(-1); }
-} else if (group === "file") change();
+} else if (group === "file") { change(); fs.copyFileSync(args.at(-2), process.env.FAKE_STATE + "." + after("-s") + ".tgz"); }
 else if (group === "services") {
   change();
   if (verb === "register") state.sprites[args[5]].services[args[6]] = { description: after("--description"), exposure: "authenticated" };
@@ -53,7 +53,7 @@ fs.writeFileSync(file, JSON.stringify(state));
 type Sprite = { services: Record<string, { exposure: string }> };
 type State = { sprites: Record<string, Sprite>; grants: Record<string, unknown>; changes: string[] };
 
-async function stand() {
+async function stand(provision = script) {
   const dir = await mkdtemp(join(tmpdir(), "provision-"));
   dirs.push(dir);
   const file = join(dir, "state.json");
@@ -70,7 +70,7 @@ async function stand() {
       ...secrets,
       ...env,
     };
-    const result = await promisify(execFile)("bash", [script], { env: full }).then(
+    const result = await promisify(execFile)("bash", [provision], { env: full }).then(
       ({ stdout, stderr }) => ({ code: 0, output: stdout + stderr }),
       (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, output: error.stdout + error.stderr }),
     );
@@ -84,7 +84,10 @@ async function stand() {
     state.sprites[sprite]!.services[service]!.exposure = "public";
     await writeFile(file, JSON.stringify(state));
   };
-  return Object.assign(run, { expose });
+  // Что лежало в последнем архиве, отправленном на Sprite.
+  const pushed = async (sprite: string) =>
+    (await promisify(execFile)("tar", ["-tzf", `${file}.${sprite}.tgz`])).stdout.split("\n");
+  return Object.assign(run, { expose, pushed });
 }
 
 const count = (changes: string[], start: string) => changes.filter((line) => line.startsWith(start)).length;
@@ -167,6 +170,36 @@ test("код, не доехавший до перезапуска сервиса
   const resumed = await run();
   assert.equal(count(resumed.state.changes, "sprites file push -o test-org -s work"), 1);
   assert.equal(count(resumed.state.changes, "sprites services restart -o test-org work runner"), 1);
+});
+
+test("results.json из корня едет вместе с кодом и меняет контрольную сумму", async () => {
+  // Свой корень репо: настоящий трогать нельзя.
+  const root = await mkdtemp(join(tmpdir(), "provision-root-"));
+  dirs.push(root);
+  await mkdir(join(root, "tools"));
+  await mkdir(join(root, "src"));
+  await copyFile(script, join(root, "tools", "provision.sh"));
+  for (const name of ["package.json", "package-lock.json", "src/a.ts"]) await writeFile(join(root, name), "{}");
+  const run = await stand(join(root, "tools", "provision.sh"));
+
+  const bare = await run();
+  assert.equal(bare.code, 0, bare.output);
+  assert.ok(!(await run.pushed("deputy")).includes("results.json"));
+
+  await writeFile(join(root, "results.json"), '{"runs":[]}');
+  const added = await run();
+  assert.equal(added.code, 0, added.output);
+  assert.equal(count(added.state.changes, "sprites file push -o test-org -s deputy"), 1);
+  assert.ok((await run.pushed("deputy")).includes("results.json"));
+  // Старый файл на Sprite убирается до распаковки.
+  const unpack = added.state.changes.find((line) => line.includes("-s deputy") && line.includes("tar --no-same-owner")) ?? "";
+  assert.match(unpack, /rm -rf [^\n]*"\$1\/results\.json"[\s\S]*tar --no-same-owner/);
+
+  const repeated = await run();
+  assert.equal(count(repeated.state.changes, "sprites file push"), 0);
+
+  await writeFile(join(root, "results.json"), '{"runs":[1]}');
+  assert.equal(count((await run()).state.changes, "sprites file push -o test-org -s deputy"), 1);
 });
 
 test("ключи из окружения не попадают ни в вывод, ни в вызовы fly", async () => {
