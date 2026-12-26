@@ -321,6 +321,27 @@ test('кавычка, закрывающая строку с token=, не отк
   for (const text of samples) assert.equal(redact(text), text);
 });
 
+test('кавычка перед следующей строкой не делает переменную значением', () => {
+  const samples = [
+    'curl -d "token="$TOKEN "https://x"',
+    "curl -d 'token='$TOKEN 'https://x'",
+    'curl -d "token="$token -H "X: y"',
+    'curl -d "password="$(cat f) "$URL"',
+    '{"command":"curl -d \\"token=\\"$TOKEN \\"https://x\\""}',
+  ];
+  for (const text of samples) assert.equal(redact(text), text);
+
+  const p = 'hunter' + '2';
+  const secrets: [string, string][] = [
+    [`curl -d "token="$TOKEN password=${p} "x"`, 'curl -d "token="$TOKEN password=[секрет] "x"'],
+    [`{a:"x",password:"$${p} "}`, '{a:"x",password:"[секрет]"}'],
+    [`a="x",password="$${p} " ; next`, 'a="x",password="[секрет]" ; next'],
+    [`password="$${p} "x`, 'password="[секрет]"x'],
+    [`f("a",password="$${p} ".trim())`, 'f("a",password="[секрет]".trim())'],
+  ];
+  for (const [text, clean] of secrets) assert.equal(redact(text), clean);
+});
+
 test('после закрывающей кавычки буквальное значение и следующий секрет вырезаются', () => {
   const p = 'hunter' + '2';
   const samples: [string, string][] = [
