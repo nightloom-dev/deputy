@@ -1,13 +1,17 @@
 // HTTP-сервис runner на work: маршруты SPEC §6 и файл событий (docs/architecture/contracts/runner.md) — и один
 // отрезок запуска Claude (makeLaunch): query из Agent SDK приходит аргументом, его же зовёт eval без HTTP.
+// `node src/runner/server.ts` — процесс на work: настоящие query и watch.
+import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import type { HookCallback, Options, SDKMessage, SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { dirname } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { RunnerEventSchema, RunRequestSchema } from "../contract.ts";
 import type { Category, Classify, Rules, RunnerEvent, RunnerState, RunRequest, WatchContext } from "../contract.ts";
+import { classify } from "./watch.ts";
 
 type WithoutStamp<E> = E extends unknown ? Omit<E, "seq" | "ts" | "runId"> : never;
 /** Событие без номера, времени и ID запуска: их ставит сервер. */
@@ -136,6 +140,29 @@ export function makeLaunch({ query, classify, cwd, context, sync = () => promisi
       emit({ type: "deferred", sessionId: result.session_id, toolUseId, tool, input, category, ...spent });
     } else emit({ type: "done", result: result.result, ...spent });
   };
+}
+
+/** WatchContext проекта на диске: список файлов под git и чтение файла — свежие на каждый вызов. */
+function projectContext(cwd: string): (rules: Rules) => Promise<WatchContext> {
+  return async (rules) => {
+    const { stdout } = await promisify(execFile)("git", ["ls-files", "-z"], { cwd, maxBuffer: 64 * 1024 * 1024 });
+    const readFile = (path: string): string | null => {
+      try {
+        return readFileSync(resolve(cwd, path), "utf8");
+      } catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+        // Прочие сбои чтения — не «файла нет»: хук остановит вызов.
+        if (code === "ENOENT" || code === "ENOTDIR") return null;
+        throw error;
+      }
+    };
+    return { cwd, rules, tracked: new Set(stdout.split("\0").filter(Boolean)), readFile };
+  };
+}
+
+/** Запуск в настоящем проекте: watch решает по состоянию папки cwd. */
+export function makeProjectLaunch(deps: Pick<LaunchDeps, "query" | "cwd" | "sync">): Launch {
+  return makeLaunch({ ...deps, classify, context: projectContext(deps.cwd) });
 }
 
 const KEEPALIVE_MS = 15_000;
@@ -271,4 +298,16 @@ function isFinal<E extends NewEvent>(event: E): event is Extract<E, { type: "def
 function reply(res: ServerResponse, status: number, body?: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(body === undefined ? undefined : JSON.stringify(body));
+}
+
+if (import.meta.main) {
+  // Порт SPEC §6; переменные нужны стенду с другой папкой и тестам.
+  const port = Number(process.env.DEPUTY_RUNNER_PORT || 8090);
+  const eventsFile = process.env.DEPUTY_EVENTS_FILE || "/opt/deputy/data/events.jsonl";
+  const cwd = resolve(process.env.DEPUTY_PROJECT_DIR || join(homedir(), "project"));
+  const server = createRunnerServer({ eventsFile, launch: makeProjectLaunch({ query: sdkQuery, cwd }) });
+  server.listen(port, () => {
+    const address = server.address() as { port: number };
+    console.log(`runner: порт ${address.port}, проект ${cwd}, события ${eventsFile}`);
+  });
 }

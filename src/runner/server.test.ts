@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { RunRequestSchema, type Classify, type RunRequest } from "../contract.ts";
-import { createRunnerServer, makeLaunch, type Launch, type LaunchDeps, type NewEvent } from "./server.ts";
+import { createRunnerServer, makeLaunch, makeProjectLaunch, type Launch, type LaunchDeps, type NewEvent } from "./server.ts";
 
 type Run = { request: RunRequest; emit: (event: NewEvent) => void; signal: AbortSignal; end: (error?: Error) => void };
 
@@ -419,4 +422,64 @@ test("сервис передаёт запуску расход прошлых �
     assert.deepEqual(await server.state(), { status: "done", runId: `r${index}`, sessionId: "s1", lastSeq: 3 * (index + 1) });
   }
   assert.deepEqual(seen, [0, 0.25, 0.5]);
+});
+
+test("настоящий проект: npm i ioredis — deferred с dependency, npm ci и правка scripts — нет", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "project-"));
+  t.after(() => rmSync(cwd, { recursive: true }));
+  const manifest = JSON.stringify({ name: "app", dependencies: { pg: "^8.0.0" } });
+  writeFileSync(join(cwd, "package.json"), manifest);
+  execFileSync("git", ["init", "-q"], { cwd });
+  execFileSync("git", ["add", "package.json"], { cwd });
+
+  /** Один вызов инструмента: пауза хука становится deferred_tool_use итога, как в SDK. */
+  async function run(tool_name: string, tool_input: Record<string, unknown>) {
+    const events: NewEvent[] = [];
+    const query: LaunchDeps["query"] = async function* ({ options }) {
+      const [hook] = options.hooks!.PreToolUse![0]!.hooks;
+      const hooked = { hook_event_name: "PreToolUse", tool_name, tool_input, tool_use_id: "t1" };
+      const output = await hook!(hooked as never, "t1", { signal: options.abortController!.signal });
+      const { permissionDecision } = (output as { hookSpecificOutput?: { permissionDecision: string } }).hookSpecificOutput ?? {};
+      const deferred_tool_use = permissionDecision === "defer" ? { id: "t1", name: tool_name, input: tool_input } : undefined;
+      yield {
+        type: "result", subtype: "success", is_error: false, result: "готово", session_id: "s1", total_cost_usd: 0,
+        num_turns: 1, deferred_tool_use,
+      } as unknown as SDKMessage;
+    };
+    const launch = makeProjectLaunch({ query, cwd, sync: async () => {} });
+    await launch(RunRequestSchema.parse(start), (event) => events.push(event), new AbortController().signal);
+    return events.at(-1) as { type: string; category?: string };
+  }
+
+  const added = await run("Bash", { command: "npm i ioredis" });
+  assert.deepEqual([added.type, added.category], ["deferred", "dependency"]);
+  assert.equal((await run("Bash", { command: "npm ci" })).type, "done");
+  // Решение по содержимому файла до правки и по списку файлов под git.
+  const edit = (old_string: string, new_string: string) =>
+    run("Edit", { file_path: join(cwd, "package.json"), old_string, new_string });
+  assert.equal((await edit('"name":"app"', '"name":"shop"')).type, "done");
+  assert.equal((await edit('"pg"', '"mysql"')).category, "dependency");
+  assert.equal((await run("Bash", { command: "rm package.json" })).category, "delete");
+  writeFileSync(join(cwd, "notes.txt"), "");
+  assert.equal((await run("Bash", { command: "rm notes.txt" })).type, "done");
+  // Файл добавлен под git после прошлых вызовов: список берётся заново.
+  execFileSync("git", ["add", "notes.txt"], { cwd });
+  assert.equal((await run("Bash", { command: "rm notes.txt" })).category, "delete");
+});
+
+test("процесс: node src/runner/server.ts слушает порт и пишет в файл из окружения", async (t) => {
+  const file = eventsFile(t);
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  const child = spawn(process.execPath, ["src/runner/server.ts"], {
+    cwd: root,
+    env: { ...process.env, DEPUTY_RUNNER_PORT: "0", DEPUTY_EVENTS_FILE: file, DEPUTY_PROJECT_DIR: tmpdir() },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  t.after(() => child.kill());
+  const exited = once(child, "exit").then(() => assert.fail("процесс вышел до старта"));
+  const [line] = (await Promise.race([once(child.stdout, "data"), exited])) as [Buffer];
+  const port = /порт (\d+)/.exec(String(line))![1];
+  const state = await (await fetch(`http://127.0.0.1:${port}/state`)).json();
+  assert.deepEqual(state, { status: "idle", runId: null, sessionId: null, lastSeq: 0 });
+  exited.catch(() => {}); // дальше выход — наш kill
 });
