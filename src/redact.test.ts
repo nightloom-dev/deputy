@@ -343,9 +343,31 @@ test('кавычка перед `;` закрывает соседнюю стро
   }
 });
 
+test('кавычка соседней строки перед `,`, `&`, `|` значение не прячет', () => {
+  const value = '$tr0ng' + 'Pass';
+  for (const quote of ['"', "'", '`', '\\"']) {
+    for (const sep of [',', '&', '|']) {
+      for (const head of [`x=${quote}a b${quote}`, `f(${quote}a${quote}`, `x=${quote}${quote}`, `${quote}a${quote}`]) {
+        const text = `${head}${sep}password=${quote}${value}`;
+        assert.equal(redact(text), `${head}${sep}password=${quote}[секрет]`, text);
+      }
+    }
+  }
+});
+
+test('кавычка перед `&`, открывающая строку с token=, значение не открывает', () => {
+  const samples = [
+    'curl "$URL""&token="$TOKEN -v',
+    'url + "&token=".length',
+    'f("x", "&token="$TOKEN)',
+    'f("", "&token="$TOKEN)',
+  ];
+  for (const text of samples) assert.equal(redact(text), text);
+});
+
 test('много незакрытых кавычек подряд не подвешивают', () => {
   const started = performance.now();
-  const units = ['token=" ', 'token=\\" ', 'token=" \n', 'token=\\" \n', 'password="$(\n', 'password=\\"$(', 'password=a\\', 'token=\\"\\\\', '"token=" ', '\\'];
+  const units = ['token=" ', 'token=\\" ', 'token=" \n', 'token=\\" \n', 'password="$(\n', 'password=\\"$(', 'password=a\\', 'token=\\"\\\\', '"token=" ', '\\', '="a",token="$', '="",token="', '",token="$('];
   for (const unit of units) redact(unit.repeat(100_000 / unit.length));
   assert.ok(performance.now() - started < 2000);
 });
