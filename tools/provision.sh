@@ -136,7 +136,7 @@ push_code() {
   remote "$name" '
     sudo mkdir -p "$1/data"
     sudo rm -rf "$1/src" "$1/node_modules"
-    sudo tar -xzf /tmp/deputy-code.tgz -C "$1"
+    sudo tar --no-same-owner -xzf /tmp/deputy-code.tgz -C "$1"
     cd "$1"
     sudo /usr/bin/npm ci --omit=dev --no-audit --no-fund
     sudo chown -R "$2" "$1/data"
