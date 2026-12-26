@@ -199,12 +199,13 @@ function positional(args: string[], withValue: string[] = []): string[] {
   return result;
 }
 
-/** Имя программы и аргументы без присваиваний, ключевых слов и обёрток. */
-function unwrap(words: string[]): [string, string[]] {
+/** Имя программы, аргументы без присваиваний, ключевых слов и обёрток и папки, куда перед ней перешли обёртки. */
+function unwrap(words: string[]): [string, string[], string[]] {
   let rest = words;
+  const chdirs: string[] = [];
   for (;;) {
     const first = rest[0];
-    if (first === undefined) return ["", []];
+    if (first === undefined) return ["", [], chdirs];
     const name = posix.basename(first).replace(/(?<=.)@.*$/, ""); // `npx prisma@5`
     if (KEYWORDS.has(first) || /^\w+\+?=/.test(first)) rest = rest.slice(1);
     else if (Object.hasOwn(WRAPPERS, name)) {
@@ -213,7 +214,8 @@ function unwrap(words: string[]): [string, string[]] {
     } else if (/^python[\d.]*$/.test(name) && rest[1] === "-m") rest = rest.slice(2);
     else {
       const launched = launchedBy(name, rest.slice(1));
-      if (!launched) return [name, rest.slice(1)];
+      if (!launched) return [name, rest.slice(1), chdirs];
+      chdirs.push(...directoryFlags(name, rest.slice(1, rest.length - launched.length)));
       rest = launched;
     }
   }
@@ -235,6 +237,20 @@ function launchedBy(program: string, args: string[]): string[] | null {
   if (sub !== "exec" && sub !== "run") return null;
   // После `run` действуют и глобальные флаги, у uv ещё свои.
   return skipFlags(rest, [...ownFlags(program), ...(program === "uv" ? UV_RUN_FLAGS : [])]);
+}
+
+/** Папка из `uv --directory` и `poetry -C` перед подкомандой; повторный флаг перебивает прежний. */
+function directoryFlags(program: string, args: string[]): string[] {
+  const names = program === "uv" ? ["--directory"] : program === "poetry" ? ["-C", "--directory"] : [];
+  let found: string | undefined;
+  for (let i = 0; i < args.length && args[i]!.startsWith("-"); i++) {
+    const arg = args[i]!;
+    const joined = program === "poetry" ? /^(?:--directory=|-C=?)(.+)$/ : /^--directory=(.+)$/;
+    if (names.includes(arg)) found = args[++i];
+    else if (names.length && joined.test(arg)) found = joined.exec(arg)![1];
+    else if (ownFlags(program).includes(arg)) i++;
+  }
+  return found === undefined ? [] : [found];
 }
 
 // --- защищённые пути (INV-18)
@@ -681,22 +697,28 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     const piped = previous?.op === "|" ? previous : undefined;
     const named = words[0] === "function"; // `function f { … }`
     const code = named ? words.slice(2) : words;
-    const [program, args] = unwrap(code);
-    const dir = dirs[0] ?? ctx.cwd;
+    const [program, args, chdirs] = unwrap(code);
+    const shellDir = dirs[0] ?? ctx.cwd;
+    // `uv --directory` и `poetry -C` меняют папку команды, но не оболочки: `$PWD`, `$( … )` и `>` считаются от прежней.
+    const dir = chdirs.reduce((from, to) => changeDir([to], from, ctx.cwd), shellDir);
+    const expanded = (list: string[]) =>
+      dir === shellDir ? list : list.map((word) => word.replace(/\$\{?PWD\}?/g, shellDir));
+    const paths = expanded(args);
     const substituted: Search[] = [];
     for (const inner of substitutions) {
-      found.push(classifyScript(inner, ctx, dir, substituted, new Map(variables)));
+      found.push(classifyScript(inner, ctx, shellDir, substituted, new Map(variables)));
     }
     const fed = [...substituted, ...referenced([...words, ...redirects, ...heredocs], variables)];
     searches.push(...fed); // `$(echo $(find …))`: найденное уходит и дальше наружу
     for (const search of fed) found.push(consumed(applied(code), search, ctx));
     assign(program === "" ? words : /^(export|local|declare|typeset|readonly)$/.test(program) ? args : [],
       substituted, variables);
-    if ([...words, ...redirects].some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
-    if (hitsAbove(program, args, dir)) found.push("irreversible");
-    const targets = removed(program, args, dir);
+    if (expanded(words).some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
+    if (redirects.some((word) => isProtected(word, shellDir, ctx.cwd))) found.push("irreversible");
+    if (hitsAbove(program, paths, dir)) found.push("irreversible");
+    const targets = removed(program, paths, dir);
     if (targets.some((target) => hitsTracked(target, ctx))) found.push("delete");
-    if (program === "find" && findRuns(args, REMOVERS) && findsTracked(args, dir, ctx)) found.push("delete");
+    if (program === "find" && findRuns(paths, REMOVERS) && findsTracked(paths, dir, ctx)) found.push("delete");
     if (!piped) feed = [];
     if (code.some((word) => posix.basename(word) === "xargs")) {
       // `find … | xargs rm`: найденное получает программа после `xargs`.
@@ -710,7 +732,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     }
     if (program === "echo" || program === "printf") feed = [...feed, ...fed]; // `echo $files | xargs rm`
     if (program === "find") {
-      feed = [{ args, dir }];
+      feed = [{ args: paths, dir }];
       searches.push(...feed);
     }
     found.push(inspect(code));
