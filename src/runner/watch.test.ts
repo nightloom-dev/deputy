@@ -577,6 +577,19 @@ describe("uv --directory и poetry -C перед run: пути считаютс�
     'uv --directory /tmp run bash -c "rm -rf $PWD"', "uv --directory src run bash -c 'rm $PWD/app.ts'",
     'uv --directory /tmp run bash <<< "rm $PWD/README.md"', "uv --directory /tmp run bash <<E\nrm $PWD/README.md\nE",
   ]);
+  test("пробелы, кавычки и операторы в пути проекта не рвут `$PWD` во вложенном скрипте", () => {
+    for (const cwd of ["/home/u/my project", "/home/u/it's (a) $b; c & d #e", "/home/u/a\u3000b\u00a0c d"]) {
+      for (const command of [
+        'uv --directory /tmp run sh -c "rm $PWD/README.md"', 'uv --directory /tmp run bash -c "rm -rf $(pwd)/src"',
+        `uv --directory /tmp run sh -c 'rm "$PWD/README.md"'`, 'uv --directory /tmp run bash <<< "rm $PWD/README.md"',
+        "uv --directory /tmp run bash <<E\nrm $PWD/README.md\nE", 'uv --directory /tmp run eval "rm $PWD/README.md"',
+        `uv --directory /tmp run sh -c 'git -C "$PWD" rm README.md'`, 'uv --directory /tmp run sh -c "git -C $PWD rm README.md"',
+        'uv --directory /tmp run sh -c "git -C $(pwd) rm -r src"', `uv --directory /tmp run sh -c "git -C '$PWD' rm README.md"`,
+      ]) {
+        assert.equal(classify({ tool: "Bash", input: { command } }, { ...ctx, cwd }), "delete", `${cwd}: ${command}`);
+      }
+    }
+  });
   expect("вне указанной папки таких файлов нет", null, [
     "uv --directory /tmp run rm README.md", "poetry -C src run rm README.md", "uv --directory src run rm src/app.ts",
     "uv --project src run rm app.ts", "poetry -P src run rm app.ts", "uv --directory /tmp run ls; rm app.ts",

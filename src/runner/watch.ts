@@ -284,10 +284,16 @@ const ABOVE_PROTECTED = {
   home: { folders: [["~"], ["root"], ["home"], ["home", null]], contents: /^\.?\*{1,2}$/ },
 };
 
+/** Прячет от `parse` пробелы, кавычки и операторы в пути, который подставляют в скрипт; обратно — `resolveTarget`. */
+function masked(path: string): string {
+  return path.replace(/[ \t\r\n"'`\\$;&|<>()#]/g, (char) => String.fromCharCode(0xe000 + char.charCodeAt(0)));
+}
+
 /** Слово-путь: `~` и `$HOME` — условная папка `/~`, `$PWD` — текущая. */
 function resolveTarget(dir: string, target: string): string {
   const expanded = target.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, "/~").replace(/\$\{?PWD\}?/g, dir);
-  return posix.resolve(dir, expanded);
+  const unmasked = expanded.replace(/[\ue000-\ue07f]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xe000));
+  return posix.resolve(dir, unmasked);
 }
 
 /** Может ли glob раскрыться в защищённый путь или в то, что внутри него. */
@@ -619,7 +625,7 @@ function removed(program: string, args: string[], dir: string): string[] {
   const [sub, ...rest] = skipFlags(args, GIT_FLAGS);
   if (sub !== "rm" || rest.includes("--dry-run") || rest.includes("-n")) return [];
   const flags = args.slice(0, args.indexOf(sub));
-  const base = flags.reduce((from, flag, i) => (flags[i - 1] === "-C" ? posix.resolve(from, flag) : from), dir);
+  const base = flags.reduce((from, flag, i) => (flags[i - 1] === "-C" ? resolveTarget(from, flag) : from), dir);
   return positional(rest).map((target) => resolveTarget(base, target));
 }
 
@@ -768,8 +774,8 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     const shellDir = dirs[0] ?? ctx.cwd;
     // `uv --directory` и `poetry -C` меняют папку команды, но не оболочки: `$PWD`, `$( … )` и `>` считаются от прежней.
     const dir = chdirs.reduce((from, to) => changeDir([to], from, ctx.cwd), shellDir);
-    const expanded = (list: string[]) =>
-      dir === shellDir ? list : list.map((word) => word.replace(/\$\{?PWD\}?/g, shellDir));
+    const expanded = (list: string[], pwd = shellDir) =>
+      dir === shellDir ? list : list.map((word) => word.replace(/\$\{?PWD\}?/g, () => pwd));
     const paths = expanded(args);
     const substituted: Search[] = [];
     for (const inner of substitutions) {
@@ -811,7 +817,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     // Кавычки после разбора не различить: `$PWD` во вложенном скрипте — папка обёртки (`'…'`) или оболочки (`"…"`),
     // поэтому проверяем оба прочтения.
     const runs = (scripts: string[]) => {
-      for (const inner of new Set([...scripts, ...expanded(scripts)])) found.push(classifyScript(inner, ctx, dir));
+      for (const inner of new Set([...scripts, ...expanded(scripts, masked(shellDir))])) found.push(classifyScript(inner, ctx, dir));
     };
     if (SHELL.test(program)) runs(shellInput(args, heredocs, piped));
     else if (program === "eval") runs([args.join(" ")]);
