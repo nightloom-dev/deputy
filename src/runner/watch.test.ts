@@ -195,6 +195,15 @@ describe("флаги со значением и остальные формы (A
   expect("schema: глобальные флаги перед run и exec", "schema", [
     "uv --cache-dir c run alembic upgrade head", "poetry --directory x run python manage.py migrate",
   ]);
+  expect("irreversible: флаги со значением после run", "irreversible", [
+    "uv run --with x git push", "uv run -w x --python 3.12 git push", "uv run --env-file .env -- git push",
+    "uv run --with=x git push", "uv run --project x git push", "poetry run -C x git push",
+  ]);
+  expect("schema: флаги со значением после run", "schema", ["uv run --extra db --group dev alembic upgrade head"]);
+  expect("булев флаг после run значения не забирает", "irreversible", [
+    "uv run --frozen git push", "uv run -s git push",
+  ]);
+  expect("значение флага после run — не команда", null, ["uv run --with rm pytest src/app.ts"]);
   expect("run в значении флага и другая подкоманда — не запуск", null, [
     "uv --directory run tree", "poetry -C run show", "uv --project x lock",
   ]);

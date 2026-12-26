@@ -211,11 +211,22 @@ function unwrap(words: string[]): [string, string[]] {
   }
 }
 
+/** Флаги `uv run` со значением отдельным словом (`uv run --help`), сверх глобальных. */
+const UV_RUN_FLAGS = ["--extra", "--no-extra", "--group", "--no-group", "--only-group", "--no-editable-package",
+  "--env-file", "-w", "--with", "--with-editable", "--with-requirements", "--package", "--python-platform", "--index",
+  "--default-index", "-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--index-strategy",
+  "--keyring-provider", "-P", "--upgrade-package", "--upgrade-group", "--resolution", "--prerelease",
+  "--fork-strategy", "--exclude-newer", "--exclude-newer-package", "--no-sources-package", "--reinstall-package",
+  "--link-mode", "-C", "--config-setting", "--config-settings-package", "--no-build-isolation-package",
+  "--no-build-package", "--no-binary-package", "--refresh-package"];
+
 /** Команда внутри `bundle exec`, `uv run`, `poetry run`; перед подкомандой — глобальные флаги. */
 function launchedBy(program: string, args: string[]): string[] | null {
   if (!["bundle", "poetry", "uv"].includes(program)) return null;
   const [sub, ...rest] = skipFlags(args, ownFlags(program));
-  return sub === "exec" || sub === "run" ? skipFlags(rest, []) : null;
+  if (sub !== "exec" && sub !== "run") return null;
+  // После `run` действуют и глобальные флаги, у uv ещё свои.
+  return skipFlags(rest, [...ownFlags(program), ...(program === "uv" ? UV_RUN_FLAGS : [])]);
 }
 
 // --- защищённые пути (INV-18)
