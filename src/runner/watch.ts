@@ -75,7 +75,12 @@ function parse(script: string): Command[] {
   const endCommand = (op: string) => {
     endWord();
     target = "words";
-    if (!command.words.length && !command.redirects.length && !command.heredocs.length) return;
+    if (!command.words.length && !command.redirects.length && !command.heredocs.length) {
+      // `( … ) |`: конвейер идёт от всей подоболочки — от её последней команды, даже после `;`, `&` и новой строки.
+      const last = commands.at(-1);
+      if (op === "|" && last?.close) last.op = op;
+      return;
+    }
     commands.push(Object.assign(command, { op }));
     command = emptyCommand();
   };
@@ -177,7 +182,8 @@ const WRAPPERS: Record<string, string[]> = {
     "--prompt", "--close-from", "--other-user", "--role", "--type"],
   env: ["-u", "-C", "--unset", "--chdir"], nohup: [], time: [], command: [], exec: [], stdbuf: [],
   nice: ["-n", "--adjustment"], timeout: ["-s", "-k", "--signal", "--kill-after"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E", "-a", "-s",
-    "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars"], // `--max-lines` берёт значение только через `=`
+    "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars",
+    "--process-slot-var"], // `--max-lines` берёт значение только через `=`
   npx: ["-p", "--package"], bunx: [],
 };
 
@@ -690,6 +696,10 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
   const compounds: { dirs: string[]; list: string[]; isolated: boolean; feeds: Search[]; uses: string[] }[] = [];
   let previous: Command | undefined;
   let feed: Search[] = []; // `find`, чей вывод идёт по конвейеру
+  const groups: { input: Search[]; output: Search[] }[] = []; // то же на входе и выходе `( … )` и составных команд
+  const closeGroup = () => {
+    feed = [...new Set([...(groups.pop()?.output ?? []), ...feed])];
+  };
   for (const command of parse(script)) {
     const { words, redirects, heredocs, substitutions, open, close, op } = command;
     for (let i = 0; i < open; i++) subshells.push([dirs, list]);
@@ -719,7 +729,9 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     const targets = removed(program, paths, dir);
     if (targets.some((target) => hitsTracked(target, ctx))) found.push("delete");
     if (program === "find" && findRuns(paths, REMOVERS) && findsTracked(paths, dir, ctx)) found.push("delete");
-    if (!piped) feed = [];
+    // Перенаправление после `)` — ещё та же подоболочка.
+    if (!piped && !(previous?.close && !words.length)) feed = groups.at(-1)?.input ?? [];
+    const input = feed;
     if (code.some((word) => posix.basename(word) === "xargs")) {
       // `find … | xargs rm`: найденное получает программа после `xargs`.
       for (const search of feed) found.push(consumed(applied(code), search, ctx));
@@ -732,9 +744,11 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     }
     if (program === "echo" || program === "printf") feed = [...feed, ...fed]; // `echo $files | xargs rm`
     if (program === "find") {
-      feed = [{ args: paths, dir }];
-      searches.push(...feed);
+      const search = { args: paths, dir };
+      feed = [...feed, search];
+      searches.push(search);
     }
+    for (let i = 0; i < open; i++) groups.push({ input, output: [] });
     found.push(inspect(code));
 
     // Кавычки после разбора не различить: `$PWD` во вложенном скрипте — папка обёртки (`'…'`) или оболочки (`"…"`),
@@ -754,9 +768,11 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     for (const word of code) {
       if (OPENERS.has(word)) {
         grouped = true;
-        const feeds = [...(piped ? feed : []), ...(word === "for" || word === "select" ? fed : [])];
+        const feeds = [...(piped ? input : []), ...(word === "for" || word === "select" ? fed : [])];
         compounds.push({ dirs, list, isolated: !!piped || body, feeds, uses: [] });
+        groups.push({ input, output: [] });
       } else if (CLOSERS.has(word)) {
+        closeGroup();
         const before = compounds.pop();
         for (const search of before ? fed : []) found.push(consumed(before!.uses, search, ctx));
         if (before && (before.isolated || op === "|" || op === "&")) ({ dirs, list } = before);
@@ -765,7 +781,12 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     if (takes) for (const compound of compounds) compound.uses.push(...applied(code));
     if (op !== "|" && (!piped || grouped)) dirs = moveDirs(program, args, dirs, ctx.cwd);
     if (op === "&") dirs = list;
-    for (let i = 0; i < close; i++) [dirs, list] = subshells.pop() ?? [dirs, list];
+    for (let i = 0; i < close; i++) {
+      [dirs, list] = subshells.pop() ?? [dirs, list];
+      closeGroup();
+    }
+    // Конвейер кончился — его вывод уходит на выход объемлющей группы.
+    if (op !== "|") groups.at(-1)?.output.push(...feed);
     if (op === ";" || op === "&") list = dirs;
     previous = command;
   }
