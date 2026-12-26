@@ -92,6 +92,7 @@ ensure_grant() {
 }
 
 # Node 24, Claude Code не ниже 2.1.349, пользователь сервиса. Печатает, что нашёл (A-7, A-9, A-10).
+# На work (там же, где sudo) — ещё репо проекта: без git runner держит каждый вызов. Повторный git init файлы не трогает.
 # shellcheck disable=SC2016 # переменные раскрываются внутри Sprite
 ensure_runtime() {
   local name=$1 sudoer=$2
@@ -112,6 +113,7 @@ ensure_runtime() {
       echo "$1 ALL=(ALL) NOPASSWD:ALL" | sudo tee "/etc/sudoers.d/$1" >/dev/null
       sudo chmod 440 "/etc/sudoers.d/$1"
     fi
+    if [ "$2" = sudo ]; then sudo -H -u "$1" git init -q "/home/$1/project"; fi
     id "$1"
   ' "$RUN_AS" "$sudoer"
 }
@@ -153,7 +155,9 @@ ensure_service() {
   local -a command=()
   if [[ -n $server ]]; then
     command=(-- sudo -u "$RUN_AS" env "HOME=/home/$RUN_AS" "ANTHROPIC_BASE_URL=$BASE_URL"
-      ANTHROPIC_API_KEY=sprites /usr/bin/node "$APP/$server")
+      ANTHROPIC_API_KEY=sprites)
+    if [[ $service == runner ]]; then command+=("DEPUTY_PROJECT_DIR=/home/$RUN_AS/project"); fi
+    command+=(/usr/bin/node "$APP/$server")
     [[ -f $ROOT/$server ]] || echo "!! $server ещё не написан: сервис $service не поднимется до его появления"
   fi
   description="deputy $service $(echo "$port ${command[*]-}" | cksum | tr ' ' '-')"

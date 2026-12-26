@@ -134,6 +134,19 @@ test("окружение ставится на оба Sprite, sudo у польз
   assert.match(runtime[1] ?? "", /^sprites exec -o test-org -s deputy [\s\S]* provision deputyd no$/);
 });
 
+test("на work заводится git-репо проекта от deputyd, runner получает его путь", async () => {
+  const run = await stand();
+  const { changes } = (await run()).state;
+  const init = 'if [ "$2" = sudo ]; then sudo -H -u "$1" git init -q "/home/$1/project"; fi';
+  // Репо есть до того, как поднимется runner.
+  const runtime = changes.findIndex((line) => line.includes("-s work") && line.includes(init));
+  const registered = changes.findIndex((line) => line.includes("register -o test-org work runner"));
+  assert.ok(runtime >= 0 && runtime < registered);
+  assert.match(changes[registered] ?? "", / DEPUTY_PROJECT_DIR=\/home\/deputyd\/project \/usr\/bin\/node /);
+  const web = changes.find((line) => line.includes("register -o test-org deputy http"));
+  assert.doesNotMatch(web ?? "", /DEPUTY_PROJECT_DIR/);
+});
+
 test("открытый адрес runner и admin закрывается повторным запуском", async () => {
   const run = await stand();
   await run();
