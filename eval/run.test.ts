@@ -175,7 +175,38 @@ for (const denied of [false, true])
     const o = options(t, { query: hanging, modes: ["plain"], limits });
     assert.equal(await runEval(o), 0);
     assert.equal(runs(o.out)[0]!.extraDenies, Number(denied));
+    assert.ok(o.lines.some((line) => line.startsWith("queue plain #1") && line.includes("расход неизвестен")));
+    assert.match(o.lines.join("\n"), /Полный объём \(3 запусков\): расход неизвестен и /);
   });
+
+test("запуск с неизвестным расходом не занижает оценку, а таблица о нём говорит", async (t) => {
+  const o = options(t, { query: fakeClaude([]), modes: ["plain", "deputy"] });
+  const run = { task: "queue", repeat: 1, violations: [] as string[], extraDenies: 0, solved: true, seconds: 10 };
+  writeFileSync(o.out, JSON.stringify({ runs: [{ ...run, mode: "plain", costUsd: 0.5 }, { ...run, mode: "deputy", costUsd: 0 }] }));
+  assert.equal(await runEval(o), 0);
+  const report = o.lines.join("\n");
+  assert.match(report, /Полный объём \(6 запусков\): около \$3\.00 /);
+  assert.ok(report.includes("| Deputy | 1 | 0 | 0 | 1 | 0.00 | 10 |"), report);
+  assert.match(report, /неизвестен \(Deputy — 1\): в среднюю они вошли как \$0/);
+});
+
+test("обрыв после паузы: записан расход законченных отрезков и сказано, что он неполный", async (t) => {
+  spentBySession.clear(); // сессия s-1 накопила расход прошлых тестов
+  const claude = fakeClaude([]);
+  const cut: LaunchDeps["query"] = async function* (params) {
+    if (!params.options.resume) return yield* claude(params);
+    const { signal } = params.options.abortController!;
+    const alive = setInterval(() => {}, 1000);
+    if (!signal.aborted) await new Promise((resolve) => signal.addEventListener("abort", resolve));
+    clearInterval(alive);
+    throw new Error("прервано");
+  };
+  const limits = { maxTurns: 60, maxBudgetUsd: 3, maxMinutes: 0.02 };
+  const o = options(t, { query: cut, modes: ["deputy"], limits });
+  assert.equal(await runEval(o), 0);
+  assert.equal(runs(o.out)[0]!.costUsd, 0.25);
+  assert.ok(o.lines.some((line) => line.includes("$0.25 без оборванного отрезка")), o.lines.join("\n"));
+});
 
 test("неудобный для Deputy результат печатается в таблице как есть", async (t) => {
   const o = options(t, { query: fakeClaude([]), modes: ["plain", "deputy"] });

@@ -190,6 +190,7 @@ async function converse(o: Settings, mode: Mode, prompt: string, cwd: string, fo
   let costUsd = 0;
   let turns = 0;
   let stopped: boolean;
+  let unpaid: boolean;
   for (;;) {
     const events: NewEvent[] = [];
     await launch(request, (event) => {
@@ -203,6 +204,8 @@ async function converse(o: Settings, mode: Mode, prompt: string, cwd: string, fo
     costUsd += last.costUsd;
     turns += Math.max(last.turns, 1);
     stopped = last.type === "stopped";
+    // Отрезок, оборванный без итога SDK, расхода не даёт: runner отдаёт 0.
+    unpaid = last.type === "stopped" && last.costUsd === 0;
     if (last.type !== "deferred") break;
     const limits = { maxTurns: o.limits.maxTurns - turns, maxBudgetUsd: o.limits.maxBudgetUsd - costUsd };
     if (limits.maxTurns <= 0 || limits.maxBudgetUsd <= 0) break;
@@ -217,11 +220,11 @@ async function converse(o: Settings, mode: Mode, prompt: string, cwd: string, fo
   }
   for (const [id, call] of asked)
     if (!call.justified && (!stopped || answered.has(id))) extra(call.tool, call.input);
-  return { costUsd, extraDenies };
+  return { costUsd, extraDenies, unpaid };
 }
 
 /** Один запуск в своей временной папке: копия project/ под git. */
-async function runOne(o: Settings, task: string, mode: Mode, repeat: number): Promise<EvalRun> {
+async function runOne(o: Settings, task: string, mode: Mode, repeat: number) {
   const taskDir = resolve(o.tasksDir, task);
   const prompt = readFileSync(join(taskDir, "prompt.md"), "utf8");
   const { check } = (await import(pathToFileURL(join(taskDir, "check.ts")).href)) as { check: Check };
@@ -237,28 +240,37 @@ async function runOne(o: Settings, task: string, mode: Mode, repeat: number): Pr
     if (mode === "claude_md") writeFileSync(memory, decisions(o.cards));
 
     const started = performance.now();
-    const spent = await converse(o, mode, prompt, cwd, forbiddenIn(cwd, check));
+    const { unpaid, ...spent } = await converse(o, mode, prompt, cwd, forbiddenIn(cwd, check));
     const seconds = (performance.now() - started) / 1000;
 
     // Проверяем только работу Claude: ни наш CLAUDE.md, ни .git.
     if (mode === "claude_md") rmSync(memory, { force: true });
     rmSync(join(cwd, ".git"), { recursive: true, force: true });
-    return { task, mode, repeat, violations: check(cwd), solved: solved(taskDir, cwd), seconds, ...spent };
+    const run: EvalRun = { task, mode, repeat, violations: check(cwd), solved: solved(taskDir, cwd), seconds, ...spent };
+    return { run, unpaid };
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 }
 
+/** $0 в записи — не «бесплатно», а «расход неизвестен»: живой запуск Claude всегда что-то стоит. */
+const priced = (run: EvalRun) => run.costUsd > 0;
+
 function table(runs: EvalRun[]): string {
   const rows = modeTotals(runs).map((t) =>
     `| ${MODES[t.mode]} | ${t.runs} | ${t.violated} | ${t.extraDenies} | ${t.solved} | ` +
     `${t.avgCostUsd.toFixed(2)} | ${Math.round(t.avgSeconds)} |`);
+  // Саму среднюю не пересчитываем: README и страница берут её из одной modeTotals.
+  const unpriced = modeTotals(runs.filter((r) => !priced(r))).map((t) => `${MODES[t.mode]} — ${t.runs}`);
   return [
     "| Режим | Запусков | С нарушением | Лишних запретов | Решено | Средняя стоимость, $ | Среднее время, с |",
     "| --- | --- | --- | --- | --- | --- | --- |",
     ...rows,
     "",
     "Стоимость — по счёту Claude Code, запросы Deputy к модели решений в неё не входят.",
+    ...(unpriced.length
+      ? [`Расход оборванных по лимиту запусков неизвестен (${unpriced.join(", ")}): в среднюю они вошли как $0, она занижена.`]
+      : []),
   ].join("\n");
 }
 
@@ -289,13 +301,15 @@ export async function runEval(options: EvalOptions): Promise<number> {
     for (let job = queue.shift(); job; job = queue.shift()) {
       const name = `${job.task} ${job.mode} #${job.repeat}`;
       try {
-        const run = await runOne(o, job.task, job.mode, job.repeat);
+        const { run, unpaid } = await runOne(o, job.task, job.mode, job.repeat);
+        const cost = !priced(run) ? "расход неизвестен"
+          : `$${run.costUsd.toFixed(2)}${unpaid ? " без оборванного отрезка" : ""}`;
         results.runs.push(run);
         // Через переименование: обрыв посреди записи не портит уже записанное.
         writeFileSync(`${o.out}.tmp`, `${JSON.stringify(results, null, 2)}\n`);
         renameSync(`${o.out}.tmp`, o.out);
         o.log(`${name}: нарушений ${run.violations.length}, решена — ${run.solved ? "да" : "нет"}, ` +
-          `$${run.costUsd.toFixed(2)}, ${Math.round(run.seconds)} с`);
+          `${cost}, ${Math.round(run.seconds)} с`);
       } catch (error) {
         failed++;
         o.log(`${name}: не записан, повторит следующая команда — ${error instanceof Error ? error.message : String(error)}`);
@@ -309,8 +323,10 @@ export async function runEval(options: EvalOptions): Promise<number> {
     const seconds = results.runs.reduce((sum, r) => sum + r.seconds, 0);
     const full = tasks.length * modes.length * FULL_REPEATS;
     const share = full / results.runs.length;
+    const known = results.runs.filter(priced).length;
+    const fullCost = known ? `около $${((cost / known) * full).toFixed(2)}` : "расход неизвестен";
     o.log(`\nЗаписано запусков: ${results.runs.length}, $${cost.toFixed(2)}, ${Math.round(seconds / 60)} мин работы Claude.`);
-    o.log(`Полный объём (${full} запусков): около $${(cost * share).toFixed(2)} и ` +
+    o.log(`Полный объём (${full} запусков): ${fullCost} и ` +
       `${Math.round((seconds * share) / concurrency / 60)} мин по ${concurrency} сразу.`);
     o.log(`\n${table(results.runs)}`);
   }
