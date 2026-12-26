@@ -2,6 +2,7 @@
 import type { Card, Verdict } from "../../contract.ts";
 import type { DecisionRecord, Run } from "../db.ts";
 import { html, page, ruDate, type Html } from "./html.ts";
+import { startForm, type StartValues } from "./start.ts";
 
 export type Report = { run: Run; decisions: DecisionRecord[]; cards: Card[] };
 
@@ -79,5 +80,7 @@ ${block("Остальные решения", decisions.filter((d) => urgency(d) 
 ${publication(run)}`;
 }
 
-export const reportPage = (report: Report | undefined): string =>
-  page("ru", "Отчёт за ночь", report ? body(report) : html`<p>Ночей ещё не было.</p>`);
+// Форма — внизу: отчёт читают первым.
+export const reportPage = (report: Report | undefined, start: StartValues): string =>
+  page("ru", "Отчёт за ночь", html`${report ? body(report) : html`<p>Ночей ещё не было.</p>`}
+<section><h2>Новая ночь</h2>${startForm(start)}</section>`);

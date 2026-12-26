@@ -467,14 +467,92 @@ test("процесс: незаконченная ночь из файла баз
   assert.equal(await asked.promise, "/state");
 });
 
+const startFields = (patch: Record<string, string> = {}) =>
+  new URLSearchParams({
+    task: "задача", apiPaths: "", schemaPaths: "", projectType: "хакатон",
+    maxTurns: "1", maxBudgetUsd: "1", maxHours: "1", ...patch,
+  }).toString();
+
 test("POST /runs: без задачи, с отрицательным лимитом и с чужой страницы ночь не начинается", async (t) => {
   const { admin } = await start(t); // night здесь бросает при любом вызове: дошло бы — был бы 500
-  const form = (patch: Record<string, string>) =>
-    new URLSearchParams({
-      task: "задача", projectType: "хакатон", maxTurns: "1", maxBudgetUsd: "1", maxHours: "1", ...patch,
-    }).toString();
-  for (const patch of [{ task: "  " }, { maxBudgetUsd: "-1" }, { maxTurns: "" }] as Record<string, string>[]) {
-    assert.equal((await post(`${admin}/runs`, "same-origin", form(patch))).status, 400, JSON.stringify(patch));
+  for (const [patch, problem] of [
+    [{ task: "  " }, /Задача пустая/],
+    [{ maxBudgetUsd: "-1" }, /Доллары — число больше нуля/],
+    [{ maxTurns: "" }, /Ходы — целое число больше нуля/],
+  ] as [Record<string, string>, RegExp][]) {
+    const res = await post(`${admin}/runs`, "same-origin", startFields(patch));
+    assert.equal(res.status, 400, JSON.stringify(patch));
+    assert.match(await res.text(), problem);
   }
-  assert.equal((await post(`${admin}/runs`, "cross-site", form({}))).status, 403);
+  assert.equal((await post(`${admin}/runs`, "cross-site", startFields())).status, 403);
+});
+
+test("POST /runs: при ошибке ввода форма возвращается с введённым текстом, чужое экранировано", async (t) => {
+  const { admin } = await start(t);
+  const res = await post(`${admin}/runs`, "same-origin", startFields({
+    task: "очередь <писем>", apiPaths: `src/"api"`, maxHours: "1,5",
+  }));
+  const body = await res.text();
+  assert.match(body, /<textarea name="task" rows="6">\nочередь &lt;писем&gt;<\/textarea>/);
+  assert.match(body, /name="apiPaths" value="src\/&quot;api&quot;"/);
+  assert.match(body, /name="maxHours" value="1,5"/);
+});
+
+test("форма на отчёте: задача пустая, правила и лимиты — от последней ночи", async (t) => {
+  const { db, admin } = await start(t);
+  const empty = await (await fetch(`${admin}/`)).text();
+  assert.match(empty, /<form method="post" action="\/runs">/);
+  assert.match(empty, /name="maxTurns" value=""/);
+  addRun(db, "r1", "старая задача");
+  db.createRun({
+    id: "r2", task: "новая задача", sprite: "work",
+    rules: { apiPaths: ["src/api"], schemaPaths: ["migrations", "db"], projectType: "прод" },
+    limits: { maxTurns: 40, maxBudgetUsd: 2.5, maxHours: 8 },
+  });
+  for (const path of ["/", "/runs/r1"]) {
+    const body = await (await fetch(`${admin}${path}`)).text();
+    assert.match(body, /<textarea name="task" rows="6">\n<\/textarea>/, path);
+    for (const [name, value] of [
+      ["apiPaths", "src/api"], ["schemaPaths", "migrations db"], ["projectType", "прод"],
+      ["maxTurns", "40"], ["maxBudgetUsd", "2.5"], ["maxHours", "8"],
+    ]) assert.match(body, new RegExp(`name="${name}" value="${value}"`), path);
+  }
+});
+
+test("POST /runs: запуск доходит до night.start; пока ночь идёт — отказ со ссылкой на неё", async (t) => {
+  const started: Parameters<Night["start"]>[0][] = [];
+  const db = openDb(":memory:");
+  const fakeNight: Night = {
+    ...night,
+    start: async (args) => {
+      started.push(args);
+      const id = `r${started.length}`;
+      db.createRun({ id, sprite: "work", ...args });
+      return id;
+    },
+  };
+  const { admin: server, http } = listen({ db, night: fakeNight }, { admin: 0, http: 0 });
+  t.after(() => {
+    server.close();
+    http.close();
+    db.close();
+  });
+  await once(server, "listening");
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/runs`;
+  const form = startFields({ task: " очередь ", apiPaths: "src/api\n api", maxTurns: "10", maxBudgetUsd: "2.5" });
+
+  // два нажатия разом начинают одну ночь
+  const replies = await Promise.all([post(url, "same-origin", form), post(url, "same-origin", form)]);
+  assert.deepEqual(replies.map((r) => r.status).sort(), [303, 409]);
+  assert.deepEqual(started, [{
+    task: "очередь",
+    rules: { apiPaths: ["src/api", "api"], schemaPaths: [], projectType: "хакатон" },
+    limits: { maxTurns: 10, maxBudgetUsd: 2.5, maxHours: 1 },
+  }]);
+  const refusal = await replies.find((r) => r.status === 409)!.text();
+  assert.match(refusal, /Ночь уже идёт: <a href="\/runs\/r1">/);
+  assert.match(refusal, /\n очередь <\/textarea>/);
+
+  db.updateRun("r1", { status: "done" });
+  assert.equal((await post(url, "same-origin", form)).status, 303);
 });

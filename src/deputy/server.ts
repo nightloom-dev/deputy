@@ -16,6 +16,8 @@ import { cardsPage } from "./pages/cards.ts";
 import { homePage, publicRunPage } from "./pages/public.ts";
 import { reportPage } from "./pages/report.ts";
 import { loadResults } from "./pages/results.ts";
+import { html } from "./pages/html.ts";
+import { lastValues, START_FIELDS, startPage, type StartValues } from "./pages/start.ts";
 import { makeSprites } from "./sprites.ts";
 
 export type Deps = { db: Db; night: Night; videoUrl?: string; results?: EvalResults };
@@ -66,28 +68,46 @@ async function importCards(db: Db, req: IncomingMessage): Promise<Reply> {
 
 const StartSchema = z.object({ task: z.string().trim().min(1), rules: RulesSchema, limits: NightLimitsSchema });
 
+const INPUT_PROBLEMS: Record<string, string> = {
+  task: "Задача пустая",
+  maxTurns: "Ходы — целое число больше нуля",
+  maxBudgetUsd: "Доллары — число больше нуля",
+  maxHours: "Часы — число больше нуля",
+};
+
 /** Поля обычной формы; папки в apiPaths и schemaPaths — через пробел или с новой строки. */
-async function startRun(night: Night, req: IncomingMessage): Promise<Reply> {
+async function startRun(db: Db, night: Night, req: IncomingMessage): Promise<Reply> {
   const body = await readBody(req);
   if (body === null) return text(413, "слишком большая задача");
   const form = new URLSearchParams(body);
-  const paths = (name: string) => form.get(name)?.split(/\s+/).filter(Boolean) ?? [];
+  const values = Object.fromEntries(START_FIELDS.map((name) => [name, form.get(name) ?? ""])) as StartValues;
+  const paths = (list: string) => list.split(/\s+/).filter(Boolean);
   const args = StartSchema.safeParse({
-    task: form.get("task"),
-    rules: { apiPaths: paths("apiPaths"), schemaPaths: paths("schemaPaths"), projectType: form.get("projectType") },
+    task: values.task,
+    rules: { apiPaths: paths(values.apiPaths), schemaPaths: paths(values.schemaPaths), projectType: values.projectType },
     limits: {
-      maxTurns: Number(form.get("maxTurns")),
-      maxBudgetUsd: Number(form.get("maxBudgetUsd")),
-      maxHours: Number(form.get("maxHours")),
+      maxTurns: Number(values.maxTurns),
+      maxBudgetUsd: Number(values.maxBudgetUsd),
+      maxHours: Number(values.maxHours),
     },
   });
-  if (!args.success) return text(400, z.prettifyError(args.error));
+  if (!args.success) {
+    const problems = args.error.issues.map((issue) => INPUT_PROBLEMS[String(issue.path.at(-1))] ?? issue.message);
+    return { ...htmlPage(startPage(values, html`<p>${problems.join(". ")}</p>`)), status: 400 };
+  }
+  // Ночь одна: на work идёт только одна сессия. Между проверкой и start нет await — двух ночей не начать.
+  const [current] = db.unfinishedRuns();
+  if (current) {
+    const problem = html`<p>Ночь уже идёт: <a href="/runs/${current.id}">открыть отчёт</a>. Новую можно начать, когда она закончится.</p>`;
+    return { ...htmlPage(startPage(values, problem)), status: 409 };
+  }
   return { status: 303, location: `/runs/${await night.start(args.data)}` };
 }
 
 const nightData = (db: Db, run: Run) => ({ run, decisions: db.listDecisions(run.id), cards: db.listCards() });
 
-const report = (db: Db, run: Run | undefined): Reply => htmlPage(reportPage(run && nightData(db, run)));
+const report = (db: Db, run: Run | undefined): Reply =>
+  htmlPage(reportPage(run && nightData(db, run), lastValues(db.listRuns()[0])));
 
 /** Повторное нажатие ничего не меняет. */
 function publish(db: Db, id: string): Reply {
@@ -120,7 +140,7 @@ const adminRoutes = ({ db, night }: Deps): Route[] => [
       return run ? report(db, run) : NOT_FOUND;
     },
   },
-  { method: "POST", path: /^\/runs$/, handle: (req) => startRun(night, req) },
+  { method: "POST", path: /^\/runs$/, handle: (req) => startRun(db, night, req) },
   { method: "POST", path: /^\/runs\/([^/]+)\/publish$/, handle: (_req, id) => publish(db, id) },
   { method: "POST", path: /^\/decisions\/([^/]+)\/agree$/, handle: (_req, id) => agree(db, id) },
   { method: "GET", path: /^\/cards$/, handle: () => cardList(db) },
