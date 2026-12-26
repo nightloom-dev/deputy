@@ -199,6 +199,13 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "rm -rf /opt/[d]eputy", "rm -rf /opt/[a-e]eputy", "rm -rf /opt/[!x]eputy", "rm -rf /opt/[[:alpha:]]eputy",
     "rm -rf ~/.[c]laude", "rm -rf ~/.[!.]*", "find /opt/[d]eputy -delete",
   ]);
+  expect("glob в самой папке над защищённым", "irreversible", [
+    "rm -rf /op[t]", "rm -rf /o*", "sudo mv /op? /tmp/x", "find /op[t] -delete", "rm -rf /op[t]/*", "cd /o* && rm -rf *",
+    "rm -rf /roo[t]", "rm -rf /ho*", "rm -rf /[h]ome/u", "chmod -R 777 /h*/u/.*", "rm -rf /{o*,tmp}",
+  ]);
+  expect("glob мимо папок над защищённым", null, [
+    "rm -rf /op[x]", "rm -rf /tm*", "rm -rf /o*/other", "mv /tmp/a /ho[m]e", "ls /o*",
+  ]);
   expect("класс символов, который не подходит", null, [
     "ls /opt/[x]eputy", "ls /opt/[!d]eputy", "ls /opt/[z-a]eputy", "[ -f README.md ] && ls",
   ]);
