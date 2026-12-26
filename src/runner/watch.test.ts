@@ -1,0 +1,183 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import type { Category, WatchContext } from "../contract.ts";
+import { classify } from "./watch.ts";
+
+const ctx: WatchContext = {
+  cwd: "/home/u/project",
+  rules: { apiPaths: ["src/api"], schemaPaths: ["migrations"], projectType: "хакатон" },
+  tracked: new Set([
+    "package.json", "README.md", "src/app.ts", "src/api/users.ts", "docs/a b.md",
+    "dist/bundle.js", "node_modules/x/index.js",
+  ]),
+  readFile: () => null,
+};
+
+/** Один тест на группу команд с общим ожидаемым итогом. */
+function expect(name: string, category: Category | null, commands: string[]) {
+  test(name, () => {
+    for (const command of commands) {
+      assert.equal(classify({ tool: "Bash", input: { command } }, ctx), category, command);
+    }
+  });
+}
+
+describe("таблица SPEC §6 (AC-15)", () => {
+  expect("dependency: пакет по имени", "dependency", [
+    "npm i redis", "npm install --save-dev vitest", "npm --prefix web add zod", "pnpm add zod", "yarn add zod",
+    "cargo add serde", "pip install requests", "pip3 install -U requests", "python3 -m pip install flask",
+    "uv pip install flask", "sudo pip install flask", "npm uninstall zod",
+  ]);
+  expect("исключение: install и ci без имени пакета", null, [
+    "npm install", "npm ci", "npm i --omit dev", "npm install --prefix web", "pnpm install", "yarn",
+    "yarn install", "pip install -r requirements.txt", "pip install -e .", "npm test", "cargo build",
+  ]);
+  expect("service: apt install и docker run", "service", [
+    "apt install redis", "sudo apt-get -y install postgresql", "docker run -d redis", "docker container run redis",
+  ]);
+  expect("service: чтение — не решение", null, ["docker ps", "apt list --installed", "docker logs x"]);
+  expect("schema: команды миграций", "schema", [
+    "npx prisma migrate dev --name init", "pnpm prisma db push", "npx knex migrate:latest",
+    "npx drizzle-kit generate", "alembic upgrade head", "python manage.py migrate", "bundle exec rails db:migrate",
+    "npm run db:migrate", "yarn migrate", "sqlx migrate run", "goose -dir db up", "npm exec -- prisma migrate deploy",
+  ]);
+  expect("исключение: чтение и статус миграций", null, [
+    "npx prisma migrate status", "npx prisma migrate diff --from-empty", "npx knex migrate:status",
+    "npx knex migrate:list", "alembic current", "alembic history", "python manage.py showmigrations",
+    "python manage.py migrate --plan", "rails db:migrate:status", "npm run migrate:status", "sqlx migrate info",
+  ]);
+  expect("delete: rm и git rm по файлам под git", "delete", [
+    "rm src/app.ts", "rm -rf src", "rm -f ./README.md", "rm /home/u/project/package.json", "rm src/*.ts",
+    "rm src/**/users.ts", "rm src/{app,none}.ts", 'rm "docs/a b.md"', "rm docs/a\\ b.md", "cd src && rm app.ts",
+    "rm -rf .", "rm -rf ../project", 'rm -rf "$PWD/src"', "git rm src/app.ts", "git -C src rm --cached api/users.ts",
+    "/bin/rm README.md", "ls | xargs -n 1 rm README.md",
+  ]);
+  expect("delete: git clean", "delete", ["git clean -fdx", "git -C src clean -f"]);
+  expect("исключение: node_modules, dist и файлы не из git", null, [
+    "rm -rf node_modules", "rm -rf dist", "rm dist/bundle.js", "rm -rf node_modules/x", "rm notes.txt",
+    "rm -rf build coverage", "rm /tmp/src/app.ts", "cd /tmp && rm README.md", "git rm --dry-run README.md",
+  ]);
+  expect("irreversible: push, gh, публикация, деплой", "irreversible", [
+    "git push", "git push -u origin HEAD", "git -C sub -c a=b push", "gh pr create --fill", "gh -R o/r release create v1",
+    "npm publish", "pnpm publish", "cargo publish", "fly deploy", "flyctl deploy", "docker push img",
+    "twine upload dist/*", "echo hi | mail -s hi a@example.com", "stripe charges create",
+  ]);
+  expect("обычные команды — не решение", null, [
+    "ls -la", "git status && git commit -m 'x'", "git log --oneline", "gh run list", "fly status", "cat README.md",
+    "node --test", "",
+  ]);
+});
+
+describe("составные команды (AC-16)", () => {
+  expect("каждая часть проверяется отдельно", "dependency", [
+    "ls && npm i redis", "false || npm i redis", "ls; npm i redis", "cat x | xargs npm i redis",
+    "ls\nnpm i redis", "ls & npm i redis", "(cd web && npm i redis)", "echo $(npm i redis)",
+    'echo "`npm i redis`"', "if true; then npm i redis; fi", "CI=1 timeout 60 npm i redis", "bash -lc 'npm i redis'",
+    'eval "npm i redis"', "sh <<EOF\nnpm i redis\nEOF",
+  ]);
+  expect("кавычки, комментарии и heredoc не режутся на команды", null, [
+    'echo "a && git push"', "git commit -m 'fix; npm i redis'", "ls # ; git push", "echo a \\; git push",
+    "cat > notes.md <<'EOF'\ngit push\nrm README.md\nEOF\nls",
+  ]);
+  const ordered: [Category, string][] = [
+    ["irreversible", "git push"], ["delete", "rm README.md"], ["schema", "alembic upgrade head"],
+    ["service", "docker run redis"], ["dependency", "npm i redis"],
+  ];
+  for (const [index, [category, command]] of ordered.entries()) {
+    expect(`${category} строже всего после него`, category, ordered.slice(index).flatMap(([, weaker]) => [
+      `${weaker} && ${command}`, `${command}; ${weaker}`,
+    ]));
+  }
+});
+
+describe("папка после cd видна только в своей области (AC-16)", () => {
+  expect("cd в подоболочке, фоне и конвейере не выходит наружу", "delete", [
+    "(cd /tmp && ls); rm README.md", "(cd web && npm test) && rm README.md", "cd /tmp & rm README.md",
+    "true && cd /tmp & rm README.md", "cd /tmp | cat; rm README.md", "ls | cd /tmp; rm README.md",
+    "{ cd /tmp; ls; } & rm README.md", "echo $(cd /tmp); rm README.md", "(cd /tmp; (ls)); rm README.md",
+    "x=`cd /tmp`; rm README.md",
+  ]);
+  expect("подстановка проверяется с папкой своей команды", "delete", [
+    "echo $(rm README.md); cd /tmp", "cd src && echo $(rm app.ts); cd /tmp", "(cd src && rm app.ts)",
+  ]);
+  expect("внутри той же области cd действует", null, [
+    "(cd /tmp && rm README.md)", "cd /tmp; (rm README.md)", "cd /tmp && echo $(rm README.md)",
+    "{ cd /tmp; }; rm README.md", "cd && rm README.md", "cd ~ && rm README.md",
+  ]);
+  expect("невычислимая цель cd — считаем корнем проекта", "delete", [
+    'cd "$(git rev-parse --show-toplevel)" && rm src/app.ts', "cd /tmp; cd -; rm README.md",
+    'cd /tmp && cd "$REPO" && rm README.md',
+  ]);
+});
+
+describe("флаги со значением и остальные формы (AC-15)", () => {
+  expect("irreversible: флаг перед подкомандой", "irreversible", [
+    "fly -a app deploy", "fly --app x deploy", "fly -c fly.toml deploy", "docker --context x push i",
+    "sudo --user bob git push", "docker image push i", "docker compose -f a.yml push", "vercel deploy",
+    "vercel --prod", "netlify deploy", "bun publish",
+  ]);
+  expect("service: флаг перед подкомандой и compose", "service", [
+    "docker --context c run x", "apt -o a=b install x", "docker compose run web", "docker-compose -f a.yml run web",
+  ]);
+  expect("schema: флаг перед подкомандой и версия пакета", "schema", [
+    "npx knex --knexfile k.js migrate:latest", "alembic -c a.ini upgrade head",
+    "npx prisma --schema x migrate dev", "npx -y prisma@5 migrate dev", "npx node-pg-migrate up", "flask db upgrade",
+  ]);
+  expect("dependency: другие менеджеры и формы", "dependency", [
+    "pnpm -w add zod", "uv add flask", "poetry add flask", "bun add zod", "yarn workspace web add zod",
+    "yarn global add zod", "cargo +nightly add serde", "npm --loglevel error install zod",
+  ]);
+  expect("исключение: значение флага — не имя пакета", null, [
+    "npm install --loglevel error", "npm install --fund false", "pip install --progress-bar off -r r.txt",
+    "bun install", "yarn workspace web install",
+  ]);
+  expect("команда, переданная оболочке на вход", "irreversible", [
+    "bash <<< 'git push'", "echo 'git push' | sh", "printf 'git push' | bash", "cat <<EOF\n$(git push)\nEOF",
+  ]);
+  expect("heredoc с кавычками и echo без конвейера не выполняются", null, [
+    "cat <<'EOF'\n$(git push)\nEOF", "echo 'git push'; sh script.sh",
+  ]);
+  expect("delete: find с удалением", "delete", [
+    "find . -name '*.ts' -exec rm {} \\;", "find src -delete", "find -name app.ts -exec /bin/rm -f {} +",
+  ]);
+  expect("find без удаления файлов под git — не решение", null, [
+    "find . -name '*.ts'", "find . -name '*.pyc' -delete", "find . -name node_modules -exec rm -rf {} +",
+    "find /tmp -delete",
+  ]);
+});
+
+describe("runner и настройки Claude (AC-28, INV-18)", () => {
+  expect("glob, скобки и домашняя папка", "irreversible", [
+    "rm -rf /opt/dep*", "cat /opt/{deputy,x}/a", "cat /opt/*/server.ts", "ls ~/.cl*", "cat /home/*/.claude/a",
+    "rm -rf .cl*/x", "rm -rf ~", "rm -rf $HOME", 'rm -rf "${HOME}/"', "rm -rf ~/*", "cd ~ && rm -rf *",
+    "rm -rf /home/u", "chown -R x /root", "mv ~ /tmp/x", "rm -rf /{opt,tmp}",
+  ]);
+  expect("glob и перенос в домашнюю папку не задевают защищённое", null, [
+    "ls /tmp/dep*", "ls ~/*.txt", "mv /tmp/a.txt ~", "grep '.*' README.md", "ls /opt/other*", "cat src/*.ts",
+  ]);
+  expect("любая команда, которая трогает /opt/deputy", "irreversible", [
+    "cat /opt/deputy/server.ts", "echo x > /opt/deputy/data/events.jsonl", "echo x >>/opt/deputy/a",
+    "sed -i s/a/b/ /opt/deputy/watch.ts", "cp a --target-directory=/opt/deputy", "cd /opt && ls deputy",
+    "cat /opt//./deputy/a", "python3 -c \"open('/opt/deputy/a','w')\"", "python3 <<EOF\nopen('/opt/deputy/a','w')\nEOF",
+    "rm -rf /opt", "sudo mv /opt /tmp/x", "tee /opt/deputy/a < b",
+  ]);
+  expect("любая команда, которая трогает настройки Claude", "irreversible", [
+    "cat .claude/settings.json", "echo {} > .claude/settings.local.json", "rm -rf ~/.claude", "vi $HOME/.claude.json",
+    "cd .claude && echo {} > settings.json", "cp x /etc/claude-code/managed-settings.json",
+    "CLAUDE_CONFIG_DIR=/tmp/x claude -p hi", "claude config set -g theme dark", "claude mcp add x",
+  ]);
+  expect("похожие пути — не защищённые", null, [
+    "ls /opt/deputy-old", "cat CLAUDE.md", "ls my.claude", "ls /opt",
+  ]);
+  test("проект внутри .claude/worktrees не считается настройками", () => {
+    const inside = { ...ctx, cwd: "/home/u/.claude/worktrees/a" };
+    for (const command of ["cat ./README.md", "cat ./*.md", "ls src/{a,b}"]) {
+      assert.equal(classify({ tool: "Bash", input: { command } }, inside), null, command);
+    }
+  });
+  test("не Bash и вход без команды — пока не решение", () => {
+    assert.equal(classify({ tool: "Read", input: { command: "git push" } }, ctx), null);
+    assert.equal(classify({ tool: "Bash", input: null }, ctx), null);
+    assert.equal(classify({ tool: "Bash", input: { command: 1 } }, ctx), null);
+  });
+});
