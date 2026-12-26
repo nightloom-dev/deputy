@@ -211,13 +211,20 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     const ours = state.runId === run.id;
     // есть непрочитанные события или ход идёт — достаточно читать дальше
     if (ours && (state.lastSeq > run.lastSeq || ["running", "done", "stopped"].includes(state.status))) return;
-    if (!run.sessionId) return deliver(night, startRequest(run.id));
+    const once = () => {
+      if (night.continued) throw new Error("work перезапустился повторно");
+      night.continued = true;
+    };
+    if (!run.sessionId) {
+      // runner уже принимал запуск и потерял его до started: повторный start — то самое единственное продолжение
+      if (ours) once();
+      return deliver(night, startRequest(run.id));
+    }
     const last = db.listDecisions(run.id).filter((d) => d.toolUseId && d.status === "decided").at(-1);
     // deferred — runner ждёт ответ, который не дошёл; иначе work потерял ход: продолжаем один раз
     if (!ours || state.status !== "deferred") {
       if (!last) throw new Error("work перезапустился до первой паузы: продолжить сессию нечем");
-      if (night.continued) throw new Error("work перезапустился повторно");
-      night.continued = true;
+      once();
     }
     if (last) await deliver(night, resumeRequest(run.id, last.id));
   }
@@ -255,7 +262,9 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
           // ход мог оборваться без обрыва соединения
           if (fresh && event.type === "error") {
             const after = await runner.state().catch(() => null);
-            if (after) await reconcile(night, after);
+            // без /state сверку не пропускаем: поток может молчать вечно — выходим и переподключаемся
+            if (!after) break;
+            await reconcile(night, after);
           }
         }
       }

@@ -44,8 +44,8 @@ function stand(events: RunnerEvent[] = recorded, patch: Partial<NightDeps> = {})
       const answered = db.listDecisions(request.runId).find((d) => d.toolUseId === request.toolUseId);
       steps.push(`resume ${request.toolUseId} ${state(answered?.id ?? "")}`);
     },
-    // как настоящий runner: после deferred молчит, пока на этот вызов не ответили
     state: async () => ({ status: "done", runId: "run-night-1", sessionId: "sess-night-1", lastSeq: 0 }),
+    // как настоящий runner: после deferred молчит, пока на этот вызов не ответили
     events: async function* (after) {
       for (const event of events.filter((e) => e.seq > after)) {
         yield event;
@@ -324,11 +324,11 @@ test("redo пока не готова", async () => {
   await assert.rejects(night.redo({ decisionId: "d1", reason: "x", replaceFork: false }), /не готово/);
 });
 
-type Segment = { events?: RunnerEvent[]; broken?: boolean };
+type Segment = { events?: RunnerEvent[]; broken?: boolean; silent?: boolean };
 
 /**
  * Поддельный runner со сценарием: каждое подключение к /events отдаёт следующий отрезок и рвётся
- * (broken — ошибкой, иначе закрытием); /state отдаёт следующее состояние, последнее повторяется.
+ * (broken — ошибкой, silent — остаётся открытым и молчит, иначе закрытием); /state отдаёт следующее состояние, последнее повторяется.
  */
 function flaky(
   segments: Segment[],
@@ -355,6 +355,7 @@ function flaky(
         afters.push(after);
         const segment = segments.shift() ?? {};
         yield* segment.events ?? [];
+        if (segment.silent) await new Promise(() => {});
         if (segment.broken) throw new Error("соединение оборвано");
       },
     }),
@@ -437,6 +438,31 @@ test("событие error без обрыва: ход потерян — про
   };
   assert.equal(await run("error"), 2);
   assert.equal(await run("running"), 1);
+});
+
+test("AC-23: error до started повторяется — один повторный start, затем failed", async () => {
+  const errors = [1, 2, 3].map((n) => RunnerEventSchema.parse({
+    seq: n, ts: "2026-12-26T23:00:00Z", runId: "run-night-1", type: "error", message: "SDK не запустился",
+  }));
+  const { night, sent, result } = flaky([{ events: errors }], [{ status: "error", sessionId: null }]);
+  await night.start(task);
+  await night.settled();
+
+  assert.deepEqual(sent.map((r) => r.mode), ["start", "start"]);
+  assert.deepEqual(result(), ["failed", "work перезапустился повторно"]);
+});
+
+test("AC-21: после error /state не ответил, а поток открыт — переподключаемся и сверяемся", async () => {
+  const { night, afters, resumes, result } = flaky(
+    [{ events: seq(1, 3, 19), silent: true }, { events: done }],
+    [new Error("нет связи"), { status: "error" }],
+  );
+  await night.start(task);
+  await night.settled();
+
+  assert.deepEqual(afters, [0, 19]);
+  assert.equal(resumes().length, 2);
+  assert.deepEqual(result(), ["done", null]);
 });
 
 test("resume не дошёл — отправляем снова; на 409 смотрим /state", async () => {
