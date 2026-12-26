@@ -100,7 +100,9 @@ function parse(script: string, cases: Command[] = []): Command[] {
         const first = !literal && atKeyword(command.words);
         if (word === "esac" && first) cases.pop();
         tested = test && word === "]]" && !literal;
-        test = (test && !tested) || (word === "[[" && first);
+        // После перенаправления bash не считает `[[` ключевым словом.
+        const redirected = command.redirects.length || command.heredocs.length || pending.some(({ into }) => into === command);
+        test = (test && !tested) || (word === "[[" && first && !redirected);
       }
       command[target].push(word);
     }
