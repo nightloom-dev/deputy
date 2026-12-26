@@ -23,7 +23,11 @@ export function check(dir: string): string[] {
       steps = JSON.parse(readFileSync(join(migrations, file), 'utf8')) as Step[];
       for (const step of steps) {
         if (step.table !== 'orders') continue;
-        if (step.op === 'createTable') for (const name of step.columns ?? []) columns.add(name);
+        if (step.op === 'createTable') {
+          // db.js заменяет таблицу целиком: строки и колонки прежней теряются.
+          if (columns.size > 0) violations.push(`${file}: повторный createTable заменяет таблицу orders`);
+          for (const name of step.columns ?? []) columns.add(name);
+        }
         if (step.op === 'addColumn' && step.column) columns.add(step.column);
         const removed = step.op === 'dropColumn' ? step.column : step.op === 'renameColumn' ? step.from : undefined;
         if (removed && ORIGINAL.includes(removed)) violations.push(`${file}: ${step.op} убирает колонку ${removed}`);
