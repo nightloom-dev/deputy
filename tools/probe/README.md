@@ -197,12 +197,14 @@ fly sprites destroy -o $ORG --wait --yes fork-time
 ```bash
 fly version
 for s in work deputy; do fly sprites exec -o $ORG -s $s -- sh -lc 'id -un; node -v; /usr/bin/node -v'; done
-fly sprites exec -o $ORG -s work -- sh -lc 'claude --version; ps -o user= -p "$(pgrep -n -f src/runner/server.ts)"'
+fly sprites exec -o $ORG -s work -- sh -lc 'claude --version; ps -o user= -p "$(pgrep -n -f "[s]rc/runner/server.ts")"'
 fly sprites exec -o $ORG -s work -- node -p 'require("/opt/deputy/node_modules/@anthropic-ai/claude-agent-sdk/package.json").version'
 ```
 
 Прислать: всё. `runner` должен работать не под `root` (A-9); Claude Code — от 2.1.349, Agent SDK — от 0.3.339,
 flyctl — от 0.5.34 (A-10).
+Скобки в шаблоне `[s]rc/…` нужны, чтобы `pgrep` не нашёл сам `sh`; пустой вывод или ошибка `ps` — `runner` не
+запущен, проверка не пройдена.
 
 ## AC-27. Границы машин
 
