@@ -16,6 +16,11 @@ const use = (id: string, name: string, input: unknown) => entry("assistant", [{ 
 const result = (id: string, content: string, extra: object = {}, isError = false) =>
   entry("user", [{ type: "tool_result", tool_use_id: id, content, is_error: isError }], extra);
 const refusal = (id: string, content = REJECTED) => result(id, content, {}, true);
+/** Вопрос и ответ на него: пара записей. */
+const ask = (id: string, questions: unknown[], answers: object) => [
+  use(id, "AskUserQuestion", { questions }),
+  result(id, "ok", { toolUseResult: { questions, answers } }),
+];
 const say = (text: string, extra: object = {}) => entry("user", text, extra);
 
 async function home(sessions: Record<string, (object | string)[]>): Promise<string> {
@@ -75,12 +80,8 @@ test("ответ на вопрос: выбор и отвергнутое из to
     { question: "Что проверить?", options: [{ label: "типы" }, { label: "тесты" }, { label: "сборку" }] },
     { question: "Без ответа?", options: [{ label: "да" }] },
   ];
-  const { fragments, reports } = await run([
-    use("q1", "AskUserQuestion", { questions }),
-    result("q1", "ok", {
-      toolUseResult: { questions, answers: { "Очередь?": "хватит таблицы", "Что проверить?": "типы, тесты" } },
-    }),
-  ]);
+  const answers = { "Очередь?": "хватит таблицы", "Что проверить?": "типы, тесты" };
+  const { fragments, reports } = await run(ask("q1", questions, answers));
   assert.deepEqual(fragments[0], {
     kind: "answer", source: "session:s1:2", date: "2026-12-20T10:00:00Z", projectType: "хакатон",
     question: "Очередь?", options: ["Redis", "Postgres (Recommended)"], recommended: "Postgres (Recommended)",
@@ -99,10 +100,7 @@ test("ответ списком — выбранные варианты; неч�
     { question: "Ничего?", options: [{ label: "да" }] },
   ];
   const { fragments, reports } = await run([
-    use("q1", "AskUserQuestion", { questions }),
-    result("q1", "ok", {
-      toolUseResult: { questions, answers: { "Что проверить?": ["типы", "тесты"], "Сколько?": 1, "Ничего?": [] } },
-    }),
+    ...ask("q1", questions, { "Что проверить?": ["типы", "тесты"], "Сколько?": 1, "Ничего?": [] }),
     use("q2", "AskUserQuestion", { questions }),
     result("q2", "ok"), // без toolUseResult
   ]);
@@ -191,8 +189,7 @@ test("toCard получает фрагменты без секретов; null �
       use("t1", "Bash", { command: `curl -H ${key} /home/petya/x` }),
       refusal("t1"),
       say(`ключ ${key} не свети`),
-      use("q1", "AskUserQuestion", { questions }),
-      result("q1", "ok", { toolUseResult: { questions, answers: { [questions[0]!.question]: key } } }),
+      ...ask("q1", questions, { [questions[0]!.question]: key }),
     ],
   });
   const seen: Fragment[] = [];
