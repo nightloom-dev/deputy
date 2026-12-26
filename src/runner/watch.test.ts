@@ -395,6 +395,11 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "env --split-string='rm -rf /opt'", "env -u FOO -S 'A=1 git push'", "env -S '-i git push'",
     "env -S git push", "env -S 'sudo -u root' rm -rf /opt", "find ~ | env -S 'xargs rm'",
   ]);
+  expect("env -S: защищённый путь внутри значения", "irreversible", [
+    "env -S 'rm /opt/dep*/x'", "cd /opt && env -S 'rm deputy/x'", "env -S 'cp a /opt/dep*'",
+    "cd /opt && env -S 'touch deputy/x'", "cd /opt && sudo env --split-string='touch deputy/x'",
+    "cd /opt && env -S 'env -S \"touch deputy/x\"'",
+  ]);
   expect("env: S в значении другого флага и флаги самой команды — не -S", null, [
     "env -uS ls", "env -S 'ls -S' /tmp", "env ls -S 'git push'",
   ]);

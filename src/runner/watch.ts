@@ -971,7 +971,8 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     for (const search of fed) found.push(consumed(applied(code), search, ctx));
     assign(program === "" ? words : /^(export|local|declare|typeset|readonly)$/.test(program) ? args : [],
       substituted, variables);
-    if (expanded([...words, ...command.patterns]).some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
+    // `code` и `args` — ещё и с разобранным значением `env -S`: в `words` оно одно слово.
+    if (expanded([...words, ...code, ...args, ...command.patterns]).some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
     if (redirects.some((word) => isProtected(word, shellDir, ctx.cwd))) found.push("irreversible");
     if (hitsAbove(program, paths, dir, ctx.cwd)) found.push("irreversible");
     const targets = removed(program, paths, dir, ctx.cwd);
