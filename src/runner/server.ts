@@ -48,8 +48,8 @@ async function* noPrompt(): AsyncGenerator<SDKUserMessage> {}
 const CONTINUE =
   "Работа прервалась из-за перезапуска машины. Проверь, что уже сделано, и продолжай задачу с места остановки";
 
-function continueText(verdict: Verdict): string {
-  if (verdict.kind === "allow") return CONTINUE;
+function continueText(verdict?: Verdict): string {
+  if (!verdict || verdict.kind === "allow") return CONTINUE;
   const answers = Object.entries(verdict.answers ?? {}).map(([asked, chosen]) => `${asked} — ${[chosen].flat().join(", ")}`);
   const title = verdict.kind === "answer" ? "Ответ на прерванный вопрос" : "Прерванный вызов отклонён";
   return `${CONTINUE}.\n${title}: ${[...answers, verdict.reason].filter(Boolean).join("\n")}`;
@@ -205,7 +205,7 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
     const options: Options = {
       cwd,
       abortController: controller,
-      // При продолжении режим не восстанавливается, поэтому оба запуска берут одни параметры.
+      // При продолжении режим не восстанавливается, поэтому все запуски берут одни параметры.
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       hooks: {
@@ -220,7 +220,7 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
       systemPrompt: { type: "preset", preset: "claude_code", append: APPEND },
       maxTurns: request.limits.maxTurns,
       maxBudgetUsd: request.limits.maxBudgetUsd,
-      ...(request.mode === "resume" ? { resume: request.sessionId } : {}),
+      ...(request.mode === "start" ? {} : { resume: request.sessionId }),
     };
 
     try {
@@ -237,6 +237,7 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
       };
       try {
         if (request.mode === "start") await turn(request.prompt);
+        else if (request.mode === "continue") await turn(continueText());
         else {
           await turn(noPrompt());
           // Отложенный вызов уже выполнен до перезапуска: пустой ввод не продолжает ход (ADR-0025).
@@ -346,7 +347,7 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
   function start(request: RunRequest): void {
     // Отметка в файле до ответа 202: иначе перезапуск до первого события не заметит принятый запуск.
     record(request.runId, { type: "progress", text: "запуск принят" });
-    if (request.mode === "resume") state.sessionId = request.sessionId;
+    if (request.mode !== "start") state.sessionId = request.sessionId;
     const controller = new AbortController();
     current = controller;
 
@@ -359,7 +360,7 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
     };
     void (async () => {
       try {
-        const spentUsd = request.mode === "resume" ? spentBySession.get(request.sessionId) : 0;
+        const spentUsd = request.mode === "start" ? 0 : spentBySession.get(request.sessionId);
         await launch(request, emit, controller.signal, spentUsd);
         emit({ type: "error", message: "запуск закончился без итога" });
       } catch (error) {

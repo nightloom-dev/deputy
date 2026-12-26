@@ -66,6 +66,7 @@ const rules = { apiPaths: [], schemaPaths: [], projectType: "хакатон" };
 const limits = { maxTurns: 10, maxBudgetUsd: 1 };
 const start = { runId: "r1", rules, limits, mode: "start", prompt: "добавь Redis" };
 const resume = { runId: "r1", rules, limits, mode: "resume", sessionId: "s1", toolUseId: "t1", verdict: { kind: "allow", reason: "" } };
+const onward = { runId: "r1", rules, limits, mode: "continue", sessionId: "s1" };
 const spent = { costUsd: 0.1, turns: 2 };
 const deferred: NewEvent = { type: "deferred", sessionId: "s1", toolUseId: "t1", tool: "Bash", input: {}, category: "dependency", ...spent };
 
@@ -384,6 +385,19 @@ test("второго query нет: хук забрал ответ, пришло 
   for (const { calls } of [taken, spoke, thrown, failed, stopped]) assert.equal(calls.length, 1);
 });
 
+test("continue: один query с текстом и resume, расход — за вычетом прошлых отрезков", async () => {
+  const { prompts, options, last } = await finished(onward, {}, {}, 0.2);
+  assert.deepEqual(prompts, [CONTINUE]);
+  assert.equal(options.resume, "s1");
+  assert.equal(options.permissionMode, "bypassPermissions");
+  assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code", append: APPEND });
+  assert.equal((last as { costUsd: number }).costUsd, 0.3);
+
+  const silent = twoTurns(silence);
+  await assert.rejects((await segment(onward, {}, { query: silent.query })).run, /без итога/);
+  assert.equal(silent.calls.length, 1);
+});
+
 const decisionOf = (output: unknown) => (output as { permissionDecision?: string }).permissionDecision;
 
 test("запуск: параметры SPEC §6 все, лимиты из запроса", async () => {
@@ -524,7 +538,7 @@ test("сервис передаёт запуску расход прошлых �
     emit({ type: "started", sessionId: "s1" });
     emit({ type: "done", result: "ок", costUsd: 0.25, turns: 1 });
   };
-  for (const [index, request] of [start, resume, resume].entries()) {
+  for (const [index, request] of [start, resume, onward].entries()) {
     const server = await serve(t, path, launch);
     await server.post("/run", { ...request, runId: `r${index}` });
     assert.deepEqual(await server.state(), { status: "done", runId: `r${index}`, sessionId: "s1", lastSeq: 3 * (index + 1) });
