@@ -14,6 +14,7 @@ function strictest(found: (Category | null)[]): Category | null {
 
 type Command = {
   words: string[];
+  quotedAt?: number; // номер первого слова из `words`, где были кавычки или `\`
   redirects: string[];
   heredocs: string[]; // и here-string: всё, что уходит команде на вход
   substitutions: string[]; // `$( … )` и обратные кавычки: выполняются в папке своей команды
@@ -95,7 +96,8 @@ function parse(script: string, cases: Command[] = []): Command[] {
     if (target === "delimiter") pending.push({ end: word, literal, into: command });
     else {
       if (target === "words") {
-        if (!literal) dropPrefix(command.words, word);
+        if (literal) command.quotedAt ??= command.words.length;
+        else dropPrefix(command.words, word);
         if (tested && !literal && atKeyword([word])) { // `[[ x ]] esac`: ключевое слово — уже другая команда
           const keyword = word;
           word = null;
@@ -123,8 +125,11 @@ function parse(script: string, cases: Command[] = []): Command[] {
   /** Слова текущей команды начиная с `case`: пока это заголовок `case слово in`. */
   const caseWords = () => {
     if (redirected()) return null; // `>x case a in`: не заголовок, следующие строки выполняются
-    const words = command.words[0] === "function" ? command.words.slice(2) : command.words;
+    const skip = command.words[0] === "function" ? 2 : 0;
+    const words = command.words.slice(skip);
     const from = words.findIndex((before) => !KEYWORDS.has(before));
+    // `\case`, `'case'`, `\! case`: слово в кавычках не ключевое — ни `case`, ни то, что перед ним.
+    if ((command.quotedAt ?? Infinity) <= skip + from) return null;
     return words[from] === "case" ? words.slice(from) : null;
   };
   const endCommand = (op: string) => {
@@ -165,8 +170,10 @@ function parse(script: string, cases: Command[] = []): Command[] {
       if (char === "'") quote = "";
       else add(char);
     } else if (char === "\\") {
-      literal = true;
-      if (next !== "\n") add(next);
+      if (next !== "\n") { // перенос строки bash убирает: слово остаётся ключевым
+        literal = true;
+        add(next);
+      }
       i++;
     } else if (char === "$" && next === "(") {
       const end = substitutionEnd(script, i + 2);
