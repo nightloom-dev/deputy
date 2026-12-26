@@ -30,7 +30,7 @@ export function wanted(input: unknown): string {
 }
 
 // Отложенное первым (AC-5), затем проскочившее, затем всё, что ждёт глаз владельца.
-export const urgency =(d: DecisionRecord): number => {
+export const urgency = (d: DecisionRecord): number => {
   if (d.status === "held" || d.verdict?.kind === "hold") return 0;
   if (d.status === "slipped") return 1;
   return d.status === "pending" || d.needsOwner ? 2 : 3;
@@ -50,8 +50,8 @@ ${d.ownerVerdict === null && d.status !== "pending" ? agree : owner}
 </article>`;
 }
 
-const block = (title: string, decisions: DecisionRecord[], cards: Card[]): Html | string =>
-  decisions.length ? html`<section><h2>${title}</h2>${decisions.map((d) => item(d, cards))}</section>` : "";
+export const block = (title: string, decisions: DecisionRecord[], render: (d: DecisionRecord) => Html): Html | string =>
+  decisions.length ? html`<section><h2>${title}</h2>${decisions.map(render)}</section>` : "";
 
 const publication = (run: Run): Html =>
   run.public
@@ -70,12 +70,13 @@ function body({ run, decisions, cards }: Report): Html {
   ].join(", ");
   const stop = run.stopReason ? `. Причина остановки: ${STOP_REASON[run.stopReason] ?? run.stopReason}` : "";
   const first = decisions.filter((d) => urgency(d) < 3).sort((a, b) => urgency(a) - urgency(b));
+  const render = (d: DecisionRecord) => item(d, cards);
   return html`<p><strong>${total}</strong></p>
 <p>Ночь ${RUN_STATUS[run.status]}${stop}</p>
 <p>Задача: ${run.task}</p>
-${publication(run)}
-${block("Проверь первым", first, cards)}
-${block("Остальные решения", decisions.filter((d) => urgency(d) === 3), cards)}`;
+${block("Проверь первым", first, render)}
+${block("Остальные решения", decisions.filter((d) => urgency(d) === 3), render)}
+${publication(run)}`;
 }
 
 export const reportPage = (report: Report | undefined): string =>

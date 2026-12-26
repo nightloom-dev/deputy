@@ -4,7 +4,7 @@ import type { Card, EvalResults, Verdict } from "../../contract.ts";
 import { redact } from "../../redact.ts";
 import type { DecisionRecord, Run } from "../db.ts";
 import { html, page, type Html } from "./html.ts";
-import { urgency, wanted, type Report } from "./report.ts";
+import { block, urgency, wanted, type Report } from "./report.ts";
 import { modeTotals, type ModeTotals } from "./results.ts";
 
 export type PublicNight = Pick<Report, "run" | "decisions">;
@@ -60,9 +60,6 @@ ${d.verdict ? html`<p>Deputy: ${redact(d.verdict.reason)}</p>` : ""}
 ${cards.filter((c) => d.cardIds?.includes(c.id)).map(quote)}
 </article>`;
 
-const block = (title: string, decisions: DecisionRecord[], cards: Card[]): Html | string =>
-  decisions.length ? html`<section><h2>${title}</h2>${decisions.map((d) => item(d, cards))}</section>` : "";
-
 /** nights — только открытые; videoUrl — ссылка на ролик, пока его нет, на его месте подпись. */
 export function homePage(nights: PublicNight[], videoUrl?: string, results?: EvalResults): string {
   const video = videoUrl ? html`<a href="${videoUrl}">Watch the video</a>` : "Video coming soon.";
@@ -78,8 +75,9 @@ ${results ? comparison(results) : ""}`);
 
 export function publicRunPage({ run, decisions, cards }: Report): string {
   const first = decisions.filter((d) => urgency(d) < 3).sort((a, b) => urgency(a) - urgency(b));
+  const render = (d: DecisionRecord) => item(d, cards);
   return page("en", nightTitle(run), html`<p><a href="/">All nights</a></p>
 <p><strong>${summary({ run, decisions })}</strong></p>
-${block("Check first", first, cards)}
-${block("Other decisions", decisions.filter((d) => urgency(d) === 3), cards)}`);
+${block("Check first", first, render)}
+${block("Other decisions", decisions.filter((d) => urgency(d) === 3), render)}`);
 }
