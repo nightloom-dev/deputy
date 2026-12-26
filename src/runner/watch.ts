@@ -202,11 +202,20 @@ function unwrap(words: string[]): [string, string[]] {
     else if (Object.hasOwn(WRAPPERS, name)) {
       rest = skipFlags(rest.slice(1), WRAPPERS[name]!);
       if (name === "timeout") rest = rest.slice(1); // длительность
-    } else if (["bundle", "poetry", "uv"].includes(name) && ["exec", "run"].includes(rest[1] ?? "")) {
-      rest = skipFlags(rest.slice(2), []);
     } else if (/^python[\d.]*$/.test(name) && rest[1] === "-m") rest = rest.slice(2);
-    else return [name, rest.slice(1)];
+    else {
+      const launched = launchedBy(name, rest.slice(1));
+      if (!launched) return [name, rest.slice(1)];
+      rest = launched;
+    }
   }
+}
+
+/** Команда внутри `bundle exec`, `uv run`, `poetry run`; перед подкомандой — глобальные флаги. */
+function launchedBy(program: string, args: string[]): string[] | null {
+  if (!["bundle", "poetry", "uv"].includes(program)) return null;
+  const [sub, ...rest] = skipFlags(args, ownFlags(program));
+  return sub === "exec" || sub === "run" ? skipFlags(rest, []) : null;
 }
 
 // --- защищённые пути (INV-18)
@@ -384,7 +393,8 @@ const OWN_FLAGS: Record<string, string[]> = {
   dbmate: ["-u", "-e", "-s", "--env-file", "--schema-file", "--migrations-table"],
   "manage.py": ["--settings", "--pythonpath", "-v", "--verbosity"],
   cargo: ["-C", "-Z", "--config", "--color", "--manifest-path"],
-  uv: ["-p", "--python", "--project", "--directory", "--config-file", "--cache-dir", "--color"],
+  uv: ["-p", "--python", "--project", "--directory", "--config-file", "--cache-dir", "--color",
+    "--allow-insecure-host", "--python-preference"],
   poetry: ["-C", "--directory", "-P", "--project"],
   vercel: ["-t", "--token", "-S", "--scope", "-T", "--team", "-A", "--local-config", "-Q", "--global-config", "--cwd"],
   netlify: ["--auth", "--filter", "--http-proxy"],

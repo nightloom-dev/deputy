@@ -188,6 +188,16 @@ describe("флаги со значением и остальные формы (A
   expect("dependency: значение флага перед подкомандой", "dependency", [
     "uv --project x add flask", "poetry -C x add flask", "poetry --directory x add flask",
   ]);
+  expect("irreversible: глобальные флаги перед run и exec", "irreversible", [
+    "uv --project x run git push", "uv --directory=x -q run git push", "uv --python-preference system run git push",
+    "poetry -C x run git push", "poetry -P x run git push", "poetry --no-ansi run git push",
+  ]);
+  expect("schema: глобальные флаги перед run и exec", "schema", [
+    "uv --cache-dir c run alembic upgrade head", "poetry --directory x run python manage.py migrate",
+  ]);
+  expect("run в значении флага и другая подкоманда — не запуск", null, [
+    "uv --directory run tree", "poetry -C run show", "uv --project x lock",
+  ]);
   expect("исключение: --location global — не имя пакета", null, ["npm install --location global"]);
   expect("команда, переданная оболочке на вход", "irreversible", [
     "bash <<< 'git push'", "echo 'git push' | sh", "printf 'git push' | bash", "cat <<EOF\n$(git push)\nEOF",
