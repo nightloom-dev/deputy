@@ -174,3 +174,14 @@ test("AC-20: игнорируемые манифесты в .venv, venv, vendor 
   sh(`echo '{"dependencies":{"a":"1"}}' > src/api/vendor/package.json`);
   assert.deepEqual(drift.changed(), ["src/api/vendor/package.json"]);
 });
+
+test("AC-20: игнорируемые манифесты и compose в build, .next и .output после сборки — не изменение", (t) => {
+  const { sh, drift } = repo(t);
+  sh("printf 'build\\n.next\\n.output\\nbuilds\\n' >> .gitignore");
+  sh("mkdir -p build .next/standalone sub/.output/server builds");
+  sh(`for d in build .next/standalone sub/.output/server; do echo '{"dependencies":{"a":"1"}}' > $d/package.json; done`);
+  sh("echo 'services: {}' > build/compose.yaml");
+  assert.deepEqual(drift.changed(), []);
+  sh(`echo '{"dependencies":{"a":"1"}}' > builds/package.json`);
+  assert.deepEqual(drift.changed(), ["builds/package.json"]);
+});
