@@ -76,9 +76,15 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
           const { kind, reason, answers } = answer.verdict;
           answer = null;
           if (kind === "deny" || kind === "hold") return decide("deny", reason);
-          if (kind === "allow") approved = toolUseId;
           const allow = decide("allow", reason);
-          if (kind === "allow") return allow;
+          if (kind === "allow") {
+            approved = toolUseId;
+            if (!(input as { run_in_background?: boolean }).run_in_background) return allow;
+            // Фоновой команде PostToolUse приходит при запуске: accept() опередил бы её изменения.
+            // Таймаут — предельный: обычный (2 минуты) установке пакетов может не хватить.
+            const foreground = { ...(input as Record<string, unknown>), run_in_background: false, timeout: 600_000 };
+            return { hookSpecificOutput: { ...allow.hookSpecificOutput, updatedInput: foreground } };
+          }
           // AskUserQuestion ждёт строку на вопрос, выбранное в multiSelect — через запятую.
           const joined =
             answers && Object.fromEntries(Object.entries(answers).map(([asked, chosen]) => [asked, [chosen].flat().join(", ")]));
