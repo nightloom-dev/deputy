@@ -11,6 +11,7 @@ type RunRequest = {
 } & (
   | { mode: "start"; prompt: string }
   | { mode: "resume"; sessionId: string; toolUseId: string; verdict: Verdict }
+  | { mode: "continue"; sessionId: string } // ADR-0025: ход оборвался до первой паузы
 );
 
 // runner отдаёт в deputy: GET /events?after=N, одна строка JSON на событие
@@ -56,3 +57,9 @@ type RunnerEvent = { seq: number; ts: string; runId: string } & (
 - Лимит времени runner не знает: его считает `night` и зовёт `/stop`.
 - A-41: файл событий форка начинается с событий исходной ночи. `after` — номер события `deferred`, чужой `runId` пропускаем.
 - Внутри runner: `Classify` и `WatchContext` даёт `watch`, `DriftTracker` — `drift`. Подписи — `src/contract.ts`.
+
+## Продолжение после перезапуска (ADR-0025)
+
+- `resume` уже выполненного вызова — не ошибка: пустой ход `runner` сам продолжает текстом в том же отрезке.
+- `continue` — `sessionId` есть, решений ещё не было. `night` шлёт его один раз за запуск (ADR-0019).
+- Системный промпт — пресет и `append`, одинаковый во всех режимах.
