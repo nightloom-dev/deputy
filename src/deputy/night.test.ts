@@ -31,7 +31,10 @@ const decide: Decide = async ({ tool }) => ({
 
 /** Поддельные соседи night: всё, что они видят, пишется в steps. */
 function stand(events: RunnerEvent[] = recorded, patch: Partial<NightDeps> = {}) {
-  const db = openDb(":memory:");
+  let clock = Date.parse("2026-12-26T22:00:00Z");
+  const now = () => new Date(clock);
+  const later = (ms: number) => void (clock += ms);
+  const db = openDb(":memory:", now);
   const steps: string[] = [];
   const requests: RunRequest[] = [];
   let ids = 0;
@@ -47,6 +50,7 @@ function stand(events: RunnerEvent[] = recorded, patch: Partial<NightDeps> = {})
       steps.push(`resume ${request.toolUseId} ${state(answered?.id ?? "")}`);
     },
     state: async () => ({ status: "done", runId: "run-night-1", sessionId: "sess-night-1", lastSeq: 0 }),
+    stop: async () => void steps.push("stop"),
     // как настоящий runner: после deferred молчит, пока на этот вызов не ответили
     events: async function* (after) {
       for (const event of events.filter((e) => e.seq > after)) {
@@ -75,12 +79,12 @@ function stand(events: RunnerEvent[] = recorded, patch: Partial<NightDeps> = {})
       hold: async (name, minutes) => void steps.push(`hold ${name} ${minutes}`),
       release: async (name) => void steps.push(`release ${name}`),
     },
-    now: () => new Date("2026-12-26T22:00:00Z"),
+    now,
     newId: () => (ids++ ? `d${ids - 1}` : "run-night-1"),
     pause: async () => {},
     ...patch,
   });
-  return { db, night, steps, requests };
+  return { db, night, steps, requests, later };
 }
 
 test("AC-2: записанная ночь проходит без вмешательства, порядок шагов соблюдён", async () => {
@@ -138,7 +142,7 @@ test("все решения ночи записаны: принятые, отл�
   assert.deepEqual(requests[1], {
     runId: "run-night-1",
     rules,
-    limits: { maxTurns: 100, maxBudgetUsd: 5 },
+    limits: { maxTurns: 91, maxBudgetUsd: 4.79 },
     mode: "resume",
     sessionId: "sess-night-1",
     toolUseId: "toolu_night_1",
@@ -224,6 +228,7 @@ test("keep-awake продлевается каждые 10 минут и не п�
     runner: () => ({
       run: async () => {},
       state: async () => assert.fail("обрыва не было"),
+      stop: async () => assert.fail("время не вышло"),
       events: async function* () {
         await open;
         yield* recorded.filter((e) => e.type === "done");
@@ -387,7 +392,11 @@ function flaky(
         if (next instanceof Error) throw next;
         return { status: "running", runId: "run-night-1", sessionId: "sess-night-1", lastSeq: 0, ...next };
       },
+      stop: async () => void stood.steps.push("stop"),
       events: async function* (after) {
+        // с начала при непустом last_seq читают только ради ходов: отдаём уже обработанное
+        const lastSeq = stood.db.getRun("run-night-1")?.lastSeq ?? 0;
+        if (after === 0 && lastSeq) return yield* recorded.filter((e) => e.seq <= lastSeq);
         afters.push(after);
         const segment = segments.shift() ?? {};
         yield* segment.events ?? [];
@@ -612,6 +621,17 @@ test("AC-25: модель молчит — в resume уходит hold с осн
   assert.equal(stood.db.listDecisions("run-night-1")[0]?.basis, "error");
 });
 
+test("клиент runner: POST /stop", async () => {
+  const calls: string[] = [];
+  const runner = makeRunner("work", async (url, init) => {
+    calls.push(`${init?.method} ${url}`);
+    return new Response(null, { status: calls.length > 1 ? 409 : 202 });
+  });
+  await runner.stop();
+  await assert.rejects(runner.stop(), /409/);
+  assert.equal(calls[0], "POST http://runner--work.sprite.internal/stop");
+});
+
 test("клиент runner: GET /state", async () => {
   const state: RunnerState = { status: "deferred", runId: "r1", sessionId: "s", lastSeq: 3 };
   const urls: string[] = [];
@@ -622,4 +642,135 @@ test("клиент runner: GET /state", async () => {
   assert.deepEqual(await runner.state(), state);
   await assert.rejects(runner.state(), /500/);
   assert.equal(urls[0], "http://runner--work.sprite.internal/state");
+});
+
+const spentAt = (stood: { requests: RunRequest[] }) => stood.requests.map((r) => r.limits);
+
+/** Два отрезка с расходом и done: что ушло в runner и чем кончилась ночь. */
+async function nightWith(over: Partial<typeof limits>) {
+  const stood = stand([...seq(1, 3, 4, 5), ...done]);
+  await stood.night.start({ ...task, limits: { ...limits, ...over } });
+  await stood.night.settled();
+  const run = stood.db.getRun("run-night-1");
+  return { ...stood, end: [run?.status, run?.stopReason] };
+}
+
+const deferred = recorded.filter((e) => e.type === "deferred");
+const [spentFirst] = deferred;
+assert.ok(spentFirst);
+
+test("AC-26: на каждый отрезок уходит остаток ходов и бюджета", async () => {
+  const stood = stand();
+  await stood.night.start(task);
+  await stood.night.settled();
+
+  let turns = limits.maxTurns;
+  let budget = limits.maxBudgetUsd;
+  const expected = [{ maxTurns: turns, maxBudgetUsd: budget }];
+  for (const e of deferred) {
+    turns -= e.turns;
+    budget = Math.round((budget - e.costUsd) * 1e6) / 1e6;
+    expected.push({ maxTurns: turns, maxBudgetUsd: budget });
+  }
+  assert.deepEqual(spentAt(stood), expected);
+});
+
+test("AC-26: ходы кончились — отрезок не стартует, stopped с причиной turns", async () => {
+  const { end, requests, db } = await nightWith({ maxTurns: spentFirst.turns });
+  assert.deepEqual(requests.map((r) => r.mode), ["start"]);
+  assert.deepEqual(end, ["stopped", "turns"]);
+  assert.equal(db.listDecisions("run-night-1")[0]?.status, "decided");
+});
+
+test("AC-26: бюджет кончился — отрезок не стартует, stopped с причиной budget", async () => {
+  const { end, requests } = await nightWith({ maxBudgetUsd: spentFirst.costUsd });
+  assert.deepEqual(requests.map((r) => r.mode), ["start"]);
+  assert.deepEqual(end, ["stopped", "budget"]);
+});
+
+test("AC-26: время вышло между отрезками — resume не отправлен, причина time", async () => {
+  const stood = stand(recorded, {
+    decide: (input) => {
+      stood.later(limits.maxHours * 3_600_000);
+      return decide(input);
+    },
+  });
+  await stood.night.start(task);
+  await stood.night.settled();
+
+  assert.deepEqual(stood.requests.map((r) => r.mode), ["start"]);
+  const run = stood.db.getRun("run-night-1");
+  assert.deepEqual([run?.status, run?.stopReason], ["stopped", "time"]);
+});
+
+test("AC-26: время вышло посреди хода — POST /stop, причина time; чужой ход не трогаем", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const hours = limits.maxHours * 3_600_000;
+  let stops = 0;
+  let owner = "run-other";
+  let finish = () => {};
+  const stopped = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const stood = stand([], {
+    runner: () => ({
+      run: async () => {},
+      state: async () => ({ status: "running", runId: owner, sessionId: null, lastSeq: 0 }),
+      stop: async () => {
+        stops++;
+        finish();
+      },
+      events: async function* () {
+        await stopped;
+        yield RunnerEventSchema.parse({
+          seq: 1, ts: "2026-12-27T06:00:00Z", runId: "run-night-1", type: "stopped",
+          reason: "request", costUsd: 1, turns: 7,
+        });
+      },
+    }),
+  });
+  await stood.night.start(task);
+  const elapse = async (ms: number) => {
+    stood.later(ms);
+    mock.timers.tick(ms);
+    await new Promise(setImmediate);
+  };
+  await elapse(hours - 1);
+  await elapse(1);
+  assert.equal(stops, 0);
+  owner = "run-night-1";
+  await elapse(30_000);
+  assert.equal(stops, 1);
+  await stood.night.settled();
+  await elapse(hours);
+  assert.equal(stops, 1);
+  const run = stood.db.getRun("run-night-1");
+  assert.deepEqual([run?.status, run?.stopReason, run?.costUsd], ["stopped", "time", 1]);
+  mock.timers.reset();
+});
+
+test("AC-26: после перезапуска остаток считается по базе и событиям runner", async () => {
+  const stood = flaky([{ events: done }]);
+  crashed(stood);
+  stood.db.updateRun("run-night-1", { costUsd: spentFirst.costUsd });
+  await stood.night.recover();
+  await stood.night.settled();
+
+  assert.deepEqual(spentAt({ requests: stood.sent }), [{
+    maxTurns: limits.maxTurns - spentFirst.turns,
+    maxBudgetUsd: Math.round((limits.maxBudgetUsd - spentFirst.costUsd) * 1e6) / 1e6,
+  }]);
+});
+
+test("AC-26: события для подсчёта ходов не читаются — отрезок не стартует, запуск failed", async () => {
+  const stood = flaky([], [{}], () => false, {
+    runner: () => ({
+      run: async () => assert.fail("остаток неизвестен"),
+      state: async () => ({ status: "deferred", runId: "run-night-1", sessionId: "sess-night-1", lastSeq: 3 }),
+      stop: async () => {},
+      events: async function* () {},
+    }),
+  });
+  await recoverDecided(stood);
+  assert.equal(stood.result()[0], "failed");
 });

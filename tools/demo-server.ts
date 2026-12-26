@@ -55,6 +55,7 @@ async function recordNight() {
     keepAwake: { hold: async () => {}, release: async () => {} },
     runner: () => ({
       run: async () => {},
+      stop: async () => {},
       events: async function* () {
         yield* events;
       },
