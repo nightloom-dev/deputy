@@ -285,6 +285,16 @@ describe("флаги со значением и остальные формы (A
     "find src | while read f; do rm /tmp/a; done", "find src | while read f; do echo; done; rm \"$x\"",
     "rm $(find . -name '*.pyc')", "wc -l $(find src)",
   ]);
+  expect("delete: конвейер доходит до скрипта из sh -c и eval", "delete", [
+    "find . | sh -c 'xargs rm'", "find src | sudo bash -c 'sort | xargs rm -f'", "find src | sh -c 'echo; xargs rm'",
+    "find src | sh -c \"sh -c 'xargs rm'\"", "find src | eval 'xargs rm'", "(find src) | sh -c 'xargs rm'",
+    "find src | { sh -c 'xargs rm'; }", "find src | sh -c 'while read f; do rm \"$f\"; done'",
+    "find src | sh -c 'read f; rm \"$f\"'",
+  ]);
+  expect("конвейер не доходит до скрипта из sh -c или удалять нечего", null, [
+    "find . -name '*.pyc' | sh -c 'xargs rm'", "find src | sh -c 'xargs wc -l'", "find src; sh -c 'xargs rm'",
+    "find src | sh -c 'rm /tmp/a'", "find src | bash <<< 'xargs rm'",
+  ]);
   expect("по конвейеру удаляется не из git", null, [
     "find . -name '*.pyc' | xargs rm", "find /tmp -print0 | xargs -0 rm", "find src | xargs wc -l",
   ]);
@@ -324,6 +334,7 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "find ~ -exec mv {} /tmp \\;", "find ~ -exec chmod 000 {} +", "find /opt -ok chown x {} \\;",
     "sudo find ~ -type f | sudo xargs -r sudo rm -f", "find ~ | grep log | xargs -I {} mv {} /tmp",
     "cd ~ && find . -print0 | xargs -0 shred -u", "find /opt |& xargs -n 1 unlink",
+    "find ~ | sh -c 'xargs rm'",
     "find ~ | xargs rm", "cd /opt && find | xargs rm",
   ]);
   expect("найденное над защищённым меняет sh -c, цикл или $( … )", "irreversible", [
