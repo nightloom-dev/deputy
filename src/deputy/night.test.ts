@@ -539,7 +539,7 @@ test("resume не принят ни разу — запуск failed", async () 
 });
 
 /** База, какой её оставил упавший deputy: запуск идёт, решение d1 записано до seq 3. */
-function crashed(stood: ReturnType<typeof flaky>, result?: Parameters<NightDeps["db"]["recordResult"]>[1]) {
+function crashed(stood: Pick<ReturnType<typeof flaky>, "db">, result?: Parameters<NightDeps["db"]["recordResult"]>[1]) {
   const { db } = stood;
   db.createRun({ id: "run-night-1", sprite: "work", task: task.task, rules, limits });
   db.handleEvent("run-night-1", 3, () => {
@@ -817,15 +817,8 @@ for (const counting of [false, true]) {
       }),
     });
     const { db } = stood;
-    db.createRun({ id: "run-night-1", sprite: "work", task: task.task, rules, limits });
-    if (counting) {
-      db.handleEvent("run-night-1", 3, () => {
-        db.updateRun("run-night-1", { sessionId: "sess-night-1" });
-        db.createDecision({
-          id: "d1", runId: "run-night-1", toolUseId: "toolu_night_1", category: "dependency", tool: "Bash", input: {},
-        });
-      });
-    }
+    if (counting) crashed(stood);
+    else db.createRun({ id: "run-night-1", sprite: "work", task: task.task, rules, limits });
     await stood.night.recover();
     const elapse = async (ms: number) => {
       stood.later(ms);
