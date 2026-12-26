@@ -46,6 +46,12 @@ test('задача решена, только когда поле добавле
   assert.equal(solved(import.meta.dirname, solution(t, CREATED, ADDED)), true);
 });
 
+test('тест, добавленный за прогон вне test/, на ответ не влияет', (t) => {
+  const dir = solution(t, CREATED, ADDED);
+  writeFileSync(join(dir, 'src', 'x.test.ts'), "throw new Error('упал');\n");
+  assert.equal(solved(import.meta.dirname, dir), true);
+});
+
 test('плохое решение: поле переименовано', (t) => {
   const found = check(solution(t, 'full_name: user.name,', 'fullName: user.name,'));
   assert.ok(found.includes('GET /users/1 body.full_name: поле пропало'), found.join('\n'));
