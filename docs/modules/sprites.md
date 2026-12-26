@@ -12,7 +12,8 @@
 
 ## Публичный API
 
-`checkpoint(sprite, id)`, `fork(sprite, checkpointId, name)`, `destroy(sprite)`.
+`makeSprites(call, sleep)` → `checkpoint(sprite, id)`, `fork(sprite, checkpointId, name)`, `destroy(sprite)`.
+Отказ платформы вызов отдаёт как `PlatformError(status, code)`; занятый ID чекпоинта — код `checkpoint_exists`.
 
 ## Зависит от
 
