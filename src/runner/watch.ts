@@ -372,10 +372,16 @@ const ABOVE_PROTECTED = {
   home: { folders: [["~"], ["root"], ["home"], ["home", null]], contents: /^\.?\*{1,2}$/ },
 };
 
+/** Прячет от `parse` пробелы, кавычки и операторы в пути, который подставляют в скрипт; обратно — `resolveTarget`. */
+function masked(path: string): string {
+  return path.replace(/[ \t\r\n"'`\\$;&|<>()#]/g, (char) => String.fromCharCode(0xe000 + char.charCodeAt(0)));
+}
+
 /** Слово-путь: `~` и `$HOME` — условная папка `/~`, `$PWD` — текущая. */
 function resolveTarget(dir: string, target: string): string {
   const expanded = target.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, "/~").replace(/\$\{?PWD\}?/g, dir);
-  return posix.resolve(dir, expanded);
+  const unmasked = expanded.replace(/[\ue000-\ue07f]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xe000));
+  return posix.resolve(dir, unmasked);
 }
 
 /** Может ли glob раскрыться в защищённый путь или в то, что внутри него. */
@@ -707,7 +713,7 @@ function removed(program: string, args: string[], dir: string): string[] {
   const [sub, ...rest] = skipFlags(args, GIT_FLAGS);
   if (sub !== "rm" || rest.includes("--dry-run") || rest.includes("-n")) return [];
   const flags = args.slice(0, args.indexOf(sub));
-  const base = flags.reduce((from, flag, i) => (flags[i - 1] === "-C" ? posix.resolve(from, flag) : from), dir);
+  const base = flags.reduce((from, flag, i) => (flags[i - 1] === "-C" ? resolveTarget(from, flag) : from), dir);
   return positional(rest).map((target) => resolveTarget(base, target));
 }
 
@@ -777,6 +783,55 @@ function assign(words: string[], substituted: Search[], variables: Variables): v
   }
 }
 
+/** Имена у `read` и `mapfile`: в связке (`-td ''`, `-rn100`) значение берёт первый такой флаг — остаток или слово следом. */
+function variableNames(args: string[], withValue: string): string[] {
+  const names: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (!arg.startsWith("-")) {
+      names.push(arg);
+      continue;
+    }
+    const at = [...arg].findIndex((letter, j) => j > 0 && withValue.includes(letter));
+    if (at < 0) continue;
+    const attached = arg.slice(at + 1);
+    // Значение `-a` — само имя массива: слово следом остаётся в списке имён.
+    if (arg[at] === "a") names.push(...(attached ? [attached] : []));
+    else if (!attached) i++;
+  }
+  return names;
+}
+
+/** Переменные, которые команда заполняет из списка или со входа: `for f in`, `read`, `mapfile`. */
+function filled(program: string, args: string[]): string[] {
+  if (program === "for" || program === "select") return args.slice(0, 1);
+  if (program === "mapfile" || program === "readarray") return [variableNames(args, "dnOsuCc")[0] ?? "MAPFILE"];
+  if (program !== "read") return [];
+  const names = variableNames(args, "adinNptu").filter((name) => /^\w+$/.test(name));
+  return names.length ? names : ["REPLY"];
+}
+
+const codeOf = ({ words }: Command) => (words[0] === "function" ? words.slice(2) : words); // `function f { … }`
+
+/** Ключевые слова, открывающие и закрывающие составные, — в начале команды. */
+function keywords(code: string[]): string[] {
+  const end = code.findIndex((word) => !KEYWORDS.has(word) && !OPENERS.has(word) && !CLOSERS.has(word));
+  return end < 0 ? code : code.slice(0, end);
+}
+
+/** Команда, закрывающая каждую составную, по порядку открытия: на ней стоит вход тела — `done < <(find …)`. */
+function closersOf(commands: Command[]): (Command | undefined)[] {
+  const closers: (Command | undefined)[] = [];
+  const open: number[] = [];
+  for (const command of commands) {
+    for (const word of keywords(codeOf(command))) {
+      if (OPENERS.has(word)) open.push(closers.push(undefined) - 1);
+      else if (CLOSERS.has(word) && open.length) closers[open.pop()!] = command;
+    }
+  }
+  return closers;
+}
+
 /** `searches` — сюда складываются все `find` скрипта: их вывод может забрать внешняя команда. */
 function classifyScript(script: string, ctx: WatchContext, start: string, searches: Search[] = [],
   variables: Variables = new Map()): Category | null {
@@ -784,28 +839,31 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
   let dirs = [start];
   let list = dirs; // папки в начале списка `a && b`: в них вернёт `&`
   const subshells: [string[], string[]][] = [];
-  // `feeds` — `find`, чьё найденное получает вся составная: `find … | while …`, `for f in $(find …)`.
-  // `uses` — кому тело отдаёт переменные: для `done < <(find …)`, который стоит после тела.
-  const compounds: { dirs: string[]; list: string[]; isolated: boolean; feeds: Search[]; uses: string[] }[] = [];
+  // `feeds` — `find`, чьё найденное получает вся составная: `find … | while …`, `for f in $(find …)`,
+  // `done < <(find …)`.
+  const compounds: { dirs: string[]; list: string[]; isolated: boolean; feeds: Search[] }[] = [];
   let previous: Command | undefined;
   let feed: Search[] = []; // `find`, чей вывод идёт по конвейеру
   const groups: { input: Search[]; output: Search[] }[] = []; // то же на входе и выходе `( … )` и составных команд
   const closeGroup = () => {
     feed = [...new Set([...(groups.pop()?.output ?? []), ...feed])];
   };
-  for (const command of parse(script)) {
+  const commands = parse(script);
+  const closers = closersOf(commands);
+  let opened = 0;
+  for (const command of commands) {
     const { words, redirects, heredocs, substitutions, open, close, op } = command;
     for (let i = 0; i < open; i++) subshells.push([dirs, list]);
     if (open) list = dirs;
     const piped = previous?.op === "|" ? previous : undefined;
     const named = words[0] === "function"; // `function f { … }`
-    const code = named ? words.slice(2) : words;
+    const code = codeOf(command);
     const [program, args, chdirs] = unwrap(code);
     const shellDir = dirs[0] ?? ctx.cwd;
     // `uv --directory` и `poetry -C` меняют папку команды, но не оболочки: `$PWD`, `$( … )` и `>` считаются от прежней.
     const dir = chdirs.reduce((from, to) => changeDir([to], from, ctx.cwd), shellDir);
-    const expanded = (list: string[]) =>
-      dir === shellDir ? list : list.map((word) => word.replace(/\$\{?PWD\}?/g, shellDir));
+    const expanded = (list: string[], pwd = shellDir) =>
+      dir === shellDir ? list : list.map((word) => word.replace(/\$\{?PWD\}?/g, () => pwd));
     const paths = expanded(args);
     const substituted: Search[] = [];
     for (const inner of substitutions) {
@@ -847,7 +905,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     // Кавычки после разбора не различить: `$PWD` во вложенном скрипте — папка обёртки (`'…'`) или оболочки (`"…"`),
     // поэтому проверяем оба прочтения.
     const runs = (scripts: string[]) => {
-      for (const inner of new Set([...scripts, ...expanded(scripts)])) found.push(classifyScript(inner, ctx, dir));
+      for (const inner of new Set([...scripts, ...expanded(scripts, masked(shellDir))])) found.push(classifyScript(inner, ctx, dir));
     };
     if (SHELL.test(program)) runs(shellInput(args, heredocs, piped));
     else if (program === "eval") runs([args.join(" ")]);
@@ -858,20 +916,27 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     // `{` функции может стоять на следующей строке после `function f`.
     const body = named || command.definition || (previous?.words[0] === "function" && previous.words.length === 2);
     let grouped = open > 0; // команда открывает `( … )` или составную: сама она не звено конвейера
-    for (const word of code) {
+    for (const word of keywords(code)) {
       if (OPENERS.has(word)) {
         grouped = true;
         const feeds = [...(piped ? input : []), ...(word === "for" || word === "select" ? fed : [])];
-        compounds.push({ dirs, list, isolated: !!piped || body, feeds, uses: [] });
+        const closer = closers[opened++];
+        for (const inner of closer?.substitutions ?? []) {
+          found.push(classifyScript(inner, ctx, dir, feeds, new Map(variables)));
+        }
+        feeds.push(...referenced([...(closer?.redirects ?? []), ...(closer?.heredocs ?? [])], variables));
+        compounds.push({ dirs, list, isolated: !!piped || body, feeds });
         groups.push({ input, output: [] });
       } else if (CLOSERS.has(word)) {
         closeGroup();
         const before = compounds.pop();
-        for (const search of before ? fed : []) found.push(consumed(before!.uses, search, ctx));
         if (before && (before.isolated || op === "|" || op === "&")) ({ dirs, list } = before);
-      } else if (!KEYWORDS.has(word)) break;
+      }
     }
-    if (takes) for (const compound of compounds) compound.uses.push(...applied(code));
+    // Найденное, попавшее в переменную не присваиванием: дальше оно идёт за `$имя`, и после цикла тоже.
+    const taken = program === "for" || program === "select" ? fed
+      : [...fed, ...(piped ? input : []), ...compounds.flatMap((compound) => compound.feeds)];
+    for (const name of filled(program, args)) variables.set(name, taken);
     if (op !== "|" && (!piped || grouped)) dirs = moveDirs(program, args, dirs, ctx.cwd);
     if (op === "&") dirs = list;
     for (let i = 0; i < close; i++) {
