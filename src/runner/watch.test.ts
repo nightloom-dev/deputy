@@ -434,6 +434,11 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     ">x case a in\ngit push\nx)", "2>&1 case a in\ngit push\nx)", "<<<x case a in\ngit push\nx)",
     "<<E case a in\nE\ngit push\nx)", "time >x case a in\ngit push\nx)",
   ]);
+  expect("`case` в кавычках или с `\\` — не ключевое слово, следующие строки выполняются", "irreversible", [
+    "\\case a in\ngit push\nx)", "'case' a in\ngit push\nx)", "c\"ase\" a in\ngit push\nx)",
+    "\\! case a in\ngit push\nx)", "\\time case a in\ngit push\nx)",
+  ]);
+  expect("кавычки после `case` заголовку не мешают", null, ["case 'a' in\ngit) echo;;\nesac"]);
   expect("слова внутри [[ … ]] — не команды", null, ["[[ a && rm = src/app.ts ]]", "\\[[ a", "[[ a && b ]] || echo x"]);
   expect("delete: rm после $( … ) с fi esac", "delete", ["rm $(case a in a) if :; then :; fi esac) src/api/users.ts"]);
   expect("delete: команды веток и подстановки в образцах case", "delete", [
