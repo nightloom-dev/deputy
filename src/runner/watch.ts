@@ -389,15 +389,14 @@ const MIGRATIONS: Record<string, RegExp> = {
   supabase: /^(db (push|reset)|migration (new|up|repair|squash))\b/,
   dbmate: /^(up|down|new|migrate|rollback|drop|create)\b/,
   goose: /\b(up|up-by-one|up-to|down|down-to|redo|reset|create)\b/,
-  "node-pg-migrate": /^(up|down|redo|create)\b/,
+  // Команда — в любом месте: значения флагов (`-j sql up`) стоят перед ней, а чтения у него нет.
+  "node-pg-migrate": /(^| )(up|down|redo|create)( |$)/,
   flask: /^db (upgrade|downgrade|migrate|revision|stamp|merge)\b/,
   migrate: /\b(up|down|force|drop|goto|create)\b/,
 };
 
 function migration(program: string, args: string[]): Category | null {
   if (/^python[\d.]*$/.test(program)) [program = "", ...args] = [posix.basename(args[0] ?? ""), ...args.slice(1)];
-  // `-m <папка миграций>`; не в MIGRATION_FLAGS: у `rake` `-m` булев.
-  if (program === "node-pg-migrate") args = args.filter((arg, i) => arg !== "-m" && args[i - 1] !== "-m");
   if (args.some((arg) => ["--plan", "--check", "--dry-run", "--help", "-h"].includes(arg))) return null;
   const pattern = Object.hasOwn(MIGRATIONS, program) ? MIGRATIONS[program]! : null;
   return pattern?.test(positional(args, MIGRATION_FLAGS).join(" ")) ? "schema" : null;
