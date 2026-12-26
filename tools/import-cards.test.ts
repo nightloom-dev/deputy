@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import type { Card } from "../src/contract.ts";
-import { formatReports, importCards, readSessions, type Files, type Fragment } from "./import-cards.ts";
+import { formatReports, importCards, main, readSessions, type Files, type Fragment } from "./import-cards.ts";
 
 const REJECTED = "The user doesn't want to proceed with this tool use. The tool use was rejected.";
 
@@ -249,4 +251,112 @@ test("вставки IDE — не слова владельца: вырезаю�
   ]);
   assert.deepEqual(fragments.map((f) => f.why), ["не надо, лишнее"]);
   assert.deepEqual(reports[0]!.skipped, { "отказ без сообщения владельца": 1 });
+});
+
+/** Подставная команда claude: ответ выбирается по тексту владельца, аргументы пишутся в файл. */
+async function fakeClaude(root: string, replies: Record<string, unknown>): Promise<string> {
+  const path = join(root, "claude");
+  await writeFile(path, `#!/usr/bin/env node
+const fs = require("node:fs");
+const fragment = JSON.parse(fs.readFileSync(0, "utf8"));
+fs.appendFileSync(${JSON.stringify(join(root, "calls"))}, JSON.stringify(process.argv.slice(2)) + "\\n");
+const reply = ${JSON.stringify(replies)}[fragment.why];
+if (reply === undefined) process.exit(1);
+console.log(typeof reply === "string" ? reply : JSON.stringify({ is_error: false, structured_output: reply }));
+`);
+  await chmod(path, 0o755);
+  return path;
+}
+
+const refused = (id: string, why: string) => [use(id, "Bash", { command: "npm i ioredis" }), refusal(id), say(why)];
+const INCLUDE = ["--include", "/w/shop=хакатон"];
+const good = { rule: true, question: "Очередь?", rejected: ["Redis"], category: "service" };
+
+test("claude → карточки, cards.json и список; why от владельца, повтор даёт те же карточки (AC-30)", async () => {
+  const root = await home({
+    "-w-shop/s1.jsonl": [
+      ...refused("t1", "не тащи Redis"),
+      ...refused("t2", "потом запущу"),
+      ...refused("t3", "мусор"),
+      ...refused("t4", "без поля"),
+      ...refused("t5", "упал"),
+      ...ask("q1", [{ question: "База?", options: [{ label: "Postgres" }, { label: "SQLite" }] }], { "База?": "SQLite" }),
+    ],
+  });
+  const claude = await fakeClaude(root, {
+    "не тащи Redis": { ...good, why: "пересказ модели" },
+    "потом запущу": { rule: false },
+    мусор: "не JSON",
+    "без поля": { rule: true, category: "service" },
+    SQLite: { rule: true, category: "schema" },
+  });
+  const options = { home: root, cwd: root, env: {}, claude };
+  const output = await main(INCLUDE, options);
+  const file = await readFile(join(root, "cards.json"), "utf8");
+  const cards = JSON.parse(file) as Card[];
+  assert.deepEqual(cards.map(({ id, ...card }) => (assert.match(id, /^d-[0-9a-f]{12}$/), card)), [
+    {
+      question: "Очередь?", options: ["Redis"], recommended: null, chosen: null, rejected: ["Redis"],
+      why: "не тащи Redis", category: "service", projectType: "хакатон", source: "session:s1:2",
+      date: "2026-12-20T10:00:00Z", active: true,
+    },
+    {
+      question: "База?", options: ["Postgres", "SQLite"], recommended: null, chosen: "SQLite", rejected: ["Postgres"],
+      why: "SQLite", category: "schema", projectType: "хакатон", source: "session:s1:17",
+      date: "2026-12-20T10:00:00Z", active: true,
+    },
+  ]);
+  for (const line of ["это не правило: 1", "ответ модели не по схеме: 2", "claude не ответил: 1", "почему: не тащи Redis"]) {
+    assert.ok(output.includes(line), line);
+  }
+  const call = JSON.parse((await readFile(join(root, "calls"), "utf8")).split("\n")[0]!) as string[];
+  assert.equal(call[call.indexOf("--tools") + 1], "");
+  assert.ok(call.includes("-p") && call.includes("--no-session-persistence"));
+  await main(INCLUDE, options);
+  assert.equal(await readFile(join(root, "cards.json"), "utf8"), file);
+});
+
+test("claude не отвечает или его нет — прошлый cards.json не затёрт", async () => {
+  const root = await home({ "-w-shop/s1.jsonl": refused("t1", "нет") });
+  await writeFile(join(root, "cards.json"), "прошлое");
+  for (const claude of [await fakeClaude(root, {}), join(root, "нет-такой")]) {
+    await assert.rejects(main(INCLUDE, { home: root, cwd: root, env: {}, claude }), /claude не ответил|Нет команды/);
+  }
+  assert.equal(await readFile(join(root, "cards.json"), "utf8"), "прошлое");
+});
+
+test("--push шлёт cards.json с токеном из окружения, и токен не попадает в вывод", async (t) => {
+  const root = await home({ "-w-shop/s1.jsonl": refused("t1", "не тащи Redis") });
+  const options = { home: root, cwd: root, env: {}, claude: await fakeClaude(root, { "не тащи Redis": good }) };
+  await main(INCLUDE, options);
+  const requests: unknown[] = [];
+  let status = 200;
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      requests.push([req.method, req.url, req.headers.authorization, JSON.parse(body)]);
+      res.writeHead(status).end(status === 200 ? '{"added":1}' : `плохой ${req.headers.authorization}`);
+    });
+  }).listen(0);
+  t.after(() => server.close());
+  const token = "org-token-value";
+  const env = { DEPUTY_URL: `http://localhost:${(server.address() as AddressInfo).port}`, DEPUTY_TOKEN: token };
+  const sent = JSON.parse(await readFile(join(root, "cards.json"), "utf8")) as unknown;
+
+  assert.equal(await main(["--push"], { ...options, env }), "Отправлено карточек: 1, новых: 1");
+  assert.deepEqual(requests, [["POST", "/cards/import", `Bearer ${token}`, sent]]);
+
+  const fails = async (env: NodeJS.ProcessEnv, expected: RegExp) => {
+    await assert.rejects(main(["--push"], { ...options, env }), (error: Error) => {
+      assert.match(error.message, expected);
+      assert.ok(!`${error.message}${String(error.cause)}`.includes(token));
+      return true;
+    });
+  };
+  for (status of [302, 401]) await fails(env, /deputy ответил \d+: плохой Bearer \[токен\]/);
+  await fails({ ...env, DEPUTY_TOKEN: `${token}\nx` }, /Не удалось отправить/);
+  await fails({ ...env, DEPUTY_URL: "http://deputy.example" }, /без https/);
+  await fails({ DEPUTY_URL: env.DEPUTY_URL }, /DEPUTY_TOKEN/);
+  assert.equal(requests.length, 3);
 });

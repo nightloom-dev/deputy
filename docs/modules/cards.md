@@ -12,7 +12,8 @@
 
 ## Публичный API
 
-`node tools/import-cards.ts --include <проект>…` → `cards.json` и список; `--push` → `deputy`. `redact(text)` — для импорта и
+`node tools/import-cards.ts --include <проект>=<тип>…` → `cards.json` и список; `--push` → `deputy` (из окружения `DEPUTY_URL` —
+адрес `admin`, `DEPUTY_TOKEN` — токен организации). `redact(text)` — для импорта и
 публичной страницы.
 
 ## Зависит от
