@@ -394,8 +394,14 @@ test('кавычка перед `&`, открывающая строку с toke
     'url + "&token=".length',
     'f("x", "&token="$TOKEN)',
     'f("", "&token="$TOKEN)',
+    'f("x ", "&token="$TOKEN)',
+    'url.split(" ", "&token=".length)',
   ];
   for (const text of samples) assert.equal(redact(text), text);
+  for (const quote of ["'", '`', '\\"']) {
+    const text = `f(${quote}x ${quote}, ${quote}&token=${quote}.length)`;
+    assert.equal(redact(text), text);
+  }
 });
 
 test('много незакрытых кавычек подряд не подвешивают', () => {
