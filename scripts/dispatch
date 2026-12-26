@@ -579,7 +579,6 @@ START_WAIT, SILENT = 600, 1200  # s without `start`, without any event: the run 
 TTL = {"worker": 6 * 3600, "reviewer": 6 * 3600, "lead": 72 * 3600}  # of a pass; the lead's: people go on in its session
 ACCOUNT_ERRORS = ("rate_limit", "billing_error", "authentication_failed", "account_on_hold", "oauth_org_not_allowed")
 LEAD = DIR / "lead.md"  # events for the lead that no session has got yet
-FULL = 150_000  # tokens of the lead's context: the next events go to a new session, before this one compacts (200K)
 CUT = "(прошлая сессия лида с этими событиями прервалась — часть могла быть сделана)\n\n"
 AUTHOR = {}
 
@@ -807,9 +806,8 @@ def start_cloud(p, st, tid, role, wt, extra, prev):
 def same_session(p, st, text):
     """The address of the lead's session that takes the new events, "" — a new one: a milestone has one session. Needs
     `say` in [cloud]: the login to claude.ai on this server (longhaul-cloud login)."""
-    here = st.get("here") or {}
-    fits = p["cloud"].get("say") and here.get("url") and here["ctx"] < FULL and IDLE not in text
-    return here["url"] if fits and time.time() > st.get("say_after", 0) else ""
+    fits = p["cloud"].get("say") and IDLE not in text and time.time() > st.get("say_after", 0)
+    return (st.get("here") or {}).get("url", "") if fits else ""
 
 
 def lead(p, st):
@@ -823,8 +821,7 @@ def lead(p, st):
             if e["kind"] == "land":
                 land_asked(p, st, e.get("args") or [])
             elif e["kind"] == "stop" and r is leads[-1]:
-                used = (e.get("args") or ["0"])[0]
-                st["here"] = {"url": r["url"], "ctx": int(used) if used.isdigit() else 0}
+                st["here"] = {"url": r["url"]}
             elif e["kind"] == "start" and r.get("said"):  # the session has the new pass: its previous ones go
                 for x in [x for x in leads if x["url"] == r["url"] and x is not r]:
                     revoke(p, x["run"])
