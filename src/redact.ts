@@ -51,8 +51,10 @@ const BARE_SLASH = String.raw`(?:(?:\\\\)+(?![nrt"'${TICK}\\])|\\(?![nrt\s"'${TI
 // Кавычка после `=` закрывает строку, открытую такой же перед именем (`"token="$TOKEN`, `"?token=".length`), а дальше
 // продолжение кода или шелла. Одного из двух признаков мало: `"token="hunter2` и `don't password='$abc` — значения.
 // Кавычка, за которой `;`, не открывает, а закрывает соседнюю: `x="a";Password="$tr0ng` — значение.
+// Перед `,`, `&`, `|` то же — если до неё в строке есть такая же, открытая после разделителя или пробела: `x="a",`.
 function openedBefore(quote: string): string {
-  return String.raw`(?<=${quote}(?!;)[^\s"'${TICK}\\]{0,200}(?:${NAMES})${SIGN_PART}${quote})`;
+  const neighbor = String.raw`(?=[,&|])(?<=(?<![^=(\[{:,&| \t\r\n])${quote}(?:(?!${quote})[^\r\n]){0,200}${quote})`;
+  return String.raw`(?<=${quote}(?!;|${neighbor})[^\s"'${TICK}\\]{0,200}(?:${NAMES})${SIGN_PART}${quote})`;
 }
 function closesString(quote: string): string {
   const opened = openedBefore(quote);
@@ -184,13 +186,28 @@ function redactCutValues(text: string): string {
   return result + text.slice(done);
 }
 
-// `Authorization: Bearer x`, в том числе в JSON и `headers.set("Authorization", "Bearer x")`.
-const BEARER =
-  /(authorization(?:\\?["'`])?\]?[ \t]{0,32}[:=,][ \t]{0,32}(?:\\?["'`])?bearer[ \t]{1,32})([^\s"'`\\,;]+)/gi;
+// `Authorization: Bearer x`, в том числе в JSON, `headers.set("Authorization", "Bearer x")` и парой
+// `{"name":"Authorization","value":"Bearer x"}`. Пробелы и слэши ограничены: иначе квадратичное время.
+const QUOTE = String.raw`\\{0,15}["'${TICK}]`;
+const GAP = String.raw`(?:\s|\\{1,15}[nrt]){0,64}`;
+const PAIR_VALUE = `${QUOTE}${GAP},${GAP}(?:${QUOTE})?value(?:${QUOTE})?${GAP}:${GAP}`;
+const HEADER_SIGN = String.raw`(?:\\?["'${TICK}])?\]?[ \t]{0,32}[:=,][ \t]{0,32}`;
+const BEARER = new RegExp(
+  String.raw`(authorization(?:${PAIR_VALUE}|${HEADER_SIGN})(?:${QUOTE})?bearer[ \t]{1,32})([^\s"'${TICK}\\,;]+)`,
+  'gi',
+);
 
-// Пароль в `схема://user:пароль@host`. Имя ограничено, `/?#` кончают адрес хоста: иначе `host:80/a@b` — пароль.
+// Пароль в `схема://user:пароль@host`, слэши бывают экранированы, как в JSON: `https:\/\/`. Имя ограничено,
+// `/?#` кончают адрес хоста: иначе `host:80/a@b` — пароль. `'` — допустимый знак пароля (RFC 3986), но в адресе,
+// открытом такой же кавычкой, `'` перед знаком из кода закрывает строку: `['http://host:80','a@b.io']`.
 // `@` в имени неверен по RFC 3986, но встречается: `user@server:пароль@host`, почта вместо имени.
-const URL_PASSWORD = /(:\/\/[^\s/?#:"'`\\]{0,256}:)([^\s/?#"'`]+)(?=@)/g;
+const URL_USER = String.raw`:(?:\\{0,15}\/){2}[^\s/?#:"'${TICK}\\]{0,256}:`;
+const URL_CHAR = String.raw`[^\s/?#"'${TICK}]`;
+const OPENED = String.raw`(?<='[A-Za-z][\w+.-]{0,31})`;
+const URL_PASSWORDS = [
+  `(${OPENED}${URL_USER})((?:${URL_CHAR}|'(?![,;+)\\]}]))+)(?=@)`,
+  `((?!${OPENED})${URL_USER})((?:${URL_CHAR}|')+)(?=@)`,
+].map((source) => new RegExp(source, 'g'));
 
 // Ссылка на переменную, заполнитель или вызов на месте секрета заголовка и URL.
 function isRef(value: string, next: string): boolean {
@@ -215,7 +232,10 @@ export function redact(text: string): string {
   const withoutBlocks = text.replace(PEM, SECRET).replace(JWT, (match, tail?: string) => (tail ? SECRET : match));
   const withoutKeys = KEYS.reduce((result, key) => result.replace(key, SECRET), withoutBlocks);
   // Пароль в URL — до почты: `пароль@host.com` иначе станет «почтой».
-  const withoutAuth = withoutKeys.replace(BEARER, redactValue).replace(URL_PASSWORD, redactValue);
+  const withoutAuth = URL_PASSWORDS.reduce(
+    (result, url) => result.replace(url, redactValue),
+    withoutKeys.replace(BEARER, redactValue),
+  );
   const withoutPairs = redactCutValues(withoutAuth.replace(PAIR, redactPair));
   return withoutPairs.replace(EMAIL, '[почта]').replace(HOME, '~');
 }
