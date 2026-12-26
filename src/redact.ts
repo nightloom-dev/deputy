@@ -189,13 +189,16 @@ const BEARER = new RegExp(
 
 // Пароль в `схема://user:пароль@host`, слэши бывают экранированы, как в JSON: `https:\/\/`. Имя ограничено,
 // `/?#` кончают адрес хоста: иначе `host:80/a@b` — пароль. `'` — допустимый знак пароля (RFC 3986), но в адресе,
-// открытом такой же кавычкой, `'` перед знаком из кода закрывает строку: `['http://host:80','a@b.io']`.
+// открытом такой же кавычкой, `'` закрывает строку, если за ним знаки и снова кавычка (`','a@b.io'`) или перед
+// ним порт (или пусто) и дальше знак кода или разметки: `'http://h:80'>a@b.io`, `'http://h:'+port`.
 // `@` в имени неверен по RFC 3986, но встречается: `user@server:пароль@host`, почта вместо имени.
 const URL_USER = String.raw`:(?:\\{0,15}\/){2}[^\s/?#:"'${TICK}\\]{0,256}:`;
 const URL_CHAR = String.raw`[^\s/?#"'${TICK}]`;
 const OPENED = String.raw`(?<='[A-Za-z][\w+.-]{0,31})`;
+const AFTER_PORT = String.raw`(?!\d{1,5}'[,;+)\]}<>&|.:=%]|'[,;+)\]}])`;
+const NEXT_STRING = String.raw`[,;+)\]}]{1,8}["'${TICK}]`;
 const URL_PASSWORDS = [
-  `(${OPENED}${URL_USER})((?:${URL_CHAR}|'(?![,;+)\\]}]))+)(?=@)`,
+  `(${OPENED}${URL_USER})${AFTER_PORT}((?:${URL_CHAR}|'(?!${NEXT_STRING}))+)(?=@)`,
   `((?!${OPENED})${URL_USER})((?:${URL_CHAR}|')+)(?=@)`,
 ].map((source) => new RegExp(source, 'g'));
 
