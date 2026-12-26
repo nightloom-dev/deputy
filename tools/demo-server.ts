@@ -10,6 +10,7 @@ import { makeNight } from "../src/deputy/night.ts";
 import { listen } from "../src/deputy/server.ts";
 
 const RUN_ID = "run-night-1";
+const CLOSED_RUN_ID = "run-closed-1"; // её не публикует никто: AC-9 проверяет, что снаружи её нет
 
 const card = (id: string, category: Card["category"], question: string, why: string): Card => ({
   id, category, question, why,
@@ -46,6 +47,14 @@ async function recordNight() {
     .map((line) => RunnerEventSchema.parse(JSON.parse(line)));
   const db = openDb(":memory:");
   db.addCards(CARDS);
+  const setup = {
+    task: "Сделай отправку писем через очередь",
+    rules: { apiPaths: ["src/api"], schemaPaths: ["migrations"], projectType: "хакатон" },
+    limits: { maxTurns: 100, maxBudgetUsd: 5, maxHours: 8 },
+  };
+  // создана раньше записанной: отчёт на / остаётся за последней ночью
+  db.createRun({ id: CLOSED_RUN_ID, sprite: "work", ...setup });
+  db.updateRun(CLOSED_RUN_ID, { status: "done" });
   let ids = 0;
   const night = makeNight({
     db,
@@ -65,11 +74,7 @@ async function recordNight() {
     now: () => new Date(),
     newId: () => (ids++ ? `demo-${ids - 1}` : RUN_ID),
   });
-  await night.start({
-    task: "Сделай отправку писем через очередь",
-    rules: { apiPaths: ["src/api"], schemaPaths: ["migrations"], projectType: "хакатон" },
-    limits: { maxTurns: 100, maxBudgetUsd: 5, maxHours: 8 },
-  });
+  await night.start(setup);
   await night.settled();
   return { db, night };
 }
