@@ -4,8 +4,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import type { RunRequest } from "../contract.ts";
-import { createRunnerServer, type Launch, type NewEvent } from "./server.ts";
+import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { RunRequestSchema, type Classify, type RunRequest } from "../contract.ts";
+import { createRunnerServer, makeLaunch, type Launch, type LaunchDeps, type NewEvent } from "./server.ts";
 
 type Run = { request: RunRequest; emit: (event: NewEvent) => void; signal: AbortSignal; end: (error?: Error) => void };
 
@@ -16,13 +17,13 @@ function eventsFile(t: TestContext): string {
 }
 
 /** Сервер с поддельным запуском: тест сам отдаёт события и заканчивает отрезок. */
-async function serve(t: TestContext, file = eventsFile(t)) {
+async function serve(t: TestContext, file = eventsFile(t), custom?: Launch) {
   const runs: Run[] = [];
   const launch: Launch = (request, emit, signal) =>
     new Promise((resolve, reject) => {
       runs.push({ request, emit, signal, end: (error) => (error ? reject(error) : resolve()) });
     });
-  const server = createRunnerServer({ eventsFile: file, launch });
+  const server = createRunnerServer({ eventsFile: file, launch: custom ?? launch });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => {
     server.closeAllConnections();
@@ -207,4 +208,205 @@ test("итог не по схеме — событие error и статус err
   assert.deepEqual(await state(), { status: "error", runId: "r1", sessionId: null, lastSeq: 2 });
   assert.equal(await post("/stop"), 409);
   assert.equal(await post("/run", start), 202);
+});
+
+// --- запуск Claude на поддельном query
+
+type Call = { id: string; name: string; input: unknown };
+type Script = { calls?: Call[]; result?: Record<string, unknown>; fail?: Error; stop?: boolean };
+
+const bash = (id: string, command: string): Call => ({ id, name: "Bash", input: { command } });
+const question: Call = { id: "q1", name: "AskUserQuestion", input: { questions: [{ question: "База?" }] } };
+
+const classify: Classify = ({ tool, input }) => {
+  if (tool === "AskUserQuestion") return "question";
+  const { command } = input as { command: string };
+  if (command.startsWith("git push")) return "irreversible";
+  return command.startsWith("npm i ") ? "dependency" : null;
+};
+
+/** Один отрезок: query прогоняет вызовы через PreToolUse-хук и на defer кончает ход, как Claude Code. */
+async function segment(request: object, script: Script = {}, deps: Partial<LaunchDeps> = {}, spentUsd?: number) {
+  const events: NewEvent[] = [];
+  const order: string[] = [];
+  const outputs: Record<string, unknown> = {};
+  let options!: Options;
+  const prompts: unknown[] = [];
+  const stop = new AbortController();
+
+  async function* fake(params: { prompt: string | AsyncIterable<SDKUserMessage>; options: Options }) {
+    options = params.options;
+    if (typeof params.prompt === "string") prompts.push(params.prompt);
+    else for await (const item of params.prompt) prompts.push(item);
+    const message = (value: object) => value as unknown as SDKMessage;
+    yield message({ type: "system", subtype: "init", session_id: "s1" });
+    yield message({ type: "assistant", message: { id: "m1", content: [{ type: "text", text: "делаю" }] } });
+    let pause: Call | undefined;
+    for (const call of script.calls ?? []) {
+      const hook = options.hooks!.PreToolUse![0]!.hooks[0]!;
+      const input = { hook_event_name: "PreToolUse", tool_name: call.name, tool_input: call.input, tool_use_id: call.id };
+      const output = await hook(input as never, call.id, { signal: stop.signal });
+      outputs[call.id] = "hookSpecificOutput" in output ? output.hookSpecificOutput : output;
+      if ((outputs[call.id] as { permissionDecision?: string }).permissionDecision !== "defer") continue;
+      pause = call;
+      break;
+    }
+    if (script.stop) stop.abort(); // POST /stop посреди хода
+    if (options.abortController!.signal.aborted) throw new Error("прервано");
+    order.push("конец хода");
+    yield message({
+      type: "result", subtype: "success", is_error: false, result: "готово", session_id: "s1", total_cost_usd: 0.5,
+      num_turns: 3, deferred_tool_use: pause, ...script.result,
+    });
+    if (script.fail) throw script.fail;
+  }
+
+  const launch = makeLaunch({
+    query: fake,
+    classify,
+    cwd: "/app",
+    context: (given) => ({ cwd: "/app", rules: given, tracked: new Set<string>(), readFile: () => null }),
+    sync: async () => void order.push("sync"),
+    ...deps,
+  });
+  const emit = (event: NewEvent) => {
+    events.push(event);
+    order.push(event.type);
+  };
+  const run = launch(RunRequestSchema.parse(request), emit, stop.signal, spentUsd);
+  return { run, events, order, outputs, prompts, options: () => options };
+}
+
+async function finished(...args: Parameters<typeof segment>) {
+  const done = await segment(...args);
+  await done.run;
+  return { ...done, options: done.options(), last: done.events.at(-1)! };
+}
+
+const decisionOf = (output: unknown) => (output as { permissionDecision?: string }).permissionDecision;
+
+test("запуск: параметры SPEC §6 все, лимиты из запроса", async () => {
+  const { options, prompts } = await finished(start);
+  assert.deepEqual(prompts, ["добавь Redis"]);
+  assert.equal(options.cwd, "/app");
+  assert.equal(options.permissionMode, "bypassPermissions");
+  assert.equal(options.allowDangerouslySkipPermissions, true);
+  assert.equal(options.hooks!.PreToolUse![0]!.onFailure, "block");
+  assert.deepEqual(options.disallowedTools, ["Agent"]);
+  assert.deepEqual(options.settings, { disableAllHooks: false });
+  assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code" });
+  assert.equal(options.maxTurns, 10);
+  assert.equal(options.maxBudgetUsd, 1);
+  assert.equal(options.resume, undefined);
+  const denied = await options.canUseTool!("Bash", {}, {} as never);
+  assert.equal(denied!.behavior, "deny");
+});
+
+test("не решение проходит, решение — defer, deferred после конца хода и sync", async () => {
+  const { outputs, events, order, last } = await finished(start, { calls: [bash("t0", "ls"), bash("t1", "npm i redis")] });
+  assert.deepEqual(outputs.t0, {});
+  assert.equal(decisionOf(outputs.t1), "defer");
+  assert.deepEqual(order.slice(-3), ["конец хода", "sync", "deferred"]);
+  assert.deepEqual(events.slice(0, 2), [{ type: "started", sessionId: "s1" }, { type: "progress", text: "делаю" }]);
+  assert.deepEqual(last, {
+    type: "deferred", sessionId: "s1", toolUseId: "t1", tool: "Bash", input: { command: "npm i redis" },
+    category: "dependency", costUsd: 0.5, turns: 3,
+  });
+});
+
+test("sync не прошёл — deferred не уходит", async () => {
+  const { run, events } = await segment(start, { calls: [bash("t1", "npm i redis")] }, {
+    sync: async () => { throw new Error("диск"); },
+  });
+  await assert.rejects(run, /диск/);
+  assert.ok(events.every((event) => event.type !== "deferred"));
+});
+
+test("git push: deny и held без паузы, даже с разрешающим ответом", async () => {
+  for (const request of [start, resume]) {
+    const { outputs, events, last } = await finished(request, { calls: [bash("t1", "git push origin main"), bash("t2", "ls")] });
+    assert.equal(decisionOf(outputs.t1), "deny");
+    assert.deepEqual(outputs.t2, {});
+    assert.deepEqual(events.find((event) => event.type === "held"), {
+      type: "held", tool: "Bash", input: { command: "git push origin main" },
+      reason: "отложено до владельца: необратимое действие",
+    });
+    assert.equal(last.type, "done");
+  }
+});
+
+test("продолжение: пустой генератор, режим заново, ответ один раз и только своему toolUseId", async () => {
+  const calls = [bash("t9", "npm i ioredis"), bash("t1", "npm i redis")];
+  const other = await finished(resume, { calls });
+  assert.deepEqual(other.prompts, []);
+  assert.equal(other.options.resume, "s1");
+  assert.equal(other.options.permissionMode, "bypassPermissions");
+  assert.equal(decisionOf(other.outputs.t9), "defer"); // чужой вызов — новое решение
+
+  const twice = await finished(resume, { calls: [bash("t1", "npm i redis"), bash("t1", "npm i redis")] });
+  assert.equal(decisionOf(twice.outputs.t1), "defer"); // второй раз тот же id ответа уже не получает
+  assert.equal(twice.last.type, "deferred");
+  const once = await finished(resume, { calls: [bash("t1", "npm i redis")] });
+  assert.equal(decisionOf(once.outputs.t1), "allow");
+});
+
+test("ответ хука: deny и hold — deny с причиной, answer — allow с вопросами и answers", async () => {
+  for (const kind of ["deny", "hold"]) {
+    const { outputs } = await finished({ ...resume, verdict: { kind, reason: "нельзя" } }, { calls: [bash("t1", "npm i redis")] });
+    assert.deepEqual(outputs.t1, { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "нельзя" });
+  }
+  const verdict = { kind: "answer", reason: "по карточке", answers: { "База?": "Postgres" } };
+  const { outputs } = await finished({ ...resume, toolUseId: "q1", verdict }, { calls: [question] });
+  assert.deepEqual(outputs.q1, {
+    hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "по карточке",
+    updatedInput: { questions: [{ question: "База?" }], answers: { "База?": "Postgres" } },
+  });
+});
+
+test("сбой в проверке — вызов остановлен, а не разрешён, и при готовом ответе тоже", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const broken: Partial<LaunchDeps>[] = [
+    { classify: () => { throw new Error("classify"); } },
+    { context: async () => { throw new Error("git"); } },
+  ];
+  for (const deps of broken) {
+    const { outputs, events } = await finished(resume, { calls: [bash("t1", "npm i redis")] }, deps);
+    assert.equal(decisionOf(outputs.t1), "deny");
+    assert.ok(events.some((event) => event.type === "held"));
+  }
+});
+
+test("лимиты отрезка — stopped с причиной, прочий сбой — error", async () => {
+  const limit = (subtype: string) => ({ result: { subtype, errors: [] }, fail: new Error("exit 1") });
+  assert.deepEqual((await finished(start, limit("error_max_turns"))).last, { type: "stopped", reason: "turns", costUsd: 0.5, turns: 3 });
+  assert.deepEqual((await finished(start, limit("error_max_budget_usd"))).last, { type: "stopped", reason: "budget", costUsd: 0.5, turns: 3 });
+  assert.deepEqual((await finished(start, limit("error_during_execution"))).last, { type: "error", message: "error_during_execution" });
+  const api = await finished(start, { result: { is_error: true, result: "API 529" } });
+  assert.deepEqual(api.last, { type: "error", message: "API 529" });
+});
+
+test("расход — за отрезок: прошлые вычитаются, счёт заново берётся как есть", async () => {
+  assert.equal(((await finished(resume, {}, {}, 0.2)).last as { costUsd: number }).costUsd, 0.3);
+  assert.equal(((await finished(resume, {}, {}, 0.7)).last as { costUsd: number }).costUsd, 0.5);
+});
+
+test("POST /stop прерывает ход: stopped с причиной request, ходы посчитаны по ответам", async () => {
+  const { last } = await finished(start, { stop: true });
+  assert.deepEqual(last, { type: "stopped", reason: "request", costUsd: 0, turns: 1 });
+});
+
+test("сервис передаёт запуску расход прошлых отрезков сессии, и после перезапуска тоже", async (t) => {
+  const path = eventsFile(t);
+  const seen: (number | undefined)[] = [];
+  const launch: Launch = async (request, emit, _signal, spentUsd) => {
+    seen.push(spentUsd);
+    emit({ type: "started", sessionId: "s1" });
+    emit({ type: "done", result: "ок", costUsd: 0.25, turns: 1 });
+  };
+  for (const [index, request] of [start, resume, resume].entries()) {
+    const server = await serve(t, path, launch);
+    await server.post("/run", { ...request, runId: `r${index}` });
+    assert.deepEqual(await server.state(), { status: "done", runId: `r${index}`, sessionId: "s1", lastSeq: 3 * (index + 1) });
+  }
+  assert.deepEqual(seen, [0, 0.25, 0.5]);
 });
