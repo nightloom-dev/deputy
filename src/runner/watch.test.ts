@@ -253,6 +253,14 @@ describe("флаги со значением и остальные формы (A
     "read -rn100 f < <(find src); rm $f", "read -ra a <<< \"$(find src)\"; rm ${a[@]}",
     "read -raa <<< \"$(find src)\"; rm ${a[@]}",
   ]);
+  expect("delete: найденное пишут printf -v или сохраняет дозапись mapfile -O", "delete", [
+    "printf -v f %s \"$(find src)\"; rm $f", "printf -vf %s \"$(find src)\"; rm $f",
+    "find src | while read f; do printf -v l '%s %s' \"$l\" \"$f\"; done; rm $l",
+    "printf -v 'a[0]' %s \"$(find src)\"; printf -v 'a[1]' x; rm ${a[@]}",
+    "mapfile -t a < <(find src); mapfile -t -O 9 a < /dev/null; rm ${a[@]}",
+    "mapfile -t a < <(find src); readarray -tO9 a < /dev/null; rm ${a[@]}",
+    "mapfile -t a < /dev/null; mapfile -t -O 9 a < <(find src); rm ${a[@]}",
+  ]);
   expect("цикл и переменная удаляют не из git или только читают", null, [
     "for f in $(find src); do wc -l \"$f\"; done", "while read f; do echo \"$f\"; done < <(find src)",
     "files=$(find src); wc -l $files", "files=$(find src); files=/tmp/a; rm $files", "rm $(echo $(find /tmp))",
@@ -263,6 +271,11 @@ describe("флаги со значением и остальные формы (A
     "mapfile -t a < <(find src); wc -l \"${a[@]}\"", "mapfile -t a < <(find /tmp); rm \"${a[@]}\"",
     "files=$(find src); read -r files < list; rm $files", "f=$(find src); for f in a b; do :; done; rm $f",
     "find src | while read f; do l=\"$l $f\"; done; rm /tmp/a",
+  ]);
+  expect("printf -v и mapfile без -O заменяют прежнее, printf -v со входа не читает", null, [
+    "printf -v f %s \"$(find src)\"; printf -v f x; rm $f", "find src | while read f; do printf -v l x; done; rm $l",
+    "mapfile -t a < <(find src); mapfile -t a < /dev/null; rm ${a[@]}",
+    "mapfile -t a < <(find src); mapfile -td O a < /dev/null; rm ${a[@]}",
   ]);
   expect("sh -c, цикл и $( … ) удаляют не из git", null, [
     "find . -name '*.pyc' | xargs sh -c 'rm \"$@\"' _", "find /tmp -exec sh -c 'rm \"$1\"' _ {} \\;",
@@ -325,6 +338,9 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "mapfile -t a < <(find ~); rm \"${a[@]}\"", "read -r -a a <<< \"$(find ~)\"; rm ${a[@]}",
     "find ~ | while read f; do l=\"$l $f\"; done; rm $l",
     "mapfile -td '' a < <(find src ~ -print0); rm \"${a[@]}\"", "readarray -td '' a < <(find ~ -print0); rm \"${a[@]}\"",
+  ]);
+  expect("найденное над защищённым пишут printf -v или сохраняет дозапись mapfile -O", "irreversible", [
+    "printf -v f %s \"$(find ~)\"; rm $f", "mapfile -t a < <(find ~); mapfile -t -O 9 a < /dev/null; rm ${a[@]}",
   ]);
   expect("найденное над защищённым только читают", null, [
     "find ~ | xargs sh -c 'cat \"$@\"' _", "find ~ -exec sh -c 'wc -l \"$1\"' _ {} \\;",

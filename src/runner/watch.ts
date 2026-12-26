@@ -708,10 +708,11 @@ function variableNames(args: string[], withValue: string): string[] {
   return names;
 }
 
-/** Переменные, которые команда заполняет из списка или со входа: `for f in`, `read`, `mapfile`. */
+/** Переменные, которые команда заполняет не присваиванием: `for f in`, `read`, `mapfile`, `printf -v`. */
 function filled(program: string, args: string[]): string[] {
   if (program === "for" || program === "select") return args.slice(0, 1);
   if (program === "mapfile" || program === "readarray") return [variableNames(args, "dnOsuCc")[0] ?? "MAPFILE"];
+  if (program === "printf") return args[0]?.startsWith("-v") ? [args[0].slice(2) || (args[1] ?? "")] : [];
   if (program !== "read") return [];
   const names = variableNames(args, "adinNptu").filter((name) => /^\w+$/.test(name));
   return names.length ? names : ["REPLY"];
@@ -840,9 +841,17 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
       }
     }
     // Найденное, попавшее в переменную не присваиванием: дальше оно идёт за `$имя`, и после цикла тоже.
-    const taken = program === "for" || program === "select" ? fed
+    // `printf` со входа не читает: в переменную идёт только то, что есть в его словах.
+    const taken = ["for", "select", "printf"].includes(program) ? fed
       : [...fed, ...(piped ? input : []), ...compounds.flatMap((compound) => compound.feeds)];
-    for (const name of filled(program, args)) variables.set(name, taken);
+    // `mapfile -O` и запись в элемент `a[1]` прежнее значение не стирают.
+    const appends = (program === "mapfile" || program === "readarray") &&
+      args.some((arg) => /^-[^dnOsuCc]*O/.test(arg));
+    for (const target of filled(program, args)) {
+      const [name = "", index] = target.split("[");
+      const kept = appends || index !== undefined ? variables.get(name) ?? [] : [];
+      variables.set(name, [...new Set([...kept, ...taken])]);
+    }
     if (op !== "|" && (!piped || grouped)) dirs = moveDirs(program, args, dirs, ctx.cwd);
     if (op === "&") dirs = list;
     for (let i = 0; i < close; i++) {
