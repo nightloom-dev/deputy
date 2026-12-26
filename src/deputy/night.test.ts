@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { mock, test } from "node:test";
@@ -317,6 +319,40 @@ test("клиент runner: адрес, POST /run и поток /events с пус
     ["http://runner--work.sprite.internal/run", JSON.stringify(request)],
     ["http://runner--work.sprite.internal/events?after=5", undefined],
   ]);
+});
+
+test("GET /events: пустые строки держат соединение, тишина рвёт его", async (t) => {
+  const [first] = recorded;
+  let stream: ServerResponse | undefined;
+  const server = createServer((_, res) => {
+    stream = res;
+    res.write(`${JSON.stringify(first)}\n`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => void server.close().closeAllConnections());
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const runner = makeRunner("work", (url, init) => fetch(base + new URL(String(url)).pathname, init));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const events = runner.events(0)[Symbol.asyncIterator]();
+  assert.deepEqual((await events.next()).value, first);
+
+  // пока потребитель занят событием, тишина не считается
+  t.mock.timers.tick(10 * 60_000);
+  let broken = false;
+  const next = events.next().catch((error: unknown) => {
+    broken = true;
+    throw error;
+  });
+  const rejected = assert.rejects(next, /молчит/);
+  for (let beat = 0; beat < 8; beat++) {
+    t.mock.timers.tick(15_000);
+    stream?.write("\n");
+    // настоящий сокет: даём строке дойти
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(broken, false);
+  t.mock.timers.tick(60_000);
+  await rejected;
 });
 
 test("redo пока не готова", async () => {
