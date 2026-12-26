@@ -252,6 +252,8 @@ describe("флаги со значением и остальные формы (A
     "read -rn 100 < <(find src); rm $REPLY", "read -rd '' f < <(find src -print0); rm \"$f\"",
     "read -rn100 f < <(find src); rm $f", "read -ra a <<< \"$(find src)\"; rm ${a[@]}",
     "read -raa <<< \"$(find src)\"; rm ${a[@]}",
+    "read -r 'a[0]' <<< \"$(find src)\"; rm ${a[0]}", "read -r 'a[0]' <<< \"$(find src)\"; read -r 'a[1]' < list; rm ${a[@]}",
+    "find src | while read -r \"a[i++]\"; do :; done; rm ${a[@]}",
   ]);
   expect("delete: найденное пишут printf -v или сохраняет дозапись mapfile -O", "delete", [
     "printf -v f %s \"$(find src)\"; rm $f", "printf -vf %s \"$(find src)\"; rm $f",
@@ -336,6 +338,7 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
   ]);
   expect("найденное над защищённым читают в переменную или копят в цикле", "irreversible", [
     "mapfile -t a < <(find ~); rm \"${a[@]}\"", "read -r -a a <<< \"$(find ~)\"; rm ${a[@]}",
+    "read -r 'a[0]' <<< \"$(find ~)\"; rm ${a[0]}",
     "find ~ | while read f; do l=\"$l $f\"; done; rm $l",
     "mapfile -td '' a < <(find src ~ -print0); rm \"${a[@]}\"", "readarray -td '' a < <(find ~ -print0); rm \"${a[@]}\"",
   ]);

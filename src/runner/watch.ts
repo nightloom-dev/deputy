@@ -816,7 +816,7 @@ function filled(program: string, args: string[]): string[] {
   if (program === "mapfile" || program === "readarray") return [variableNames(args, "dnOsuCc")[0] ?? "MAPFILE"];
   if (program === "printf") return args[0]?.startsWith("-v") ? [args[0].slice(2) || (args[1] ?? "")] : [];
   if (program !== "read") return [];
-  const names = variableNames(args, "adinNptu").filter((name) => /^\w+$/.test(name));
+  const names = variableNames(args, "adinNptu").filter((name) => /^\w+(\[.*\])?$/.test(name));
   return names.length ? names : ["REPLY"];
 }
 
