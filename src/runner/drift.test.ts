@@ -122,3 +122,19 @@ test("AC-20: accept(paths) принимает названное: файл, па
   drift.accept(["docker-compose.yml", "src/api/users.ts"]);
   assert.deepEqual(drift.changed(), []);
 });
+
+test("AC-20: .gitignore не прячет новую миграцию, файл API и compose", (t) => {
+  const { sh, drift } = repo(t);
+  sh("printf 'migrations/002.sql\\nsrc/api/\\ncompose.yaml\\n' >> .gitignore");
+  sh("echo 'drop table users;' > migrations/002.sql && echo x > src/api/new.ts");
+  sh("mkdir sub && echo 'services: {}' > sub/compose.yaml");
+  assert.deepEqual(drift.changed(), ["migrations/002.sql", "src/api/new.ts", "sub/compose.yaml"]);
+});
+
+test("AC-20: игнорируемые node_modules, dist и __pycache__ внутри путей из таблицы — не изменение", (t) => {
+  const { sh, drift } = repo(t);
+  sh("echo __pycache__ >> .gitignore");
+  sh("mkdir -p src/api/__pycache__ src/api/dist node_modules/x");
+  sh("echo a > src/api/__pycache__/a.pyc && echo a > src/api/dist/a.js && echo 'services: {}' > node_modules/x/compose.yaml");
+  assert.deepEqual(drift.changed(), []);
+});
