@@ -17,3 +17,6 @@ __pycache__/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Карточки владельца (Q-9)
+cards.json

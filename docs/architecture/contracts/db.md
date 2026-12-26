@@ -17,13 +17,17 @@
 - Отложенные и проскочившие действия лежат в `decisions`; `tool_use_id` и `checkpoint_id` у них пустые (A-51).
 - Переделка — новая строка `runs` с `parent_run_id` и `redo_decision_id`.
 
-## Уточнения
+## Добавлено (ADR-0015)
 
+- `runs`: `rules_json`, `limits_json` (`NightLimits`) — без них после перезапуска не собрать `resume`; `stop_reason` —
+  `turns`, `budget`, `time` или текст сбоя.
+- `decisions`: `checkpoint_error` — почему чекпоинта нет.
+- Четвёртая таблица `try_log`: `id`, `call_id`, `address_hash`, `created_at`, `response_json`. Для лимитов `/try` и
+  сохранённых ответов. Адрес только хэшем.
 - `last_seq` обновляется в одной транзакции с обработкой события: иначе после перезапуска оно потеряется или обработается
   дважды.
-- `rules` и `limits` запуска в таблице `runs` ТЗ не хранит, а без них после перезапуска `deputy` не соберёт `resume`.
-  Предлагаем поля `rules_json` и `limits_json` (A-37).
-- Статусы. В ТЗ названы только `pending`, `failed` и `stopped` (A-39). Предлагаем:
+- Статусы:
   - `runs.status`: `running`, `done`, `failed`, `stopped`;
   - `decisions.status`: `pending`, `decided`, `held` (отложено), `slipped` (проскочило);
   - `owner_verdict`: `agree`, `redo` или пусто.
+- Тип базы экспортирует `src/deputy/db.ts`. Открывается по пути или в памяти (`:memory:`).

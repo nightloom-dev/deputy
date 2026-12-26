@@ -14,15 +14,14 @@
 - **INV-7** `src/contract.ts` не зависит от модулей. check: depcruise:contracts-are-leaves
 - **INV-8** Нет циклических зависимостей. check: depcruise:no-circular
 - **INV-9** Прод-код не импортирует тесты и `fixtures/`. check: depcruise:no-test-imports-in-src
-
-До ADR-0004 правила INV-6, INV-7 и INV-9 смотрят на пути шаблона и нарушений в наших файлах не видят.
+- **INV-10** `src/deputy/decide.ts` чистый: импортирует только `src/contract.ts`. check: depcruise:decide-is-pure
+- **INV-11** `@anthropic-ai/sdk` — только в `judge`. check: depcruise:model-only-in-judge
+- **INV-20** Agent SDK — только в `runner`, `eval/run.ts` и `tools/probe/`. check: depcruise:agent-sdk-only-in-runner
 
 ## Обязательны сразу, проверка появится с кодом
 
 Нарушать нельзя уже сейчас, ревьюер отклоняет. Появилась проверка — лид переносит строку выше в формате `check:`.
 
-- INV-10 (M0) `decide.ts` чистый: импортирует только `src/contract.ts`. Проверка: `depcruise:decide-is-pure`, правило заводит лид по ADR-0004
-- INV-11 (M0) Agent SDK — только в `runner`, `eval` и `tools/probe/`, `@anthropic-ai/sdk` — только в `judge`. Проверка: `depcruise:model-only-in-judge`, там же
 - INV-12 (M0) Ответ действует только для своего `toolUseId`. Проверка: `src/runner/server.test.ts`
 - INV-13 (M0) Без `--include` импорт не читает ничего. Проверка: `tools/import-cards.test.ts`
 - INV-14 (M0) Запись о решении не удаляется, итог пишется один раз. Проверка: `src/deputy/db.test.ts`

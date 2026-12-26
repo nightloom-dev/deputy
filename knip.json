@@ -1,6 +1,22 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "entry": ["src/modules/*/index.ts", "src/contracts/index.ts"],
-  "project": ["src/**/*.ts", "tests/**/*.ts"],
-  "ignoreDependencies": ["jscpd"]
+  "entry": [
+    "src/contract.ts",
+    "src/{runner,deputy}/server.ts",
+    "tools/*.ts",
+    "tools/probe/*.ts",
+    "eval/run.ts",
+    "{src,tools,eval}/**/*.test.ts"
+  ],
+  "project": [
+    "{src,tools,eval}/**/*.ts",
+    "!eval/tasks/**"
+  ],
+  "ignoreDependencies": [
+    "jscpd",
+    "@anthropic-ai/claude-agent-sdk",
+    "@anthropic-ai/sdk",
+    "pg",
+    "@types/pg"
+  ]
 }

@@ -28,7 +28,7 @@ type Card = {
 ## Вырезание секретов: `src/redact.ts`
 
 ~~~ts
-function redact(text: string): string;  // уточнение: имя и место наши (A-31)
+function redact(text: string): string;  // A-31
 ~~~
 
 Ключи известных форматов, JWT, PEM, пары `password=` и `token=`, почта, домашний путь. Одна функция и для импорта, и для
