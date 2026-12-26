@@ -87,6 +87,9 @@ function parse(script: string, cases: Command[] = []): Command[] {
     command.substitutions.push(inner);
     return /^\s*pwd(\s+-[LP])?\s*$/.test(inner) ? "${PWD}" : "$()";
   };
+  /** После перенаправления bash не считает `[[` и `case` ключевыми словами. */
+  const redirected = () =>
+    command.redirects.length > 0 || command.heredocs.length > 0 || pending.some(({ into }) => into === command);
   const endWord = () => {
     if (word === null) return;
     if (target === "delimiter") pending.push({ end: word, literal, into: command });
@@ -103,9 +106,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
         if (word === "esac" && first) cases.pop();
         if (word === "coproc" && first) command.coproc = true;
         tested = test && word === "]]" && !literal;
-        // После перенаправления bash не считает `[[` ключевым словом.
-        const redirected = command.redirects.length || command.heredocs.length || pending.some(({ into }) => into === command);
-        test = (test && !tested) || (word === "[[" && first && !redirected);
+        test = (test && !tested) || (word === "[[" && first && !redirected());
       }
       command[target].push(word);
     }
@@ -121,6 +122,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
   };
   /** Слова текущей команды начиная с `case`: пока это заголовок `case слово in`. */
   const caseWords = () => {
+    if (redirected()) return null; // `>x case a in`: не заголовок, следующие строки выполняются
     const words = command.words[0] === "function" ? command.words.slice(2) : command.words;
     const from = words.findIndex((before) => !KEYWORDS.has(before));
     return words[from] === "case" ? words.slice(from) : null;
