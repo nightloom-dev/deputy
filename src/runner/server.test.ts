@@ -367,6 +367,15 @@ test("ответ хука: deny и hold — deny с причиной, answer —
   });
 });
 
+test("ответ хука: разрешённый фоновый вызов — тот же, но не в фоне и с предельным таймаутом", async () => {
+  const call = { id: "t1", name: "Bash", input: { command: "npm i redis", run_in_background: true } };
+  const { outputs } = await finished(resume, { calls: [call] });
+  assert.deepEqual(outputs.t1, {
+    hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "",
+    updatedInput: { command: "npm i redis", run_in_background: false, timeout: 600_000 },
+  });
+});
+
 test("ответ хука: массив вариантов multiSelect уходит одной строкой через запятую", async () => {
   const answers = { "Кэш?": ["Redis", "Memcached"], "База?": "Postgres" };
   const verdict = { kind: "answer", reason: "redo", answers };
@@ -471,7 +480,7 @@ test("настоящий проект: npm i ioredis — deferred с dependency,
 // --- сверка после шага (AC-20): настоящие drift, watch и git-репо, поддельный только query
 
 /** Вызов инструмента в проекте: command выполняется по-настоящему, ненулевой выход — PostToolUseFailure. */
-type Step = { id: string; command: string; interrupted?: boolean };
+type Step = { id: string; command: string; interrupted?: boolean; background?: boolean };
 
 function gitProject(t: TestContext) {
   const cwd = mkdtempSync(join(tmpdir(), "project-"));
@@ -488,19 +497,23 @@ function gitProject(t: TestContext) {
     const query: LaunchDeps["query"] = async function* ({ options }) {
       const signal = options.abortController!.signal;
       let deferred_tool_use: object | undefined;
-      for (const { id, command, interrupted } of steps) {
-        const call = { tool_name: "Bash", tool_input: { command }, tool_use_id: id };
+      for (const { id, command, interrupted, background } of steps) {
+        const call = { tool_name: "Bash", tool_input: { command, run_in_background: background }, tool_use_id: id };
         const hook = (name: "PreToolUse" | "PostToolUse" | "PostToolUseFailure") =>
           options.hooks![name]![0]!.hooks[0]!({ ...call, hook_event_name: name } as never, id, { signal });
         const before = await hook("PreToolUse");
-        const { permissionDecision } = (before as { hookSpecificOutput?: { permissionDecision: string } }).hookSpecificOutput ?? {};
+        const { permissionDecision, updatedInput } =
+          (before as { hookSpecificOutput?: { permissionDecision: string; updatedInput?: typeof call.tool_input } })
+            .hookSpecificOutput ?? {};
         if (permissionDecision === "defer") {
           deferred_tool_use = { id, name: "Bash", input: call.tool_input };
           break;
         }
+        // Как Claude Code: фоновой команде PostToolUse приходит при запуске, до её изменений.
+        const early = (updatedInput ?? call.tool_input).run_in_background ? await hook("PostToolUse") : undefined;
         const { status } = spawnSync("sh", ["-c", command], { cwd });
         if (interrupted) continue; // прервали посреди команды: хука после вызова нет
-        const after = await hook(status === 0 ? "PostToolUse" : "PostToolUseFailure");
+        const after = early ?? (await hook(status === 0 ? "PostToolUse" : "PostToolUseFailure"));
         demands.push((after as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext);
       }
       yield {
@@ -553,6 +566,12 @@ test("AC-20: изменение разрешённого решения прин
   const { events, types } = await gitProject(t)([offline, sneaky], resume);
   assert.deepEqual(types, ["drift", "slipped", "done"]);
   assert.deepEqual(events[0], { type: "drift", files: ["migrations/001.sql"] });
+});
+
+test("AC-20: разрешённая фоновая команда идёт не в фоне — её изменение принято, а не drift", async (t) => {
+  const command = `npm() { echo '{"dependencies":{"redis":"5"}}' > package.json; }\nnpm i redis`;
+  const { types } = await gitProject(t)([{ id: "t1", command, background: true }, { id: "t3", command: "ls" }], resume);
+  assert.deepEqual(types, ["done"]);
 });
 
 test("AC-20: slipped уходит перед deferred и stopped", async (t) => {
