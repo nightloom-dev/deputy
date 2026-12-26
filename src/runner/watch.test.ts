@@ -830,3 +830,23 @@ describe("папка проекта — известный путь, а не т�
     assert.equal(classify({ tool: "Write", input }, braced), null);
   });
 });
+
+describe("env -C и --chdir: пути считаются от этой папки", () => {
+  expect("irreversible: защищённое от указанной папки", "irreversible", [
+    "env -C /opt touch deputy/x", "env -C /opt -S 'touch deputy/x'", "env -C/opt touch deputy/x",
+    "env --chdir /opt touch deputy/x", "env --chdir=/opt touch deputy/x", "env -iC /opt touch deputy/x",
+    "env -iC/opt touch deputy/x", "env -S '-C /opt touch deputy/x'", "env --split-string='--chdir=/opt touch deputy/x'",
+    "cd /opt && env -C . touch deputy/x", "env -C /tmp -C /opt touch deputy/x", "env -C /opt env -C deputy touch x",
+    "sudo env -C /opt rm -rf deputy", "env -C /opt sh -c 'touch deputy/x'", "env -C .. rm -rf .",
+    "uv --directory / run env -C opt touch deputy/x", "cd /opt && env -C /tmp cat a > deputy/x",
+  ]);
+  expect("delete: файл под git внутри указанной папки", "delete", [
+    "env -C src rm app.ts", "env --chdir=src git rm api/users.ts", "env -C src find . -name users.ts -delete",
+    "env -C src find api | xargs rm", "env -C /tmp rm $PWD/README.md", 'env -C "$DIR" rm README.md',
+  ]);
+  expect("вне указанной папки таких файлов нет, и -C внутри значения -u и у самой команды — не папка", null, [
+    "env -C /tmp rm README.md", "env -C src rm src/app.ts", "env -C /opt -C /tmp touch deputy/x",
+    "env -uC /opt/x/../../tmp/a touch deputy/x", "env -u -C touch deputy/x", "env touch -C /opt deputy/x",
+    "env -C /opt ls; touch deputy/x",
+  ]);
+});
