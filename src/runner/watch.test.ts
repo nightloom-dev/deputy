@@ -176,6 +176,18 @@ describe("флаги со значением и остальные формы (A
     "npm install --loglevel error", "npm install --fund false", "pip install --progress-bar off -r r.txt",
     "bun install", "yarn workspace web install",
   ]);
+  expect("irreversible: значение флага перед подкомандой", "irreversible", [
+    "cargo --config x publish", "vercel --token x deploy", "netlify --auth x deploy", "xargs -a f git push",
+    "xargs --arg-file f git push",
+  ]);
+  expect("schema: значение флага перед подкомандой", "schema", [
+    "flask --app web db upgrade", "flask -A web db upgrade", "dbmate -u x up", "dbmate -e DB_URL up",
+    "python manage.py --settings x migrate", "rake -s db:migrate",
+  ]);
+  expect("dependency: значение флага перед подкомандой", "dependency", [
+    "uv --project x add flask", "poetry -C x add flask", "poetry --directory x add flask",
+  ]);
+  expect("исключение: --location global — не имя пакета", null, ["npm install --location global"]);
   expect("команда, переданная оболочке на вход", "irreversible", [
     "bash <<< 'git push'", "echo 'git push' | sh", "printf 'git push' | bash", "cat <<EOF\n$(git push)\nEOF",
   ]);

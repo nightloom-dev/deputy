@@ -168,7 +168,8 @@ const WRAPPERS: Record<string, string[]> = {
   sudo: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "--user", "--group", "--chdir", "--host",
     "--prompt", "--close-from", "--other-user", "--role", "--type"],
   env: ["-u", "-C", "--unset", "--chdir"], nohup: [], time: [], command: [], exec: [], stdbuf: [],
-  nice: ["-n", "--adjustment"], timeout: ["-s", "-k", "--signal", "--kill-after"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E"],
+  nice: ["-n", "--adjustment"], timeout: ["-s", "-k", "--signal", "--kill-after"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E", "-a", "-s",
+    "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-lines", "--max-chars"],
   npx: ["-p", "--package"], bunx: [],
 };
 
@@ -347,7 +348,7 @@ function hitsTracked(target: string, ctx: WatchContext): boolean {
 const NODE_FLAGS: Record<string, string[]> = {
   npm: ["--prefix", "-C", "-w", "--workspace", "--registry", "--omit", "--include", "--cache", "--tag", "--loglevel",
     "--userconfig", "--install-strategy", "--save-prefix", "--before", "--os", "--cpu", "--libc", "--script-shell",
-    "--fetch-retries", "--fetch-timeout", "--maxsockets"],
+    "--fetch-retries", "--fetch-timeout", "--maxsockets", "--location"],
   pnpm: ["--filter", "-F", "-C", "--dir", "--registry", "--loglevel", "--reporter", "--store-dir", "--config",
     "--virtual-store-dir", "--modules-dir", "--lockfile-dir", "--network-concurrency", "--child-concurrency"],
   yarn: ["--cwd", "--registry", "--cache-folder", "--modules-folder", "--network-timeout", "--network-concurrency",
@@ -368,6 +369,22 @@ const APT_FLAGS = ["-o", "--option", "-c", "--config-file", "-t", "--target-rele
 const MIGRATION_FLAGS = ["-c", "--config", "--knexfile", "--cwd", "--env", "--schema", "--name", "-n", "-x", "-d",
   "--dataSource", "--url", "--database-url", "--database", "-database", "--source", "--path", "-path", "--dir",
   "-dir", "--migrations-dir", "--workdir", "--project"];
+/** Флаги со значением у конкретной программы: у другой тот же флаг бывает булевым (`rake -s`). */
+const OWN_FLAGS: Record<string, string[]> = {
+  flask: ["-A", "--app", "-e", "--env-file"],
+  dbmate: ["-u", "-e", "-s", "--env-file", "--schema-file", "--migrations-table"],
+  "manage.py": ["--settings", "--pythonpath", "-v", "--verbosity"],
+  cargo: ["-C", "-Z", "--config", "--color", "--manifest-path"],
+  uv: ["-p", "--python", "--project", "--directory", "--config-file", "--cache-dir", "--color"],
+  poetry: ["-C", "--directory", "-P", "--project"],
+  vercel: ["-t", "--token", "-S", "--scope", "-T", "--team", "-A", "--local-config", "-Q", "--global-config", "--cwd"],
+  netlify: ["--auth", "--filter", "--http-proxy"],
+};
+
+function ownFlags(program: string): string[] {
+  return Object.hasOwn(OWN_FLAGS, program) ? OWN_FLAGS[program]! : [];
+}
+
 const NODE_DEPENDENCY: Record<string, string[]> = {
   npm: ["i", "install", "add", "uninstall", "remove", "rm", "un"],
   pnpm: ["i", "install", "add", "remove", "rm", "uninstall"],
@@ -402,7 +419,7 @@ function migration(program: string, args: string[]): Category | null {
   if (/^python[\d.]*$/.test(program)) [program = "", ...args] = [posix.basename(args[0] ?? ""), ...args.slice(1)];
   if (args.some((arg) => ["--plan", "--check", "--dry-run", "--help", "-h"].includes(arg))) return null;
   const pattern = Object.hasOwn(MIGRATIONS, program) ? MIGRATIONS[program]! : null;
-  return pattern?.test(positional(args, MIGRATION_FLAGS).join(" ")) ? "schema" : null;
+  return pattern?.test(positional(args, [...MIGRATION_FLAGS, ...ownFlags(program)]).join(" ")) ? "schema" : null;
 }
 
 /** npm, pnpm, yarn, bun: зависимости, публикация, скрипты миграций и запуск бинарей. */
@@ -450,7 +467,7 @@ function compose(args: string[]): Category | null {
 /** Категория по самой команде, без учёта путей. */
 function inspect(words: string[]): Category | null {
   const [program, args] = unwrap(words);
-  const [first] = positional(args);
+  const [first] = positional(args, ownFlags(program));
   switch (program) {
     case "git":
       return git(args);
@@ -478,7 +495,8 @@ function inspect(words: string[]): Category | null {
     case "apt-get":
       return positional(args, APT_FLAGS)[0] === "install" ? "service" : null;
     case "cargo": {
-      const [sub] = positional(args.filter((arg) => !arg.startsWith("+"))); // `+nightly` — выбор тулчейна
+      // `+nightly` — выбор тулчейна
+      const [sub] = positional(args.filter((arg) => !arg.startsWith("+")), ownFlags(program));
       if (sub === "publish") return "irreversible";
       return sub === "add" || sub === "remove" ? "dependency" : null;
     }
