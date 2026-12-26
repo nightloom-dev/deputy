@@ -203,8 +203,10 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "rm -rf /opt/dep*", "cat /opt/{deputy,x}/a", "cat /opt/*/server.ts", "ls ~/.cl*", "cat /home/*/.claude/a",
     "rm -rf .cl*/x", "rm -rf ~", "rm -rf $HOME", 'rm -rf "${HOME}/"', "rm -rf ~/*", "cd ~ && rm -rf *",
     "rm -rf /home/u", "chown -R x /root", "mv ~ /tmp/x", "rm -rf /{opt,tmp}",
+    "rm -rf ~/**", "cd ~ && rm -rf **", "rm -rf ~/.**", "rm -rf /opt/**",
   ]);
   expect("glob и перенос в домашнюю папку не задевают защищённое", null, [
+    "rm -rf /tmp/**", "rm -rf ~/cache/**",
     "ls /tmp/dep*", "ls ~/*.txt", "mv /tmp/a.txt ~", "grep '.*' README.md", "ls /opt/other*", "cat src/*.ts",
   ]);
   expect("find с удалением над защищённым местом", "irreversible", [

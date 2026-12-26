@@ -224,8 +224,8 @@ const PROTECTED_SEGMENTS = [
 ];
 /** Папки, чьё удаление задевает защищённое: корень, /opt и домашняя; `contents` — «всё внутри». */
 const ABOVE_PROTECTED = {
-  opt: { folders: [[], ["opt"]], contents: /^\*$/ },
-  home: { folders: [["~"], ["root"], ["home"], ["home", null]], contents: /^\.?\*$/ },
+  opt: { folders: [[], ["opt"]], contents: /^\*{1,2}$/ },
+  home: { folders: [["~"], ["root"], ["home"], ["home", null]], contents: /^\.?\*{1,2}$/ },
 };
 
 /** Слово-путь: `~` и `$HOME` — условная папка `/~`, `$PWD` — текущая. */
