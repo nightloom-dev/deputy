@@ -16,6 +16,9 @@ export const html = (strings: TemplateStringsArray, ...values: Value[]): Html =>
   markup: strings.reduce((out, part, i) => out + render(values[i - 1]!) + part),
 });
 
+/** "2026-12-26T…" → "26.12.2026". */
+export const ruDate = (iso: string): string => iso.slice(0, 10).split("-").reverse().join(".");
+
 export const page = (lang: "ru" | "en", title: string, body: Html): string =>
   html`<!doctype html>
 <html lang="${lang}">
