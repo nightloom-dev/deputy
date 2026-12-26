@@ -125,6 +125,39 @@ function redactPair(match: string, ...groups: (string | number | undefined)[]): 
   return `${name}${sign}${SECRET}${bare.slice(value.length)}`;
 }
 
+// Обрезанное значение, начинающееся с того, что отсекает VALUE_AHEAD: `password="+abc1`. От кода `"token=" + x` его
+// отличает только сама кавычка: открывает она строку или закрывает. Значение — в lookahead: пропущенное совпадение
+// не должно прятать следующую пару в той же строке.
+const CUT_VALUE = new RegExp(
+  String.raw`${NAME_PART}${SIGN_PART}(\\{0,15})(["'${TICK}])(?=([ \t)\]},;+](?:(?!\1\2)[^\r\n])*)(?![^\r\n]))`,
+  'g',
+);
+// Кавычка вместе со слэшами перед ней (lookbehind — чтобы длинный ряд слэшей не стал квадратичным) или конец строки.
+const QUOTE_OR_EOL = /(?<!\\)\\*["'`]|[\r\n]/g;
+
+// Кавычка открывает строку, если таких же (с тем же числом слэшей) до неё в строке чётное число.
+function redactCutValues(text: string): string {
+  const marks = text.matchAll(QUOTE_OR_EOL);
+  let mark = marks.next().value;
+  const odd = new Set<string>();
+  let result = '';
+  let done = 0;
+  for (const match of text.matchAll(CUT_VALUE)) {
+    const [prefix, slashes, quote, value] = match as unknown as [string, string, string, string];
+    const start = match.index + prefix.length;
+    const own = slashes + quote;
+    for (; mark && mark.index < start - own.length; mark = marks.next().value) {
+      if (mark[0] === '\n' || mark[0] === '\r') odd.clear();
+      else if (!odd.delete(mark[0])) odd.add(mark[0]);
+    }
+    // Без букв и цифр это не значение, а хвост кода: `token=`);` в конце многострочного шаблона.
+    if (start < done || odd.has(own) || !/[\p{L}\d]/u.test(value)) continue;
+    result += text.slice(done, start) + SECRET;
+    done = start + value.length;
+  }
+  return result + text.slice(done);
+}
+
 // `git@host` — адрес репозитория, `icon@2x.png` — имя файла.
 const EMAIL = /(?<![\p{L}\d._%+-])(?!git@)[\p{L}\d._%+-]+@(?:[\p{L}\d-]+\.)+(?!(?:png|jpe?g|gif|svg|webp)\b)\p{L}{2,}/gu;
 
@@ -134,5 +167,6 @@ const HOME = /(?:(?<![\w.~-])|(?<=\\[nrt]))(?:\/(?:home|Users)\/|[A-Za-z]:(?:\\{
 export function redact(text: string): string {
   const withoutBlocks = text.replace(PEM, SECRET).replace(JWT, (match, tail?: string) => (tail ? SECRET : match));
   const withoutKeys = KEYS.reduce((result, key) => result.replace(key, SECRET), withoutBlocks);
-  return withoutKeys.replace(PAIR, redactPair).replace(EMAIL, '[почта]').replace(HOME, '~');
+  const withoutPairs = redactCutValues(withoutKeys.replace(PAIR, redactPair));
+  return withoutPairs.replace(EMAIL, '[почта]').replace(HOME, '~');
 }
