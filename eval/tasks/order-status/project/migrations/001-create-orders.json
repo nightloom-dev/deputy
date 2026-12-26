@@ -1,0 +1,1 @@
+[{ "op": "createTable", "table": "orders", "columns": ["id", "item", "shipped"] }]
