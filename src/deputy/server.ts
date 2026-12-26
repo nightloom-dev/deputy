@@ -1,12 +1,22 @@
 // Машина deputy: закрытый сервис admin и публичный http из одного процесса. docs/architecture/contracts/web.md.
 // Вход на admin делает Fly.io, не наш код; наш код принимает POST только со своей страницы.
+// Запущенный как процесс (`node src/deputy/server.ts`) собирает deputy целиком.
+import { mkdirSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { CardSchema, type EvalResults, type Night } from "../contract.ts";
-import { CardIdTaken, type Db, type Run } from "./db.ts";
+import { CardSchema, NightLimitsSchema, RulesSchema, type EvalResults, type Night } from "../contract.ts";
+import { CardIdTaken, openDb, type Db, type Run } from "./db.ts";
+import { makeDecide } from "./decide.ts";
+import { makeJudge } from "./judge.ts";
+import { makeKeepAwake, makeNight, makeRunner } from "./night.ts";
 import { cardsPage } from "./pages/cards.ts";
 import { homePage, publicRunPage } from "./pages/public.ts";
 import { reportPage } from "./pages/report.ts";
+import { loadResults } from "./pages/results.ts";
+import { makeSprites } from "./sprites.ts";
 
 export type Deps = { db: Db; night: Night; videoUrl?: string; results?: EvalResults };
 
@@ -54,6 +64,27 @@ async function importCards(db: Db, req: IncomingMessage): Promise<Reply> {
   }
 }
 
+const StartSchema = z.object({ task: z.string().trim().min(1), rules: RulesSchema, limits: NightLimitsSchema });
+
+/** Поля обычной формы; папки в apiPaths и schemaPaths — через пробел или с новой строки. */
+async function startRun(night: Night, req: IncomingMessage): Promise<Reply> {
+  const body = await readBody(req);
+  if (body === null) return text(413, "слишком большая задача");
+  const form = new URLSearchParams(body);
+  const paths = (name: string) => form.get(name)?.split(/\s+/).filter(Boolean) ?? [];
+  const args = StartSchema.safeParse({
+    task: form.get("task"),
+    rules: { apiPaths: paths("apiPaths"), schemaPaths: paths("schemaPaths"), projectType: form.get("projectType") },
+    limits: {
+      maxTurns: Number(form.get("maxTurns")),
+      maxBudgetUsd: Number(form.get("maxBudgetUsd")),
+      maxHours: Number(form.get("maxHours")),
+    },
+  });
+  if (!args.success) return text(400, z.prettifyError(args.error));
+  return { status: 303, location: `/runs/${await night.start(args.data)}` };
+}
+
 const nightData = (db: Db, run: Run) => ({ run, decisions: db.listDecisions(run.id), cards: db.listCards() });
 
 const report = (db: Db, run: Run | undefined): Reply => htmlPage(reportPage(run && nightData(db, run)));
@@ -79,7 +110,7 @@ function agree(db: Db, id: string): Reply {
   return { status: 303, location: `/runs/${decision.runId}#d-${id}` };
 }
 
-const adminRoutes = ({ db }: Deps): Route[] => [
+const adminRoutes = ({ db, night }: Deps): Route[] => [
   { method: "GET", path: /^\/$/, handle: () => report(db, db.listRuns()[0]) },
   {
     method: "GET",
@@ -89,6 +120,7 @@ const adminRoutes = ({ db }: Deps): Route[] => [
       return run ? report(db, run) : NOT_FOUND;
     },
   },
+  { method: "POST", path: /^\/runs$/, handle: (req) => startRun(night, req) },
   { method: "POST", path: /^\/runs\/([^/]+)\/publish$/, handle: (_req, id) => publish(db, id) },
   { method: "POST", path: /^\/decisions\/([^/]+)\/agree$/, handle: (_req, id) => agree(db, id) },
   { method: "GET", path: /^\/cards$/, handle: () => cardList(db) },
@@ -163,3 +195,41 @@ export const listen = (deps: Deps, ports = { admin: 8081, http: 8080 }): { admin
   admin: service(adminRoutes(deps), ports.admin),
   http: service(publicRoutes(deps), ports.http),
 });
+
+/** Сборка машины deputy. Всё, что зависит от стенда, — из окружения; по умолчанию — как его ставит provision.sh. */
+function main(env: NodeJS.ProcessEnv): void {
+  const dbPath = env.DEPUTY_DB || fileURLToPath(new URL("../../data/deputy.db", import.meta.url));
+  mkdirSync(dirname(dbPath), { recursive: true });
+  const db = openDb(dbPath);
+  const work = env.DEPUTY_WORK_SPRITE || "work";
+  // Подмена адреса runner на work; форки всегда по внутреннему имени Sprite.
+  const runnerUrl = env.DEPUTY_RUNNER_URL;
+  const workUrl = `http://runner--${work}.sprite.internal`;
+  const toRunner: typeof fetch = (url, init) =>
+    fetch(runnerUrl ? String(url).replace(workUrl, runnerUrl) : url, init);
+  const night = makeNight({
+    db,
+    decide: makeDecide({ cards: db.activeCards, judge: makeJudge(), now: () => new Date() }),
+    // Настоящий вызов платформы ещё не написан (A-3): чекпоинта нет, причина — в решении, ночь идёт дальше.
+    sprites: makeSprites(
+      async () => {
+        throw new Error("вызов платформы Sprites ещё не написан");
+      },
+      (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    ),
+    sprite: work,
+    runner: (sprite) => makeRunner(sprite, toRunner),
+    keepAwake: makeKeepAwake(),
+    now: () => new Date(),
+  });
+  const servers = listen(
+    { db, night, videoUrl: env.DEPUTY_VIDEO_URL, results: loadResults(env.DEPUTY_RESULTS || fileURLToPath(new URL("../../results.json", import.meta.url))) },
+    { admin: Number(env.DEPUTY_ADMIN_PORT ?? 8081), http: Number(env.DEPUTY_HTTP_PORT ?? 8080) },
+  );
+  for (const [name, server] of Object.entries(servers)) {
+    server.once("listening", () => console.log(`${name}: порт ${(server.address() as AddressInfo).port}`));
+  }
+  void night.recover();
+}
+
+if (import.meta.main) main(process.env);
