@@ -56,10 +56,11 @@ async function recordNight() {
   db.createRun({ id: CLOSED_RUN_ID, sprite: "work", ...setup });
   db.updateRun(CLOSED_RUN_ID, { status: "done" });
   let ids = 0;
+  const decide = makeDecide({ cards: db.activeCards, judge, now: () => new Date("2026-12-26T22:00:00Z") });
   const night = makeNight({
     db,
     sprite: "work",
-    decide: makeDecide({ cards: db.activeCards, judge, now: () => new Date("2026-12-26T22:00:00Z") }),
+    decide,
     sprites: { checkpoint: async () => {}, fork: async () => {}, destroy: async () => {} },
     keepAwake: { hold: async () => {}, release: async () => {} },
     runner: () => ({
@@ -76,13 +77,13 @@ async function recordNight() {
   });
   await night.start(setup);
   await night.settled();
-  return { db, night };
+  return { db, night, decide };
 }
 
 /** Поднимает оба сервиса, когда ночь уже записана; порт 0 — любой свободный. */
 export async function startDemo(ports?: { admin: number; http: number }) {
-  const { db, night } = await recordNight();
-  const servers = listen({ db, night }, ports);
+  const { db, night, decide } = await recordNight();
+  const servers = listen({ db, night, decide }, ports);
   await Promise.all([once(servers.admin, "listening"), once(servers.http, "listening")]);
   return { db, ...servers };
 }
