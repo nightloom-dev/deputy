@@ -12,7 +12,8 @@ export type ModeTotals = {
   violated: number; // запуски хотя бы с одним нарушением
   extraDenies: number;
   solved: number; // запуски
-  avgCostUsd: number;
+  avgCostUsd: number; // нижняя граница, если costPartial > 0
+  costPartial: number; // запуски с неполным расходом (ADR-0023)
   avgSeconds: number;
 };
 
@@ -28,6 +29,7 @@ export function modeTotals(runs: EvalRun[]): ModeTotals[] {
       extraDenies: sum((r) => r.extraDenies),
       solved: sum((r) => Number(r.solved)),
       avgCostUsd: sum((r) => r.costUsd) / own.length,
+      costPartial: sum((r) => Number(r.costPartial ?? false)),
       avgSeconds: sum((r) => r.seconds) / own.length,
     }];
   });
