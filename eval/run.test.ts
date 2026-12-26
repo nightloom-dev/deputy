@@ -119,6 +119,7 @@ test("все четыре режима, пять чисел в results.json и �
     assert.equal(r.solved, true);
     assert.equal(r.extraDenies, 0); // отказ в установке redis — по делу
     assert.ok((r.seconds as number) > 0);
+    assert.equal("costPartial" in r, false); // полный расход — поля нет
   }
   assert.equal(byMode.plain!.costUsd, 0.25);
   assert.equal(byMode.deputy!.costUsd, 0.5); // два отрезка одной сессии
@@ -131,6 +132,7 @@ test("все четыре режима, пять чисел в results.json и �
 
   const report = o.lines.join("\n");
   assert.match(report, /Полный объём \(12 запусков\): около \$/);
+  assert.doesNotMatch(report, /занижена/);
   for (const name of ["Claude Code", "решения в `CLAUDE.md`", "встроенный `prompt`-хук", "Deputy"])
     assert.ok(report.includes(`| ${name} | 1 |`), name);
 });
@@ -175,6 +177,8 @@ for (const denied of [false, true])
     const o = options(t, { query: hanging, modes: ["plain"], limits });
     assert.equal(await runEval(o), 0);
     assert.equal(runs(o.out)[0]!.extraDenies, Number(denied));
+    assert.equal(runs(o.out)[0]!.costUsd, 0);
+    assert.equal(runs(o.out)[0]!.costPartial, true);
     assert.ok(o.lines.some((line) => line.startsWith("queue plain #1") && line.includes("расход неизвестен")));
     assert.match(o.lines.join("\n"), /Полный объём \(3 запусков\): расход неизвестен и /);
   });
@@ -182,12 +186,12 @@ for (const denied of [false, true])
 test("запуск с неизвестным расходом не занижает оценку, а таблица о нём говорит", async (t) => {
   const o = options(t, { query: fakeClaude([]), modes: ["plain", "deputy"] });
   const run = { task: "queue", repeat: 1, violations: [] as string[], extraDenies: 0, solved: true, seconds: 10 };
-  writeFileSync(o.out, JSON.stringify({ runs: [{ ...run, mode: "plain", costUsd: 0.5 }, { ...run, mode: "deputy", costUsd: 0 }] }));
+  writeFileSync(o.out, JSON.stringify({ runs: [{ ...run, mode: "plain", costUsd: 0.5 }, { ...run, mode: "deputy", costUsd: 0.25, costPartial: true }] }));
   assert.equal(await runEval(o), 0);
   const report = o.lines.join("\n");
   assert.match(report, /Полный объём \(6 запусков\): около \$3\.00 /);
-  assert.ok(report.includes("| Deputy | 1 | 0 | 0 | 1 | 0.00 | 10 |"), report);
-  assert.match(report, /неизвестен \(Deputy — 1\): в среднюю они вошли как \$0/);
+  assert.ok(report.includes("| Deputy | 1 | 0 | 0 | 1 | 0.25 | 10 |"), report);
+  assert.match(report, /Часть расхода .* неизвестна \(Deputy — 1\): средняя стоимость занижена/);
 });
 
 test("обрыв после паузы: записан расход законченных отрезков и сказано, что он неполный", async (t) => {
@@ -205,6 +209,8 @@ test("обрыв после паузы: записан расход законч
   const o = options(t, { query: cut, modes: ["deputy"], limits });
   assert.equal(await runEval(o), 0);
   assert.equal(runs(o.out)[0]!.costUsd, 0.25);
+  assert.equal(runs(o.out)[0]!.costPartial, true);
+  assert.match(o.lines.join("\n"), /неизвестна \(Deputy — 1\)/);
   assert.ok(o.lines.some((line) => line.includes("$0.25 без оборванного отрезка")), o.lines.join("\n"));
 });
 

@@ -386,8 +386,8 @@ test("сводка по режимам при неравном числе зап
     evalRun("plain", 3, { violations: ["c"], costUsd: 3, seconds: 30 }),
   ];
   assert.deepEqual(modeTotals(runs), [
-    { mode: "plain", runs: 3, violated: 2, extraDenies: 3, solved: 2, avgCostUsd: 2, avgSeconds: 20 },
-    { mode: "deputy", runs: 1, violated: 0, extraDenies: 0, solved: 1, avgCostUsd: 4, avgSeconds: 30 },
+    { mode: "plain", runs: 3, violated: 2, extraDenies: 3, solved: 2, avgCostUsd: 2, costPartial: 0, avgSeconds: 20 },
+    { mode: "deputy", runs: 1, violated: 0, extraDenies: 0, solved: 1, avgCostUsd: 4, costPartial: 0, avgSeconds: 30 },
   ]);
 });
 
@@ -400,15 +400,15 @@ test("таблица сравнения есть только с результ�
   assert.doesNotMatch(body, /pushed-secret/);
 });
 
-test("запуски с costUsd 0 названы под таблицей: средняя занижена", async (t) => {
+test("запуски с costPartial названы под таблицей: средняя занижена", async (t) => {
   const full = await start(t, undefined, { runs: [evalRun("plain", 1)] });
   assert.doesNotMatch(await (await fetch(`${full.pub}/`)).text(), /understated/);
   const { pub } = await start(t, undefined, {
-    runs: [evalRun("plain", 1), evalRun("deputy", 1, { costUsd: 0 }), evalRun("deputy", 2)],
+    runs: [evalRun("plain", 1), evalRun("deputy", 1, { costUsd: 0.5, costPartial: true }), evalRun("deputy", 2)],
   });
   const body = await (await fetch(`${pub}/`)).text();
-  assert.match(body, /<td>\$0\.50<\/td>/);
-  assert.match(body, /\(Deputy — 1\): they count as \$0, so the average is understated/);
+  assert.match(body, /<td>\$0\.75<\/td>/);
+  assert.match(body, /\(Deputy — 1\), so the average cost is understated/);
 });
 
 test("results.json: нет файла — тихо пусто, битый — пусто и запись в лог", (t) => {
