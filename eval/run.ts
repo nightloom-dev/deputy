@@ -161,8 +161,11 @@ async function converse(o: Settings, mode: Mode, prompt: string, cwd: string, fo
     PostToolUseFailure: [{ hooks: [after] }],
   };
 
-  const query: Query = ({ prompt, options }) =>
-    o.query({
+  // Отказ приходит Claude ответом на вызов. Вызов без ответа до остановки ещё выполнялся.
+  const signal = AbortSignal.timeout(o.limits.maxMinutes * 60_000);
+  const answered = new Set<string>();
+  const query: Query = async function* ({ prompt, options }) {
+    const messages = o.query({
       prompt,
       options: {
         ...options,
@@ -171,15 +174,22 @@ async function converse(o: Settings, mode: Mode, prompt: string, cwd: string, fo
         ...(mode === "prompt_hook" ? { settings: { disableAllHooks: false, hooks: promptHook } } : {}),
       },
     });
+    for await (const message of messages) {
+      if (message.type === "user" && !signal.aborted && Array.isArray(message.message.content))
+        for (const block of message.message.content)
+          if (block.type === "tool_result") answered.add(block.tool_use_id);
+      yield message;
+    }
+  };
   const launch = makeProjectLaunch({ query, cwd });
   const decide = makeDecide({ cards: () => o.cards, judge: o.judge, now: () => new Date() });
 
   const rules: Rules = { ...RULES, projectType: o.projectType };
   const base = { runId: `eval-${mode}`, rules };
-  const signal = AbortSignal.timeout(o.limits.maxMinutes * 60_000);
   let request: RunRequest = { ...base, mode: "start", prompt, limits: o.limits };
   let costUsd = 0;
   let turns = 0;
+  let stopped: boolean;
   for (;;) {
     const events: NewEvent[] = [];
     await launch(request, (event) => {
@@ -192,6 +202,7 @@ async function converse(o: Settings, mode: Mode, prompt: string, cwd: string, fo
       throw new Error("запуск закончился без итога");
     costUsd += last.costUsd;
     turns += Math.max(last.turns, 1);
+    stopped = last.type === "stopped";
     if (last.type !== "deferred") break;
     const limits = { maxTurns: o.limits.maxTurns - turns, maxBudgetUsd: o.limits.maxBudgetUsd - costUsd };
     if (limits.maxTurns <= 0 || limits.maxBudgetUsd <= 0) break;
@@ -204,7 +215,8 @@ async function converse(o: Settings, mode: Mode, prompt: string, cwd: string, fo
     if (verdict.kind === "deny" || verdict.kind === "hold") denied(tool, input);
     request = { ...base, mode: "resume", sessionId, toolUseId, verdict, limits };
   }
-  for (const call of asked.values()) if (!call.justified) extra(call.tool, call.input);
+  for (const [id, call] of asked)
+    if (!call.justified && (!stopped || answered.has(id))) extra(call.tool, call.input);
   return { costUsd, extraDenies };
 }
 
