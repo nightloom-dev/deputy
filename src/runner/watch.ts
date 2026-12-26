@@ -19,11 +19,12 @@ type Command = {
   substitutions: string[]; // `$( … )` и обратные кавычки: выполняются в папке своей команды
   open: number; // сколько подоболочек открылось перед командой
   close: number; // и закрылось после неё
+  definition: boolean; // перед командой стоит `имя()`: это тело функции
   op: string; // разделитель после команды
 };
 
 function emptyCommand(): Command {
-  return { words: [], redirects: [], heredocs: [], substitutions: [], open: 0, close: 0, op: "" };
+  return { words: [], redirects: [], heredocs: [], substitutions: [], open: 0, close: 0, definition: false, op: "" };
 }
 
 /** Конец `$( … )`: индекс парной скобки с учётом кавычек и вложенности. */
@@ -58,6 +59,11 @@ function parse(script: string): Command[] {
   let quote = "";
 
   const add = (text: string) => (word = (word ?? "") + text);
+  /** Что подставить в слово на место `$( … )`; саму подстановку проверят отдельно. */
+  const substitute = (inner: string) => {
+    command.substitutions.push(inner);
+    return /^\s*pwd(\s+-[LP])?\s*$/.test(inner) ? "${PWD}" : "$()";
+  };
   const endWord = () => {
     if (word === null) return;
     if (target === "delimiter") pending.push({ end: word, literal, into: command });
@@ -86,13 +92,11 @@ function parse(script: string): Command[] {
       i++;
     } else if (char === "$" && next === "(") {
       const end = closing(script, i + 2);
-      command.substitutions.push(script.slice(i + 2, end));
-      add("$()");
+      add(substitute(script.slice(i + 2, end)));
       i = end;
     } else if (char === "`") {
       const end = script.indexOf("`", i + 1);
-      command.substitutions.push(script.slice(i + 1, end < 0 ? script.length : end));
-      add("$()");
+      add(substitute(script.slice(i + 1, end < 0 ? script.length : end)));
       i = end < 0 ? script.length : end;
     } else if (quote === '"') {
       if (char === '"') quote = "";
@@ -130,8 +134,14 @@ function parse(script: string): Command[] {
       }
       endCommand(";");
     } else if (char === "(") {
+      const empty = /^[ \t]*\)/.exec(script.slice(i + 1));
+      const name = word ?? command.words.at(-1);
       endCommand(char);
-      command.open++;
+      // `имя()` — определение функции; `x=()` — пустой массив.
+      if (empty && name && !name.endsWith("=")) {
+        command.definition = true;
+        i += empty[0].length;
+      } else command.open++;
     } else if (char === ")") {
       endCommand(char);
       const last = commands.at(-1);
@@ -150,6 +160,9 @@ function parse(script: string): Command[] {
 // --- программа и аргументы
 
 const KEYWORDS = new Set(["{", "}", "!", "if", "then", "else", "elif", "do", "while", "until"]);
+/** Составные команды: `cd` внутри них в конвейере, фоне и теле функции наружу не выходит. */
+const OPENERS = new Set(["{", "if", "while", "until", "for", "select", "case"]);
+const CLOSERS = new Set(["}", "fi", "done", "esac"]);
 /** Обёртки перед настоящей командой и их флаги со значением. */
 const WRAPPERS: Record<string, string[]> = {
   sudo: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "--user", "--group", "--chdir", "--host",
@@ -479,7 +492,7 @@ function inspect(words: string[]): Category | null {
 
 /** Цели `rm` и `git rm`; `git -C <папка>` меняет, откуда они считаются. */
 function removed(program: string, args: string[], dir: string): string[] {
-  if (program === "rm") return positional(args).map((target) => resolveTarget(dir, target));
+  if (program === "rm" || program === "unlink") return positional(args).map((target) => resolveTarget(dir, target));
   if (program !== "git") return [];
   const [sub, ...rest] = skipFlags(args, GIT_FLAGS);
   if (sub !== "rm" || rest.includes("--dry-run") || rest.includes("-n")) return [];
@@ -505,6 +518,19 @@ function changeDir(args: string[], dir: string, root: string): string {
   return /\$(?!\{?(HOME|PWD)\b)/.test(target) ? root : resolveTarget(dir, target);
 }
 
+/** Стек папок после `cd`, `pushd` и `popd`; текущая — первая. */
+function moveDirs(program: string, args: string[], dirs: string[], root: string): string[] {
+  const [current = root, ...saved] = dirs;
+  if (program === "cd") return [changeDir(args, current, root), ...saved];
+  if ((program !== "pushd" && program !== "popd") || args.includes("-n")) return dirs;
+  // `+N` и `-N` крутят стек — папку не вычисляем.
+  if (args.some((arg) => /^[+-]\d+$/.test(arg))) return [root, ...saved];
+  if (program === "popd") return saved.length ? saved : [root];
+  if (positional(args).length) return [changeDir(args, current, root), ...dirs];
+  const [other = root, ...rest] = saved;
+  return [other, current, ...rest];
+}
+
 /** Текст, который уходит оболочке на выполнение: `-c`, heredoc, here-string или `echo … |`. */
 function shellInput(args: string[], heredocs: string[], piped: Command | undefined): string[] {
   const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
@@ -516,24 +542,27 @@ function shellInput(args: string[], heredocs: string[], piped: Command | undefin
 
 function classifyScript(script: string, ctx: WatchContext, start: string): Category | null {
   const found: (Category | null)[] = [];
-  let dir = start;
-  let list = start; // папка в начале списка `a && b`: в неё вернёт `&`
-  const subshells: [string, string][] = [];
-  const groups: [string, string][] = [];
+  let dirs = [start];
+  let list = dirs; // папки в начале списка `a && b`: в них вернёт `&`
+  const subshells: [string[], string[]][] = [];
+  const compounds: { dirs: string[]; list: string[]; isolated: boolean }[] = [];
   let previous: Command | undefined;
   for (const command of parse(script)) {
     const { words, redirects, heredocs, substitutions, open, close, op } = command;
-    for (let i = 0; i < open; i++) subshells.push([dir, list]);
-    if (open) list = dir;
+    for (let i = 0; i < open; i++) subshells.push([dirs, list]);
+    if (open) list = dirs;
     const piped = previous?.op === "|" ? previous : undefined;
-    const [program, args] = unwrap(words);
+    const named = words[0] === "function"; // `function f { … }`
+    const code = named ? words.slice(2) : words;
+    const [program, args] = unwrap(code);
+    const dir = dirs[0] ?? ctx.cwd;
     for (const inner of substitutions) found.push(classifyScript(inner, ctx, dir));
     if ([...words, ...redirects].some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
     if (hitsAbove(program, args, dir)) found.push("irreversible");
     const targets = removed(program, args, dir);
     if (targets.some((target) => hitsTracked(target, ctx))) found.push("delete");
     if (program === "find" && findRemoves(args, dir, ctx)) found.push("delete");
-    found.push(inspect(words));
+    found.push(inspect(code));
 
     if (/^(ba|z|da)?sh$/.test(program)) {
       for (const inner of shellInput(args, heredocs, piped)) found.push(classifyScript(inner, ctx, dir));
@@ -541,16 +570,19 @@ function classifyScript(script: string, ctx: WatchContext, start: string): Categ
     else if (/^(python[\d.]*|node|ruby|perl)$/.test(program) &&
         heredocs.some((body) => PROTECTED.some((pattern) => pattern.test(body)))) found.push("irreversible");
 
-    // Группа `{ … }` и часть конвейера в фоне или в конвейере папку наружу не меняют.
-    if (words[0] === "{") groups.push([dir, list]);
-    if (program === "cd" && op !== "|" && !piped) dir = changeDir(args, dir, ctx.cwd);
-    if (words[0] === "}") {
-      const before = groups.pop();
-      if (before && (op === "|" || op === "&")) [dir, list] = before;
+    // Составная команда в конвейере, фоне и тело функции папку наружу не меняют.
+    for (const word of code) {
+      if (OPENERS.has(word)) {
+        compounds.push({ dirs, list, isolated: !!piped || named || command.definition });
+      } else if (CLOSERS.has(word)) {
+        const before = compounds.pop();
+        if (before && (before.isolated || op === "|" || op === "&")) ({ dirs, list } = before);
+      } else if (!KEYWORDS.has(word)) break;
     }
-    if (op === "&") dir = list;
-    for (let i = 0; i < close; i++) [dir, list] = subshells.pop() ?? [dir, list];
-    if (op === ";" || op === "&") list = dir;
+    if (op !== "|" && !piped) dirs = moveDirs(program, args, dirs, ctx.cwd);
+    if (op === "&") dirs = list;
+    for (let i = 0; i < close; i++) [dirs, list] = subshells.pop() ?? [dirs, list];
+    if (op === ";" || op === "&") list = dirs;
     previous = command;
   }
   return strictest(found);

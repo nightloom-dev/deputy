@@ -110,6 +110,31 @@ describe("папка после cd видна только в своей обл�
   ]);
 });
 
+describe("тело функции, конвейер, pushd, $(pwd) и unlink (AC-15, AC-16)", () => {
+  expect("cd в теле функции не выходит наружу", "delete", [
+    "f() { cd /tmp; }; rm README.md", "f () {\n cd /tmp\n}\nrm README.md", "function f { cd /tmp; }; rm README.md",
+    "function f() { cd /tmp; }; rm README.md", "function f { rm README.md; }; f",
+  ]);
+  expect("cd в составной команде конвейера или фона не выходит наружу", "delete", [
+    "ls | while read x; do cd /tmp; done; rm README.md", "while read x; do cd /tmp; done | cat; rm README.md",
+    "ls | { cd /tmp; ls; }; rm README.md", "ls | if true; then cd /tmp; fi; rm README.md",
+    "for x in a; do cd /tmp; done & rm README.md",
+  ]);
+  expect("без конвейера cd из составной команды действует дальше", null, [
+    "while read x; do cd /tmp; done; rm README.md", "if true; then cd /tmp; fi; rm README.md",
+    "x=(); { cd /tmp; }; rm README.md", "f() { cd /tmp && rm README.md; }",
+  ]);
+  expect("pushd, popd, $(pwd) и unlink", "delete", [
+    'rm "$(pwd)/README.md"', "rm `pwd`/README.md", "pushd src && rm app.ts", "pushd /tmp; popd; rm README.md",
+    "pushd /tmp; pushd; rm README.md", "(pushd /tmp); rm README.md", "pushd -n /tmp; rm README.md",
+    "popd; rm README.md", "unlink README.md", "cd src && unlink app.ts",
+  ]);
+  expect("те же формы вне файлов под git", null, [
+    "pushd /tmp && rm README.md", "pushd /tmp; pushd src; popd; rm README.md", 'cd /tmp && rm "$(pwd)/README.md"',
+    "unlink notes.txt",
+  ]);
+});
+
 describe("флаги со значением и остальные формы (AC-15)", () => {
   expect("irreversible: флаг перед подкомандой", "irreversible", [
     "fly -a app deploy", "fly --app x deploy", "fly -c fly.toml deploy", "docker --context x push i",
