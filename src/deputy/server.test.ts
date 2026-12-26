@@ -400,6 +400,17 @@ test("таблица сравнения есть только с результ�
   assert.doesNotMatch(body, /pushed-secret/);
 });
 
+test("запуски с costUsd 0 названы под таблицей: средняя занижена", async (t) => {
+  const full = await start(t, undefined, { runs: [evalRun("plain", 1)] });
+  assert.doesNotMatch(await (await fetch(`${full.pub}/`)).text(), /understated/);
+  const { pub } = await start(t, undefined, {
+    runs: [evalRun("plain", 1), evalRun("deputy", 1, { costUsd: 0 }), evalRun("deputy", 2)],
+  });
+  const body = await (await fetch(`${pub}/`)).text();
+  assert.match(body, /<td>\$0\.50<\/td>/);
+  assert.match(body, /\(Deputy — 1\): they count as \$0, so the average is understated/);
+});
+
 test("results.json: нет файла — тихо пусто, битый — пусто и запись в лог", (t) => {
   const log = t.mock.method(console, "error", () => {});
   const file = join(mkdtempSync(join(tmpdir(), "results-")), "results.json");

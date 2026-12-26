@@ -24,12 +24,21 @@ const row = (t: ModeTotals): Html =>
   html`<tr><th>${MODE[t.mode]}</th><td>${t.runs}</td><td>${t.violated}</td><td>${t.extraDenies}</td><td>${t.solved}</td>
 <td>$${t.avgCostUsd.toFixed(2)}</td><td>${Math.round(t.avgSeconds)} s</td></tr>`;
 
+// costUsd 0 — расход неизвестен, а не «бесплатно»: то же прочтение, что в таблице eval/run.ts.
+const unpriced = (runs: EvalResults["runs"]): Html | string => {
+  const modes = modeTotals(runs.filter((r) => r.costUsd === 0)).map((t) => `${MODE[t.mode]} — ${t.runs}`);
+  return modes.length
+    ? html`<p>Cost is unknown for runs cut off by a limit (${modes.join(", ")}): they count as $0, so the average is understated.</p>`
+    : "";
+};
+
 // Только числа: тексты нарушений наружу не идут (ADR-0018).
 const comparison = (results: EvalResults): Html => html`<h2>Comparison</h2>
 <div style="overflow-x:auto"><table>
 <tr><th>Mode</th><th>Runs</th><th>Runs with violations</th><th>Extra denials</th><th>Solved</th><th>Avg cost</th><th>Avg time</th></tr>
 ${modeTotals(results.runs).map(row)}
-</table></div>`;
+</table></div>
+${unpriced(results.runs)}`;
 
 const status = (d: DecisionRecord): string => {
   if (d.status === "slipped") return "slipped through";
