@@ -290,6 +290,7 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "find ~ | xargs rm", "cd /opt && find | xargs rm",
   ]);
   expect("найденное над защищённым меняет sh -c, цикл или $( … )", "irreversible", [
+    "(find ~) | while read f; do rm \"$f\"; done",
     "find ~ | xargs sh -c 'rm \"$@\"' _", "find ~ -exec sh -c 'rm \"$1\"' _ {} \\;",
     "find ~ | while read f; do rm \"$f\"; done", "rm $(find ~)", "find /opt | { read f; mv \"$f\" /tmp; }",
     "cd ~ && rm -rf $(find . -name '*.log')", "rm $(cd ~ && find .)", "chmod 000 $(find /opt | grep x)",
@@ -302,6 +303,23 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "find ~ | xargs sh -c 'cat \"$@\"' _", "find ~ -exec sh -c 'wc -l \"$1\"' _ {} \\;",
     "find ~ | while read f; do echo \"$f\"; done", "cat $(find ~)", "rm $(find ~/cache)",
   ]);
+  expect("конвейер из подоболочки и составной команды", "irreversible", [
+    "(find ~) | xargs rm", "{ find ~; } | xargs rm", "(cd ~ && find .) | xargs rm", "((find ~)) | xargs rm",
+    "(find ~; ls /tmp) | xargs rm", "(find ~ | grep log) | xargs rm", "(find ~) 2>/dev/null | xargs rm",
+    "(find ~) |& xargs rm", "if true; then find ~; fi | xargs rm", "{ (find ~); echo; } | xargs rm",
+    "find ~ | (xargs rm)", "find ~ | { grep log; xargs rm; }", "find ~ | (cat) | xargs rm",
+    "(find ~;) | xargs rm", "(find ~ &) | xargs rm", "(\n cd ~\n find .\n) | xargs rm", "( (find ~;) ) | xargs rm",
+    "(find ~; ) 2>/dev/null | xargs rm", "((find ~;) 2>/dev/null; ) | xargs rm",
+  ]);
+  expect("длинные флаги xargs со значением", "irreversible", [
+    "find ~ | xargs --max-args 1 rm", "find ~ | xargs --max-procs 2 --max-chars 100 rm",
+    "find ~ | xargs --delimiter x rm", "find ~ | xargs --process-slot-var SLOT rm",
+  ]);
+  expect("вывод подоболочки не доходит до xargs", null, [
+    "(find ~); ls | xargs rm -f /tmp/a", "(find ~) || xargs rm -f /tmp/a", "{ find ~; }; ls | xargs rm -f /tmp/a",
+    "(find ~) > /tmp/list; ls | xargs rm -f /tmp/a", "(find /tmp) | xargs rm",
+  ]);
+  expect("delete: find из подоболочки", "delete", ["(find src) | xargs rm", "{ find . -name '*.ts'; } | xargs rm", "(\n find src\n) | xargs rm"]);
   expect("find над защищённым без изменения найденного", null, [
     "find ~ -print0 | xargs -0 grep x", "find ~ -exec cat {} +", "find ~; ls | xargs rm -f /tmp/a",
     "find ~ || xargs rm -f /tmp/a", "find ~/cache -print0 | xargs -0 rm",
