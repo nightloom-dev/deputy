@@ -577,6 +577,10 @@ test("различает порт и пароль перед ' в адресе, 
       `'postgres://u:7'${sign}x@db:5432/app'`,
       "'postgres://u:[секрет]@db:5432/app'",
     ]),
+    ["'postgres://u:$abc'.x@db'", "'postgres://u:[секрет]@db'"],
+    ["'postgres://u:$Pa'=ss@db:5432/app'", "'postgres://u:[секрет]@db:5432/app'"],
+    ["'postgres://u:${a}'&x@db'", "'postgres://u:[секрет]@db'"],
+    ["'postgres://u:$abc'+x@db'", "'postgres://u:[секрет]@db'"],
   ];
   for (const [text, expected] of cut) assert.equal(redact(text), expected, text);
 });
