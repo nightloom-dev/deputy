@@ -486,3 +486,54 @@ test('обрезанное значение с экранированной ка
   assert.equal(redact('{\\"token\\":\\" abc1\\\\\\"def2'), '{\\"token\\":\\"[секрет]');
   assert.equal(redact('password="abc1\\"\nx'), 'password="[секрет]"\nx');
 });
+
+test("вырезает пароль с ' внутри и из URL с экранированными слэшами", () => {
+  const cases: [string, string][] = [
+    ["postgres://u:pa'ss@db", 'postgres://u:[секрет]@db'],
+    ['"postgres://u:pa\'ss@db"', '"postgres://u:[секрет]@db"'],
+    ["psql 'postgres://u:pa'ss@db'", "psql 'postgres://u:[секрет]@db'"],
+    ["postgres://u:pa',ss@db", 'postgres://u:[секрет]@db'],
+    ['https:\\/\\/u:hunter2@h', 'https:\\/\\/u:[секрет]@h'],
+    ['{"url":"https:\\/\\/u:hunter2@h.io\\/x"}', '{"url":"https:\\/\\/u:[секрет]@h.io\\/x"}'],
+    ['https:\\\\/\\\\/u:hunter2@h', 'https:\\\\/\\\\/u:[секрет]@h'],
+  ];
+  for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
+});
+
+test('не принимает за пароль соседние строки в одинарных кавычках и путь с @', () => {
+  const samples = [
+    "urls = ['http://localhost:3000','@scope']",
+    "url = 'http://host:'+port+'@'",
+    'https:\\/\\/example.com:8080\\/users\\/a@b',
+    'https:\\/\\/u:${TOKEN}@h',
+  ];
+  for (const text of samples) assert.equal(redact(text), text);
+});
+
+test('вырезает Bearer из заголовка, записанного парой name и value', () => {
+  const pair = { name: 'Authorization', value: 'Bearer abc123' };
+  const clean = { ...pair, value: 'Bearer [секрет]' };
+  const shapes = [
+    (v: object) => JSON.stringify(v),
+    (v: object) => JSON.stringify(v, null, 2),
+    (v: object) => JSON.stringify(JSON.stringify(v)),
+    (v: object) => JSON.stringify(JSON.stringify(v, null, 2)),
+    (v: object) => JSON.stringify(JSON.stringify(JSON.stringify(v))),
+  ];
+  for (const shape of shapes) assert.equal(redact(shape(pair)), shape(clean));
+  assert.equal(
+    redact("{ key: 'Authorization', value: 'Bearer abc123' }"),
+    "{ key: 'Authorization', value: 'Bearer [секрет]' }",
+  );
+  const ref = '{"name":"Authorization","value":"Bearer ${TOKEN}"}';
+  assert.equal(redact(ref), ref);
+});
+
+test('много заголовков и адресов подряд не подвешивают', () => {
+  const started = performance.now();
+  for (const unit of ['authorization"', 'authorization",\\n', "'a://b:'", "a://b:'", ':\\/\\/', '\\']) {
+    redact(unit.repeat(100_000 / unit.length));
+    redact(`authorization"${unit.repeat(100_000 / unit.length)}`);
+  }
+  assert.ok(performance.now() - started < 2000);
+});
