@@ -14,6 +14,9 @@
 
 Начать ночь; продолжить незавершённое при старте; переделать решение. Эти функции зовёт `web`.
 
+Для точки входа (`src/deputy/server.ts`): `makeKeepAwake()` из `night.ts` — настоящий keep-awake, его передают в
+`makeNight` аргументом `keepAwake`.
+
 ## Зависит от
 
 `src/contract.ts`; `decide`, `sprites`, `db`, HTTP-клиент runner, keep-awake и часы — аргументами.
