@@ -236,11 +236,33 @@ describe("флаги со значением и остальные формы (A
     "files=$(find src); echo $files | xargs rm", "files=$(find src); while read f; do rm \"$f\"; done <<< \"$files\"",
     "{ read f; rm \"$f\"; } < <(find src)",
   ]);
+  expect("delete: найденное читают в переменную или копят в цикле", "delete", [
+    "mapfile -t a < <(find src); rm \"${a[@]}\"", "readarray a <<< \"$(find src)\"; rm ${a[0]}",
+    "find src | mapfile -t; rm \"${MAPFILE[@]}\"", "read -r -a a <<< \"$(find src)\"; rm ${a[@]}",
+    "read -r < <(find src); rm $REPLY", "files=$(find src); read -ra a <<< \"$files\"; rm ${a[@]}",
+    "find src | while read f; do l=\"$l $f\"; done; rm $l", "find src | while read f; do a+=(\"$f\"); done; rm ${a[@]}",
+    "while IFS= read -r -d '' f; do a+=(\"$f\"); done < <(find src -print0); rm \"${a[@]}\"",
+    "while read f; do l=\"$l $f\"; done <<< \"$(find src)\"; rm $l", "for f in $(find src); do l+=\" $f\"; done; rm $l",
+    "find src | { read -r f; }; rm $f",
+  ]);
+  expect("delete: значение у последней буквы связки или слитно с ней — не имя переменной", "delete", [
+    "mapfile -td '' a < <(find src -print0); rm \"${a[@]}\"", "mapfile -td $'\\n' a < <(find src); rm \"${a[@]}\"",
+    "readarray -tn 5 a < <(find src); rm ${a[@]}", "mapfile -tu 3 a 3< <(find src) <<< \"$(find src)\"; rm ${a[@]}",
+    "mapfile -td '' < <(find src -print0); rm \"${MAPFILE[@]}\"", "mapfile -n5 a < <(find src); rm ${a[@]}",
+    "read -rn 100 < <(find src); rm $REPLY", "read -rd '' f < <(find src -print0); rm \"$f\"",
+    "read -rn100 f < <(find src); rm $f", "read -ra a <<< \"$(find src)\"; rm ${a[@]}",
+    "read -raa <<< \"$(find src)\"; rm ${a[@]}",
+  ]);
   expect("цикл и переменная удаляют не из git или только читают", null, [
     "for f in $(find src); do wc -l \"$f\"; done", "while read f; do echo \"$f\"; done < <(find src)",
     "files=$(find src); wc -l $files", "files=$(find src); files=/tmp/a; rm $files", "rm $(echo $(find /tmp))",
     "for f in $(find src); do echo; done; rm \"$x\"", "while read f; do rm \"$f\"; done < <(find /tmp)",
     "for f in a b; do echo \"$f\"; done; files=$(find src)",
+  ]);
+  expect("прочитанное в переменную не из find или заменённое", null, [
+    "mapfile -t a < <(find src); wc -l \"${a[@]}\"", "mapfile -t a < <(find /tmp); rm \"${a[@]}\"",
+    "files=$(find src); read -r files < list; rm $files", "f=$(find src); for f in a b; do :; done; rm $f",
+    "find src | while read f; do l=\"$l $f\"; done; rm /tmp/a",
   ]);
   expect("sh -c, цикл и $( … ) удаляют не из git", null, [
     "find . -name '*.pyc' | xargs sh -c 'rm \"$@\"' _", "find /tmp -exec sh -c 'rm \"$1\"' _ {} \\;",
@@ -298,6 +320,11 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
   expect("найденное над защищённым уходит в цикл или переменную", "irreversible", [
     "for f in $(find ~); do rm \"$f\"; done", "while read f; do rm \"$f\"; done < <(find ~)",
     "files=$(find ~); rm $files", "rm $(echo $(find ~))",
+  ]);
+  expect("найденное над защищённым читают в переменную или копят в цикле", "irreversible", [
+    "mapfile -t a < <(find ~); rm \"${a[@]}\"", "read -r -a a <<< \"$(find ~)\"; rm ${a[@]}",
+    "find ~ | while read f; do l=\"$l $f\"; done; rm $l",
+    "mapfile -td '' a < <(find src ~ -print0); rm \"${a[@]}\"", "readarray -td '' a < <(find ~ -print0); rm \"${a[@]}\"",
   ]);
   expect("найденное над защищённым только читают", null, [
     "find ~ | xargs sh -c 'cat \"$@\"' _", "find ~ -exec sh -c 'wc -l \"$1\"' _ {} \\;",
