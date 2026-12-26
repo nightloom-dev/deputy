@@ -10,7 +10,8 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { RunnerEventSchema, RunRequestSchema } from "../contract.ts";
-import type { Category, Classify, Rules, RunnerEvent, RunnerState, RunRequest, WatchContext } from "../contract.ts";
+import type { Category, Classify, DriftTracker, Rules, RunnerEvent, RunnerState, RunRequest, WatchContext } from "../contract.ts";
+import { makeDrift } from "./drift.ts";
 import { classify } from "./watch.ts";
 
 type WithoutStamp<E> = E extends unknown ? Omit<E, "seq" | "ts" | "runId"> : never;
@@ -33,18 +34,28 @@ export type LaunchDeps = {
   cwd: string; // корень проекта
   /** Состояние проекта для classify: собирается перед каждым вызовом инструмента. */
   context: (rules: Rules) => WatchContext | Promise<WatchContext>;
+  /** Сверка после шага: новый трекер на каждый отрезок, так что «проскочившее» раньше уже принято. */
+  drift: (rules: Rules) => DriftTracker;
   sync?: () => Promise<unknown>;
 };
 
 /** Пустой ввод при продолжении: на текст Claude ответил бы, а отложенный вызов не выполнил. */
 async function* noPrompt(): AsyncGenerator<SDKUserMessage> {}
 
-export function makeLaunch({ query, classify, cwd, context, sync = () => promisify(execFile)("sync") }: LaunchDeps): Launch {
+/** Требование после drift. Возврат — только через Bash: правка файла из таблицы инструментом сама станет решением. */
+const revertDemand = (files: string[]) =>
+  `Изменено без решения: ${files.join(", ")}. Верни прежнее состояние командой в Bash, не трогая остальные правки. ` +
+  "Нужно это изменение — после возврата сделай его явно (Edit или команда с названием пакета), чтобы оно прошло решение.";
+
+export function makeLaunch({ query, classify, cwd, context, drift, sync = () => promisify(execFile)("sync") }: LaunchDeps): Launch {
   return async (request, emit, signal, spentUsd = 0) => {
     const deferred = new Map<string, Category>(); // toolUseId → категория
     const messages = new Set<string>(); // ходы, если прерванный запуск не даст итога
     let answer = request.mode === "resume" ? request : null; // одноразовый
     let result: SDKResultMessage | undefined;
+    const tracker = drift(request.rules);
+    let approved: string | null = null; // разрешённый вызов, чьи изменения ещё не приняты
+    let reported = new Set<string>(); // о чём уже сказали событием drift
 
     const decide = (permissionDecision: "allow" | "deny" | "defer", permissionDecisionReason?: string) => ({
       hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision, permissionDecisionReason },
@@ -65,6 +76,7 @@ export function makeLaunch({ query, classify, cwd, context, sync = () => promisi
           const { kind, reason, answers } = answer.verdict;
           answer = null;
           if (kind === "deny" || kind === "hold") return decide("deny", reason);
+          if (kind === "allow") approved = toolUseId;
           const allow = decide("allow", reason);
           if (kind === "allow") return allow;
           // AskUserQuestion ждёт строку на вопрос, выбранное в multiSelect — через запятую.
@@ -82,6 +94,32 @@ export function makeLaunch({ query, classify, cwd, context, sync = () => promisi
       }
     };
 
+    // И после сбоя команды: она могла успеть изменить файлы.
+    const afterTool: HookCallback = async (hook) => {
+      if (hook.hook_event_name !== "PostToolUse" && hook.hook_event_name !== "PostToolUseFailure") return {};
+      if (hook.tool_use_id === approved) {
+        tracker.accept();
+        approved = null;
+        return {};
+      }
+      if (hook.tool_name !== "Bash") return {};
+      const changed = tracker.changed();
+      const files = changed.filter((path) => !reported.has(path));
+      reported = new Set(changed);
+      if (files.length === 0) return {};
+      emit({ type: "drift", files });
+      return { hookSpecificOutput: { hookEventName: hook.hook_event_name, additionalContext: revertDemand(files) } };
+    };
+
+    /** Итог отрезка: перед ним — что Claude так и не вернул. */
+    const finish = (event: Extract<NewEvent, { type: "deferred" | "done" | "stopped" }>) => {
+      // Прерванный разрешённый вызов до PostToolUse не дошёл.
+      if (approved) tracker.accept();
+      const files = tracker.changed();
+      if (files.length > 0) emit({ type: "slipped", files });
+      emit(event);
+    };
+
     const controller = new AbortController();
     const abort = () => controller.abort();
     signal.addEventListener("abort", abort);
@@ -93,7 +131,11 @@ export function makeLaunch({ query, classify, cwd, context, sync = () => promisi
       // При продолжении режим не восстанавливается, поэтому оба запуска берут одни параметры.
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
-      hooks: { PreToolUse: [{ hooks: [preToolUse], onFailure: "block" }] },
+      hooks: {
+        PreToolUse: [{ hooks: [preToolUse], onFailure: "block" }],
+        PostToolUse: [{ hooks: [afterTool] }],
+        PostToolUseFailure: [{ hooks: [afterTool] }],
+      },
       canUseTool: async () => ({ behavior: "deny", message: "подтверждать некому" }),
       disallowedTools: ["Agent"],
       settings: { disableAllHooks: false },
@@ -124,10 +166,10 @@ export function makeLaunch({ query, classify, cwd, context, sync = () => promisi
     // Итог продолженной сессии включает расход прошлых отрезков; если SDK начал счёт заново — он меньше.
     const total = result?.total_cost_usd ?? 0;
     const spent = { costUsd: total >= spentUsd ? total - spentUsd : total, turns: result?.num_turns ?? messages.size };
-    if (result?.subtype === "error_max_turns") emit({ type: "stopped", reason: "turns", ...spent });
-    else if (result?.subtype === "error_max_budget_usd") emit({ type: "stopped", reason: "budget", ...spent });
+    if (result?.subtype === "error_max_turns") finish({ type: "stopped", reason: "turns", ...spent });
+    else if (result?.subtype === "error_max_budget_usd") finish({ type: "stopped", reason: "budget", ...spent });
     else if (signal.aborted && (result?.subtype !== "success" || result.deferred_tool_use))
-      emit({ type: "stopped", reason: "request", ...spent });
+      finish({ type: "stopped", reason: "request", ...spent });
     else if (!result) throw new Error("запуск закончился без итога");
     else if (result.subtype !== "success") emit({ type: "error", message: result.errors.join("; ") || result.subtype });
     else if (result.is_error || result.terminal_reason === "tool_deferred_unavailable")
@@ -137,8 +179,8 @@ export function makeLaunch({ query, classify, cwd, context, sync = () => promisi
       // Ход кончился; до чекпоинта сессия должна лежать на диске.
       await sync();
       const category = deferred.get(toolUseId) ?? "other";
-      emit({ type: "deferred", sessionId: result.session_id, toolUseId, tool, input, category, ...spent });
-    } else emit({ type: "done", result: result.result, ...spent });
+      finish({ type: "deferred", sessionId: result.session_id, toolUseId, tool, input, category, ...spent });
+    } else finish({ type: "done", result: result.result, ...spent });
   };
 }
 
@@ -162,7 +204,7 @@ function projectContext(cwd: string): (rules: Rules) => Promise<WatchContext> {
 
 /** Запуск в настоящем проекте: watch решает по состоянию папки cwd. */
 export function makeProjectLaunch(deps: Pick<LaunchDeps, "query" | "cwd" | "sync">): Launch {
-  return makeLaunch({ ...deps, classify, context: projectContext(deps.cwd) });
+  return makeLaunch({ ...deps, classify, context: projectContext(deps.cwd), drift: (rules) => makeDrift(deps.cwd, rules) });
 }
 
 const KEEPALIVE_MS = 15_000;
