@@ -940,6 +940,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     // `{` функции может стоять на следующей строке после `function f`.
     const body = named || command.definition || command.coproc || (previous?.words[0] === "function" && previous.words.length === 2);
     let grouped = open > 0; // команда открывает `( … )` или составную: сама она не звено конвейера
+    let outer = open === 0; // тело изолирует только внешняя составная: `cd` во вложенной действует до конца тела
     for (const word of keywords(code)) {
       if (OPENERS.has(word)) {
         grouped = true;
@@ -949,7 +950,8 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
           found.push(classifyScript(inner, ctx, dir, feeds, new Map(variables)));
         }
         feeds.push(...referenced([...(closer?.redirects ?? []), ...(closer?.heredocs ?? [])], variables));
-        compounds.push({ dirs, list, isolated: !!piped || body, feeds });
+        compounds.push({ dirs, list, isolated: outer && (!!piped || body), feeds });
+        outer = false;
         groups.push({ input, output: [] });
       } else if (CLOSERS.has(word)) {
         closeGroup();
@@ -969,7 +971,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
       const kept = appends || index !== undefined ? variables.get(name) ?? [] : [];
       variables.set(name, [...new Set([...kept, ...taken])]);
     }
-    if (op !== "|" && !command.coproc && (!piped || grouped)) dirs = moveDirs(program, args, dirs, ctx.cwd);
+    if (op !== "|" && (!command.coproc || grouped) && (!piped || grouped)) dirs = moveDirs(program, args, dirs, ctx.cwd);
     if (op === "&") dirs = list;
     for (let i = 0; i < close; i++) {
       [dirs, list] = subshells.pop() ?? [dirs, list];

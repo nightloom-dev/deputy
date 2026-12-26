@@ -387,6 +387,11 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "time { find ~; } | xargs rm", "coproc N { find ~; } | xargs rm", "time if true; then find ~; fi | xargs rm",
     "time (find ~) | xargs rm", "coproc git push",
   ]);
+  expect("cd внутри составной после coproc действует внутри неё", "irreversible", [
+    "coproc { cd /; rm -rf opt/deputy; }", "coproc N { cd /opt; rm -rf deputy; }",
+    "coproc while cd /opt; do rm -rf deputy; done", "coproc if cd /; then rm -rf opt/deputy; fi",
+    "coproc { { cd /; }; rm -rf opt/deputy; }",
+  ]);
   expect("delete: простая команда после coproc", "delete", [
     "coproc rm src/api/users.ts", "coproc cd /tmp; rm src/api/users.ts", "coproc { cd /tmp; }; rm src/api/users.ts",
     "coproc N { cd /tmp; }; rm src/api/users.ts", "time -p rm src/api/users.ts",
