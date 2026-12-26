@@ -149,6 +149,14 @@ describe("флаги со значением и остальные формы (A
     "npx prisma --schema x migrate dev", "npx -y prisma@5 migrate dev", "npx node-pg-migrate up", "flask db upgrade",
     "node-pg-migrate -m db up", "rake -m db:migrate",
   ]);
+  expect("schema: node-pg-migrate со значением флага перед подкомандой", "schema", [
+    "node-pg-migrate -j sql up", "node-pg-migrate --migration-file-language sql up", "node-pg-migrate -t tbl up",
+    "node-pg-migrate -s public up", "node-pg-migrate -f cfg.json up", "npx node-pg-migrate -j sql create add-users",
+    "node-pg-migrate --check-order false down",
+  ]);
+  expect("исключение: node-pg-migrate без изменяющей команды", null, [
+    "node-pg-migrate -j sql up --dry-run", "node-pg-migrate -f up.json --help", "node-pg-migrate -t updates",
+  ]);
   expect("dependency: другие менеджеры и формы", "dependency", [
     "pnpm -w add zod", "uv add flask", "poetry add flask", "bun add zod", "yarn workspace web add zod",
     "yarn global add zod", "cargo +nightly add serde", "npm --loglevel error install zod",
