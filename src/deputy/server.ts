@@ -3,7 +3,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
 import { CardSchema, type Night } from "../contract.ts";
-import type { Db, Run } from "./db.ts";
+import { CardIdTaken, type Db, type Run } from "./db.ts";
 import { cardsPage } from "./pages/cards.ts";
 import { homePage, publicRunPage } from "./pages/public.ts";
 import { reportPage } from "./pages/report.ts";
@@ -46,7 +46,12 @@ async function importCards(db: Db, req: IncomingMessage): Promise<Reply> {
   }
   const cards = z.array(CardSchema).safeParse(json);
   if (!cards.success) return text(400, z.prettifyError(cards.error));
-  return { status: 200, type: "application/json", body: JSON.stringify({ added: db.addCards(cards.data) }) };
+  try {
+    return { status: 200, type: "application/json", body: JSON.stringify({ added: db.addCards(cards.data) }) };
+  } catch (error) {
+    if (error instanceof CardIdTaken) return text(409, error.message);
+    throw error;
+  }
 }
 
 const report = (db: Db, run: Run | undefined): Reply =>

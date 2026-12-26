@@ -130,6 +130,13 @@ const toFlag = (value: boolean | undefined) => (value === undefined ? null : Num
 
 export type Db = ReturnType<typeof openDb>;
 
+/** id уже занят карточкой с другим source. */
+export class CardIdTaken extends Error {
+  constructor(id: string) {
+    super(`id карточки занят: ${id}`);
+  }
+}
+
 /** path — файл базы или ":memory:". */
 export function openDb(path: string, now: () => Date = () => new Date()) {
   const sql = new DatabaseSync(path);
@@ -171,6 +178,7 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
         let added = 0;
         for (const c of cards) {
           if (sql.prepare("SELECT 1 FROM cards WHERE source = ?").get(c.source)) continue;
+          if (sql.prepare("SELECT 1 FROM cards WHERE id = ?").get(c.id)) throw new CardIdTaken(c.id);
           run(
             `INSERT INTO cards (id, question, options, recommended, chosen, rejected, why, category,
               project_type, source, date, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
