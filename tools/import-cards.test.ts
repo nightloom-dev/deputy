@@ -204,3 +204,19 @@ test("toCard получает фрагменты без секретов; null �
   for (const secret of [key, mail, "/home/petya"]) assert.ok(!passed.includes(secret), secret);
   assert.equal(seen[0]!.why, "ключ [секрет] не свети");
 });
+
+test("вставки IDE — не слова владельца: вырезаются из why, одна вставка — не сообщение", async () => {
+  const opened = "<ide_opened_file>The user opened /w/shop/a.ts in the IDE.</ide_opened_file>";
+  const selection = "<ide_selection>The user selected lines 1 to 2:\nconst a = 1;\nconst b = 2;\n</ide_selection>";
+  const { fragments, reports } = await run([
+    use("r1", "Bash", { command: "npm i redis" }),
+    refusal("r1"),
+    say(opened),
+    entry("user", [{ type: "text", text: selection }, { type: "text", text: "не надо, лишнее" }, { type: "text", text: opened }]),
+    use("r2", "Bash", { command: "npm i kafka" }),
+    refusal("r2"),
+    say(`${selection}\n${opened}`),
+  ]);
+  assert.deepEqual(fragments.map((f) => f.why), ["не надо, лишнее"]);
+  assert.deepEqual(reports[0]!.skipped, { "отказ без сообщения владельца": 1 });
+});

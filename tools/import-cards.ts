@@ -114,6 +114,9 @@ const SAID = /the user said:\n([\s\S]*?)(?:\n\nNote: The user's next message|$)/
 // Служебные записи от имени пользователя — не слова владельца.
 const SERVICE = /^(?:\[Request interrupted|<(?:command-|local-command-|bash-|task-notification))/;
 
+// Напоминания и вставки IDE (открытый файл, выделенное) харнесс дописывает в сообщение владельца.
+const INSERTED = /<(system-reminder|ide_[a-z_]+)>[\s\S]*?<\/\1>/g;
+
 const blocksOf = (line: Line): Block[] => (Array.isArray(line.message?.content) ? line.message.content : []);
 
 const textOf = (content: unknown): string =>
@@ -125,7 +128,7 @@ const textOf = (content: unknown): string =>
 function ownerText(line: Line): string {
   if (line.type !== "user" || line.isMeta || line.isCompactSummary) return "";
   if (blocksOf(line).some((b) => b.type === "tool_result")) return "";
-  const text = textOf(line.message?.content).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").trim();
+  const text = textOf(line.message?.content).replace(INSERTED, "").trim();
   return SERVICE.test(text) ? "" : text;
 }
 
