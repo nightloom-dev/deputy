@@ -58,6 +58,8 @@ async function recordNight() {
       events: async function* () {
         yield* events;
       },
+      // после error в записи ночь сверяется с runner: ход идёт, дальше есть непрочитанное
+      state: async () => ({ runId: RUN_ID, sessionId: null, status: "running" as const, lastSeq: events.at(-1)!.seq }),
     }),
     now: () => new Date(),
     newId: () => (ids++ ? `demo-${ids - 1}` : RUN_ID),
