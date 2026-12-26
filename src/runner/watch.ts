@@ -884,10 +884,12 @@ function store(variables: Variables, name: string, place: "scalar" | "element" |
 /** Запоминает `x=$(find …)`, `export x=$y`; другое значение стирает прежнее, но `a=x` — не элементы массива. */
 function assign(words: string[], arrays: Set<string>, substituted: Search[], variables: Variables): void {
   for (const word of words) {
-    const [, name, index, append] = ASSIGNMENT.exec(word) ?? [];
+    const [match = "", name, index, append] = ASSIGNMENT.exec(word) ?? [];
     if (!name) continue;
     const value = [...(word.includes("$()") ? substituted : []), ...referenced([word], variables)];
-    const place = index ? "element" : arrays.has(word) ? "array" : "scalar";
+    // `declare -a a="(…)"` bash читает как массив: такое значение ничего не стирает и переживает `a=x`.
+    const quoted = word.startsWith("(", match.length);
+    const place = arrays.has(word) && !index ? "array" : index || quoted ? "element" : "scalar";
     store(variables, name, place, !!append, value);
   }
 }
