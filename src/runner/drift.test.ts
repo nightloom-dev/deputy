@@ -82,6 +82,16 @@ test("AC-20: коммит самого Claude ничего не прячет", (
   assert.deepEqual(drift.changed(), ["migrations/002.sql", "src/app.ts"]);
 });
 
+test("AC-20: новый файл вне таблицы в git — не изменение, его удаление потом — изменение", (t) => {
+  const { sh, drift } = repo(t);
+  sh("echo new > src/new.ts && git add -A");
+  assert.deepEqual(drift.changed(), []);
+  sh("git commit -qm feature");
+  assert.deepEqual(drift.changed(), []);
+  sh("git rm -q src/new.ts && git commit -qm cleanup");
+  assert.deepEqual(drift.changed(), ["src/new.ts"]);
+});
+
 test("AC-20: accept() без путей принимает соседнее решение, но не найденное", (t) => {
   const { sh, drift } = repo(t);
   sh("sed -i 's/int/bigint/' migrations/001.sql");

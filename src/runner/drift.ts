@@ -102,7 +102,10 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
 
   return {
     changed: () => {
-      const paths = known().filter(differs).sort();
+      const all = known();
+      // Вне таблицы появление файла — не изменение, но с этого момента видно его удаление.
+      all.filter((path) => !inTable(path) && !allowed.has(path)).forEach(allow);
+      const paths = all.filter(differs).sort();
       found = new Set(paths);
       return paths;
     },
