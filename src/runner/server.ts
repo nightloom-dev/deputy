@@ -79,10 +79,19 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
           const allow = decide("allow", reason);
           if (kind === "allow") {
             approved = toolUseId;
-            if (!(input as { run_in_background?: boolean }).run_in_background) return allow;
-            // Фоновой команде PostToolUse приходит при запуске: accept() опередил бы её изменения.
+            const { command, run_in_background } = input as { command?: string; run_in_background?: boolean };
+            // `&` в тексте команды: shell вышел бы раньше задания. Лишнее совпадение (`&&`, `2>&1`) безвредно.
+            const detaches = tool === "Bash" && command?.includes("&");
+            if (!run_in_background && !detaches) return allow;
+            // PostToolUse не должен прийти раньше изменений команды, иначе accept() их опередит.
             // Таймаут — предельный: обычный (2 минуты) установке пакетов может не хватить.
-            const foreground = { ...(input as Record<string, unknown>), run_in_background: false, timeout: 600_000 };
+            const foreground = {
+              ...(input as Record<string, unknown>),
+              // trap, а не `wait` в конце: код выхода и cd остаются, `exit` в команде ожидание не пропускает.
+              ...(detaches ? { command: `trap wait EXIT\n${command}` } : {}),
+              run_in_background: false,
+              timeout: 600_000,
+            };
             return { hookSpecificOutput: { ...allow.hookSpecificOutput, updatedInput: foreground } };
           }
           // AskUserQuestion ждёт строку на вопрос, выбранное в multiSelect — через запятую.
