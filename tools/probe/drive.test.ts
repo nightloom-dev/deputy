@@ -105,6 +105,12 @@ test("stopped и error — код выхода 1", async (t) => {
   }
 });
 
+test("событие не по схеме — сразу ошибка со строкой, без переподключения", async (t) => {
+  const fake = await runner(t, [[{ type: "deferred" }]]);
+  await assert.rejects(drive("задача", fake.deps), /не по контракту: .*"type":"deferred"/);
+  assert.deepEqual(fake.afters, [0]);
+});
+
 test("POST /run не 202 — ошибка со статусом", async (t) => {
   const fake = await runner(t, [], { status: 409 });
   await assert.rejects(drive("задача", fake.deps), /409/);

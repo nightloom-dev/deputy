@@ -16,7 +16,18 @@ function stub(tool: string, input: unknown): Verdict {
 
 type Deps = { url: string; runId: string; print: (line: string) => void; retryMs: number };
 
-/** События после 0; обрыв — переподключение с последнего номера. */
+/** Целая строка не по контракту: повтор вернёт ту же строку. */
+class BadLine extends Error {}
+
+function parse(line: string): RunnerEvent {
+  try {
+    return RunnerEventSchema.parse(JSON.parse(line));
+  } catch (error) {
+    throw new BadLine(`Событие не по контракту: ${line}\n${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** События после 0; сбой сети или обрыв потока — переподключение с последнего номера. */
 async function* follow({ url, retryMs }: Deps): AsyncGenerator<{ line: string; event: RunnerEvent }> {
   let after = 0;
   for (let failures = 0; failures <= RETRIES; failures++) {
@@ -30,13 +41,13 @@ async function* follow({ url, retryMs }: Deps): AsyncGenerator<{ line: string; e
         for (const line of lines) {
           failures = 0;
           if (!line) continue;
-          const event = RunnerEventSchema.parse(JSON.parse(line));
+          const event = parse(line);
           after = event.seq;
           yield { line, event };
         }
       }
     } catch (error) {
-      if (failures === RETRIES) throw error;
+      if (error instanceof BadLine || failures === RETRIES) throw error;
     }
     await new Promise((resolve) => setTimeout(resolve, retryMs));
   }
