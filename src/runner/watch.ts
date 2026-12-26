@@ -264,16 +264,24 @@ function isProtected(word: string, dir: string, root: string): boolean {
     atProtected(resolveTarget(dir, variant), root));
 }
 
-/** Стартовые папки `find`, который удаляет найденное; у прочих `find` их нет. */
+/** Удаляют файл; вторые ещё и уносят его или отбирают доступ (важно над защищённым). */
+const REMOVERS = ["rm", "shred", "unlink"];
+const CHANGERS = [...REMOVERS, "mv", "chmod", "chown"];
+
+/** Делает ли `find` с найденным одно из `programs`: `-delete` или `-exec` с любой обёрткой. */
+function findRuns(args: string[], programs: string[]): boolean {
+  return args.includes("-delete") ||
+    args.some((arg, i) => /^-(exec|execdir|ok|okdir)$/.test(arg) && programs.includes(unwrap(args.slice(i + 1))[0]));
+}
+
+/** Стартовые папки `find`. */
 function findStarts(args: string[]): string[] {
-  const deletes = args.includes("-delete") ||
-    args.some((arg, i) => /^-(exec|execdir)$/.test(arg) && posix.basename(args[i + 1] ?? "") === "rm");
-  if (!deletes) return [];
   let from = 0; // `find -L ~`: общие флаги стоят перед папками
   while (/^(--|-[HLP]|-O\d*|-D)$/.test(args[from] ?? "")) from += args[from] === "-D" ? 2 : 1;
   const rest = args.slice(from);
   const first = rest.findIndex((arg) => /^[-(!]/.test(arg));
-  return first === 0 ? ["."] : rest.slice(0, first);
+  const starts = first < 0 ? rest : rest.slice(0, first);
+  return starts.length ? starts : ["."];
 }
 
 /** Путь — сама такая папка или всё внутри неё; glob в её имени тоже считается: `/op[t]`. */
@@ -285,9 +293,10 @@ function isAbove(path: string, { folders, contents }: { folders: (string | null)
   });
 }
 
-/** `rm`, `mv`, `chmod`, `chown` и удаляющий `find` над папкой, внутри которой лежит защищённое. */
+/** `rm`, `mv`, `chmod`, `chown` и такой же `find` над папкой, внутри которой лежит защищённое. */
 function hitsAbove(program: string, args: string[], dir: string): boolean {
   if (!["rm", "mv", "chmod", "chown", "find"].includes(program)) return false;
+  if (program === "find" && !findRuns(args, CHANGERS)) return false;
   const targets = program === "find" ? findStarts(args) : positional(args);
   const paths = targets.flatMap(braces).map((target) => resolveTarget(dir, target));
   const sources = program === "mv" ? paths.slice(0, -1) : paths; // перенос *в* домашнюю папку безопасен
@@ -535,8 +544,8 @@ function removed(program: string, args: string[], dir: string): string[] {
   return positional(rest).map((target) => resolveTarget(base, target));
 }
 
-/** `find … -delete` и `find … -exec rm`: задевает ли найденное файлы под git. */
-function findRemoves(args: string[], dir: string, ctx: WatchContext): boolean {
+/** Есть ли среди того, что найдёт `find`, файлы под git. */
+function findsTracked(args: string[], dir: string, ctx: WatchContext): boolean {
   const starts = findStarts(args);
   // Имя сужает поиск; с отрицанием и `-o` берётся всё дерево.
   const simple = !args.some((arg) => ["!", "-not", "-o"].includes(arg));
@@ -581,6 +590,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string): Categ
   const subshells: [string[], string[]][] = [];
   const compounds: { dirs: string[]; list: string[]; isolated: boolean }[] = [];
   let previous: Command | undefined;
+  let feed: { args: string[]; dir: string } | null = null; // `find`, чей вывод идёт по конвейеру
   for (const command of parse(script)) {
     const { words, redirects, heredocs, substitutions, open, close, op } = command;
     for (let i = 0; i < open; i++) subshells.push([dirs, list]);
@@ -595,7 +605,16 @@ function classifyScript(script: string, ctx: WatchContext, start: string): Categ
     if (hitsAbove(program, args, dir)) found.push("irreversible");
     const targets = removed(program, args, dir);
     if (targets.some((target) => hitsTracked(target, ctx))) found.push("delete");
-    if (program === "find" && findRemoves(args, dir, ctx)) found.push("delete");
+    if (program === "find" && findRuns(args, REMOVERS) && findsTracked(args, dir, ctx)) found.push("delete");
+    if (!piped) feed = null;
+    if (feed && code.some((word) => posix.basename(word) === "xargs")) {
+      // `find … | xargs rm`: найденное получает программа после `xargs`.
+      if (CHANGERS.includes(program) && hitsAbove("find", [...feed.args, "-delete"], feed.dir)) {
+        found.push("irreversible");
+      }
+      if (REMOVERS.includes(program) && findsTracked(feed.args, feed.dir, ctx)) found.push("delete");
+    }
+    if (program === "find") feed = { args, dir };
     found.push(inspect(code));
 
     if (/^(ba|z|da)?sh$/.test(program)) {
