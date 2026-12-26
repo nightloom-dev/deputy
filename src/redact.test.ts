@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { redact } from './redact.ts';
+
+// Поддельные значения собираются из частей: цельную строку нашёл бы gitleaks.
+const fake = (...parts: string[]) => parts.join('');
+const body = fake('Ab3dEf6hIj', '9kLm2nOp5q', 'Rs8tUv1wXy', '4zAb7cDe0f');
+
+const keys: Record<string, string> = {
+  anthropic: fake('sk-', 'ant-api03-', body, '-_AA'),
+  openai: fake('sk-', body),
+  openaiProject: fake('sk-', 'proj-', body, '_x-', body),
+  githubClassic: fake('gh', 'p_', body),
+  githubServer: fake('gh', 's_', body),
+  githubFine: fake('github_', 'pat_', body, '_', body),
+  awsId: fake('AK', 'IA', 'ABCDEFGHIJ234567'),
+  awsSession: fake('AS', 'IA', 'ABCDEFGHIJ234567'),
+  slackBot: fake('xo', 'xb-', '1234567890-', body),
+  slackApp: fake('xa', 'pp-1-', body),
+  stripeSecret: fake('sk_', 'live_', body),
+  stripeRestricted: fake('rk_', 'test_', body),
+  stripeWebhook: fake('wh', 'sec_', body),
+  flyMacaroon: fake('fm', '2_', body, '+/', body, '='),
+  flyOld: fake('fo', '1_', body),
+  jwt: fake('ey', 'JhbGciOiJIUzI1NiJ9', '.', 'eyJzdWIiOiIxIn0', '.', body),
+};
+
+test('ключи известных форматов и JWT вырезаются из текста, JSON и после \\n', () => {
+  for (const [name, key] of Object.entries(keys)) {
+    for (const text of [key, `ключ ${key}, дальше`, `{"v":"${key}"}`, `a\\n${key}`, `KEY=${key}`]) {
+      const clean = redact(text);
+      assert.ok(!clean.includes(key) && !clean.includes(body) && clean.includes('[секрет]'), `${name}: ${clean}`);
+    }
+  }
+});
+
+test('несколько токенов Fly в одном заголовке', () => {
+  const header = `FlyV1 ${keys.flyMacaroon},${keys.flyOld}`;
+  assert.equal(redact(header), 'FlyV1 [секрет],[секрет]');
+});
+
+test('секрет AWS и вебхук Slack', () => {
+  assert.equal(redact(fake('aws_secret_access_key = ', body)), 'aws_secret_access_key = [секрет]');
+  const hook = redact(fake('https://hooks.slack.com/', 'services/T000/B000/', body));
+  assert.equal(hook, 'https://hooks.slack.com/services/[секрет]');
+});
+
+test('PEM вырезается целиком, и обрезанный тоже', () => {
+  const begin = fake('-----BEGIN RSA ', 'PRIVATE KEY-----');
+  const end = fake('-----END RSA ', 'PRIVATE KEY-----');
+  assert.equal(redact(`до\n${begin}\n${body}\n${end}\nпосле`), 'до\n[секрет]\nпосле');
+  assert.equal(redact(`${begin}\\n${body}\\n${end}`), '[секрет]');
+  assert.equal(redact(`до\n${begin}\n${body}`), 'до\n[секрет]');
+});
+
+test('пары password= и token=', () => {
+  const p = fake('hun', 'ter2!x;y&z');
+  const cases: [string, string][] = [
+    [`password=${p}`, 'password=[секрет]'],
+    [`DB_PASSWORD="${p} с пробелом"`, 'DB_PASSWORD="[секрет]"'],
+    [`PASSWD='${p}'`, "PASSWD='[секрет]'"],
+    [`export GITHUB_TOKEN=abcdef;`, 'export GITHUB_TOKEN=[секрет];'],
+    [`/a?token=abc123&page=2`, '/a?token=[секрет]&page=2'],
+    [`password = hunter2`, 'password = [секрет]'],
+    [`{"password": "${p}"}`, '{"password": "[секрет]"}'],
+    [`{\\"token\\":\\"${p}\\"}`, '{\\"token\\":\\"[секрет]\\"}'],
+    [`curl --token=abc123 url`, 'curl --token=[секрет] url'],
+  ];
+  for (const [text, expected] of cases) assert.equal(redact(text), expected);
+});
+
+test('почта', () => {
+  assert.equal(redact('пиши на ivan.petrov+bd@mail.example.co.uk.'), 'пиши на [почта].');
+  assert.equal(redact('<иван@почта.рф>'), '<[почта]>');
+});
+
+test('домашний путь заменяется на ~', () => {
+  assert.equal(redact('cat /home/ivan/app/a.ts'), 'cat ~/app/a.ts');
+  assert.equal(redact('"/Users/ivan.p/.ssh" и /home/ivan'), '"~/.ssh" и ~');
+  assert.equal(redact('C:\\Users\\ivan\\app'), '~\\app');
+  assert.equal(redact('file:///home/ivan/x'), 'file://~/x');
+});
+
+test('обычный текст и код не меняются', () => {
+  const samples = [
+    'Не надо, лишнее: перепиши без новой зависимости.',
+    'const token = getToken();',
+    'const token = req.headers.authorization;',
+    'token = userToken',
+    'token=await refresh()',
+    'password=$DB_PASSWORD token="${TOKEN}" token=<ваш токен>',
+    'function f(password: string, token?: Token) {}',
+    'if (password === undefined) return;',
+    'max_tokens=1000, maxTokens: 4096, tokenCount = 5',
+    '<input type="password" name="pwd">',
+    'npm i @types/node@26.6.12 && git clone git@github.com:org/repo.git',
+    'src="icon@2x.png"',
+    'https://example.com/home/settings и ./home/x',
+    'task-abcdefghijklmnopqrstuvwxyz0123, risk-assessment, git log sk-1',
+    'commit bc21837f9a1c4e5d6b7a8c9d0e1f2a3b4c5d6e7f',
+  ];
+  for (const text of samples) assert.equal(redact(text), text);
+});
+
+test('повторный вызов ничего не меняет', () => {
+  const once = redact(`password=abc123 token="x y" /home/ivan a@b.io ${keys.jwt}`);
+  assert.equal(redact(once), once);
+});
