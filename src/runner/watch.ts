@@ -727,8 +727,6 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
       searches.push(search);
     }
     for (let i = 0; i < open; i++) groups.push({ input, output: [] });
-    }
-    for (let i = 0; i < open; i++) groups.push({ input, output: [] });
     found.push(inspect(code));
 
     if (SHELL.test(program)) {
