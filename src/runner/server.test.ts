@@ -70,11 +70,11 @@ test("POST /run: 202, при идущем запуске 409, /state показ�
   assert.deepEqual(await state(), { status: "idle", runId: null, sessionId: null, lastSeq: 0 });
   assert.equal(await post("/run", start), 202);
   assert.deepEqual(runs[0]!.request, start);
-  assert.deepEqual(await state(), { status: "running", runId: "r1", sessionId: null, lastSeq: 0 });
+  assert.deepEqual(await state(), { status: "running", runId: "r1", sessionId: null, lastSeq: 1 });
   assert.equal(await post("/run", { ...start, runId: "r2" }), 409);
   assert.equal(runs.length, 1);
   runs[0]!.emit({ type: "started", sessionId: "s1" });
-  assert.deepEqual(await state(), { status: "running", runId: "r1", sessionId: "s1", lastSeq: 1 });
+  assert.deepEqual(await state(), { status: "running", runId: "r1", sessionId: "s1", lastSeq: 2 });
 });
 
 test("тело не по схеме — 400, неизвестный маршрут — 404, кривой after — 400", async (t) => {
@@ -93,20 +93,20 @@ test("/events: пустая строка сразу и каждые 15 секу�
   runs[0]!.emit({ type: "started", sessionId: "s1" });
   runs[0]!.emit({ type: "progress", text: "a" });
 
-  const next = await open(1);
+  const next = await open(2);
   assert.equal(await next(), "");
-  assert.deepEqual(await next(), { seq: 2, ts: "2026-12-26T00:00:00.000Z", runId: "r1", type: "progress", text: "a" });
+  assert.deepEqual(await next(), { seq: 3, ts: "2026-12-26T00:00:00.000Z", runId: "r1", type: "progress", text: "a" });
 
   t.mock.timers.tick(14_999);
   runs[0]!.emit({ type: "progress", text: "b" });
-  assert.equal((await next() as { seq: number }).seq, 3); // до 15 секунд пустой строки нет
+  assert.equal((await next() as { seq: number }).seq, 4); // до 15 секунд пустой строки нет
   t.mock.timers.tick(1);
   assert.equal(await next(), "");
   t.mock.timers.tick(15_000);
   assert.equal(await next(), "");
 
   const lines = readFileSync(file, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { seq: number }).seq);
-  assert.deepEqual(lines, [1, 2, 3]);
+  assert.deepEqual(lines, [1, 2, 3, 4]);
 });
 
 test("/stop: без запуска 409, во время запуска 202 и сигнал, после stopped снова 409", async (t) => {
@@ -116,7 +116,7 @@ test("/stop: без запуска 409, во время запуска 202 и с
   assert.equal(await post("/stop"), 202);
   assert.equal(runs[0]!.signal.aborted, true);
   runs[0]!.emit({ type: "stopped", reason: "request", ...spent });
-  assert.deepEqual(await state(), { status: "stopped", runId: "r1", sessionId: null, lastSeq: 1 });
+  assert.deepEqual(await state(), { status: "stopped", runId: "r1", sessionId: null, lastSeq: 2 });
   assert.equal(await post("/stop"), 409);
 });
 
@@ -124,12 +124,12 @@ test("после deferred resume — 202, старый отрезок больш
   const { post, state, runs } = await serve(t);
   await post("/run", start);
   runs[0]!.emit(deferred);
-  assert.deepEqual(await state(), { status: "deferred", runId: "r1", sessionId: "s1", lastSeq: 1 });
+  assert.deepEqual(await state(), { status: "deferred", runId: "r1", sessionId: "s1", lastSeq: 2 });
   assert.equal(await post("/run", resume), 202); // первый launch ещё не вернулся
   runs[0]!.emit({ type: "progress", text: "поздно" });
   runs[0]!.end();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(await state(), { status: "running", runId: "r1", sessionId: "s1", lastSeq: 1 });
+  assert.deepEqual(await state(), { status: "running", runId: "r1", sessionId: "s1", lastSeq: 3 });
 });
 
 test("запуск упал или кончился без итога — событие error, следующий запуск принят", async (t) => {
@@ -137,9 +137,11 @@ test("запуск упал или кончился без итога — соб
   const next = await open(0);
   await next();
   await post("/run", start);
+  await next();
   runs[0]!.end(new Error("SDK упал"));
   assert.equal((await next() as { message: string }).message, "SDK упал");
   assert.equal(await post("/run", start), 202);
+  await next();
   runs[1]!.end();
   assert.equal((await next() as { message: string }).message, "запуск закончился без итога");
 });
@@ -151,13 +153,13 @@ test("после перезапуска состояние из файла и se
   first.runs[0]!.emit(deferred);
 
   const second = await serve(t, first.file);
-  assert.deepEqual(await second.state(), { status: "deferred", runId: "r1", sessionId: "s1", lastSeq: 2 });
+  assert.deepEqual(await second.state(), { status: "deferred", runId: "r1", sessionId: "s1", lastSeq: 3 });
   assert.equal(await second.post("/run", resume), 202);
   second.runs[0]!.emit({ type: "done", result: "готово", ...spent });
-  const next = await second.open(1);
+  const next = await second.open(3);
   await next();
-  assert.equal((await next() as { seq: number }).seq, 2);
-  assert.equal((await next() as { seq: number }).seq, 3);
+  assert.equal((await next() as { seq: number }).seq, 4);
+  assert.equal((await next() as { seq: number }).seq, 5);
 });
 
 test("перезапуск посреди запуска: оборванная строка пропущена, дописан error", async (t) => {
@@ -168,7 +170,41 @@ test("перезапуск посреди запуска: оборванная �
   appendFileSync(first.file, '{"seq":2,"ty');
 
   const second = await serve(t, first.file);
-  assert.deepEqual(await second.state(), { status: "error", runId: "r1", sessionId: "s1", lastSeq: 2 });
+  assert.deepEqual(await second.state(), { status: "error", runId: "r1", sessionId: "s1", lastSeq: 3 });
   const third = await serve(t, first.file);
   assert.deepEqual(await third.state(), await second.state());
+});
+
+test("перезапуск после принятого запуска: без started и посреди продолжения — error, seq продолжается", async (t) => {
+  const started = await serve(t);
+  await started.post("/run", start);
+  const afterStart = await serve(t, started.file);
+  assert.deepEqual(await afterStart.state(), { status: "error", runId: "r1", sessionId: null, lastSeq: 2 });
+
+  for (const progress of [false, true]) {
+    const first = await serve(t);
+    await first.post("/run", start);
+    first.runs[0]!.emit(deferred);
+    assert.equal(await first.post("/run", resume), 202);
+    if (progress) first.runs[1]!.emit({ type: "progress", text: "продолжаю" });
+    const lastSeq = progress ? 5 : 4;
+
+    const second = await serve(t, first.file);
+    assert.deepEqual(await second.state(), { status: "error", runId: "r1", sessionId: "s1", lastSeq });
+    const next = await second.open(lastSeq - 1);
+    await next();
+    assert.equal((await next() as { type: string }).type, "error");
+  }
+});
+
+test("итог не по схеме — событие error и статус error, следующий запуск принят", async (t) => {
+  const { post, state, runs } = await serve(t);
+  await post("/run", start);
+  const { emit, end } = runs[0]!;
+  assert.throws(() => emit({ type: "done", ...spent } as unknown as NewEvent));
+  end(new Error("итог не записан"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(await state(), { status: "error", runId: "r1", sessionId: null, lastSeq: 2 });
+  assert.equal(await post("/stop"), 409);
+  assert.equal(await post("/run", start), 202);
 });

@@ -28,9 +28,7 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
     state.runId = event.runId;
     state.lastSeq = event.seq;
     if ("sessionId" in event) state.sessionId = event.sessionId;
-    if (event.type === "started") state.status = "running";
-    else if (event.type === "deferred" || event.type === "done" || event.type === "stopped" || event.type === "error")
-      state.status = event.type;
+    state.status = isFinal(event) ? event.type : "running";
   }
 
   function record(runId: string, event: NewEvent): void {
@@ -59,19 +57,18 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
   }
 
   function start(request: RunRequest): void {
+    // Отметка в файле до ответа 202: иначе перезапуск до первого события не заметит принятый запуск.
+    record(request.runId, { type: "progress", text: "запуск принят" });
+    if (request.mode === "resume") state.sessionId = request.sessionId;
     const controller = new AbortController();
     current = controller;
-    if (request.runId !== state.runId) state.sessionId = null;
-    if (request.mode === "resume") state.sessionId = request.sessionId;
-    state.runId = request.runId;
-    state.status = "running";
 
     // После итогового события отрезок закрыт: resume может прийти раньше, чем launch вернётся.
     const emit = (event: NewEvent): void => {
       if (current !== controller) return;
-      if (event.type === "deferred" || event.type === "done" || event.type === "stopped" || event.type === "error")
-        current = null;
       record(request.runId, event);
+      // Только после записи: непрошедший итог оставляет отрезок открытым для error.
+      if (isFinal(event)) current = null;
     };
     void (async () => {
       try {
@@ -137,6 +134,10 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
       res.destroy();
     });
   });
+}
+
+function isFinal<E extends NewEvent>(event: E): event is Extract<E, { type: "deferred" | "done" | "stopped" | "error" }> {
+  return event.type === "deferred" || event.type === "done" || event.type === "stopped" || event.type === "error";
 }
 
 function reply(res: ServerResponse, status: number, body?: unknown): void {
