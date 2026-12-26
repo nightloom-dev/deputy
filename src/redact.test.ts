@@ -102,6 +102,64 @@ test('обычный текст и код не меняются', () => {
   for (const text of samples) assert.equal(redact(text), text);
 });
 
+test('домашний путь после \\n, \\r, \\t из JSON', () => {
+  for (const esc of ['\\n', '\\r', '\\t']) {
+    assert.equal(redact(`a${esc}/home/ivan/x`), `a${esc}~/x`);
+    assert.equal(redact(`a${esc}C:\\Users\\ivan\\x`), `a${esc}~\\x`);
+  }
+});
+
+test('значение в кавычках с экранированной кавычкой и обратным слэшем', () => {
+  const cases: [string, string][] = [
+    ['password="ab\\"cd"', 'password="[секрет]"'],
+    ["token='ab\\'cd' x", "token='[секрет]' x"],
+    ["password='abc\\' x", "password='[секрет]' x"],
+    ['{"password":"ab\\"cd","a":1}', '{"password":"[секрет]","a":1}'],
+    ['{\\"password\\":\\"ab\\\\\\"cd\\",\\"a\\":1}', '{\\"password\\":\\"[секрет]\\",\\"a\\":1}'],
+    ['{\\"token\\":\\"ab\\\\\\\\\\"}', '{\\"token\\":\\"[секрет]\\"}'],
+  ];
+  for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
+});
+
+test('значения, похожие на код, вырезаются', () => {
+  for (const value of ['abc.def123', 'hunter.two', 'foo(bar', 'foo[1', '$ecret1', '<a1!', '${X:-abc123}']) {
+    for (const text of [`password=${value}`, `password="${value}"`]) {
+      assert.ok(!redact(text).includes(value), `${text}: ${redact(text)}`);
+    }
+  }
+  assert.equal(redact('password = $ecret1'), 'password = [секрет]');
+});
+
+test('явный код не меняется', () => {
+  const samples = [
+    'token=process.env.API_TOKEN;',
+    'token=req.headers.authorization',
+    'token=getToken();',
+    'token=auth.issue(user).value',
+    'token=os.getenv("TOKEN")',
+    "token=process.env['TOKEN']",
+    'password=$(cat /run/pw) token="${{ secrets.TOKEN }}"',
+    'token=${{ secrets.TOKEN }}',
+    'password="$DB_PASSWORD" token=${TOKEN}',
+  ];
+  for (const text of samples) assert.equal(redact(text), text);
+});
+
+test('секрет AWS в экранированном JSON и под именем из SDK', () => {
+  const secret = fake(body.slice(0, 20), body.slice(20, 40));
+  for (const name of ['aws_secret_access_key', 'secretAccessKey', 'SecretAccessKey']) {
+    for (const text of [`{\\"${name}\\":\\"${secret}\\"}`, `{"${name}": "${secret}"}`, `${name}: '${secret}'`]) {
+      assert.equal(redact(text), text.replace(secret, '[секрет]'));
+    }
+  }
+});
+
+test('длинные пробелы и слэши не подвешивают', { timeout: 2000 }, () => {
+  const spaces = ' '.repeat(100_000);
+  const slashes = '\\'.repeat(100_000);
+  for (const text of [spaces, `token${spaces}x`, `token="${slashes}`, `token=\\"${slashes}`]) redact(text);
+});
+
 test('повторный вызов ничего не меняет', () => {
   const once = redact(`password=abc123 token="x y" /home/ivan a@b.io ${keys.jwt}`);
   assert.equal(redact(once), once);
