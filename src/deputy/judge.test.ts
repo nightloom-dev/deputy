@@ -24,10 +24,10 @@ const reply = (text: string, stopReason = "end_turn") =>
   });
 
 /** Настоящий SDK с поддельной сетью: видно ровно то, что ушло бы наружу. */
-function fake(respond: () => Response = () => reply(JSON.stringify(answer))) {
+function fake(respond: () => Response = () => reply(JSON.stringify(answer)), apiKey = "sprites") {
   const sent: { headers: Headers; body: Record<string, unknown>; raw: string }[] = [];
   const client = new Anthropic({
-    apiKey: "stub",
+    apiKey,
     baseURL: "http://gateway.test",
     fetch: async (_url, init) => {
       const raw = String(init?.body);
@@ -105,7 +105,7 @@ test("AC-13: от вопроса остаются текст и варианты
   assert.doesNotMatch(sent[0]!.raw, /recommended|Я бы взял|быстрее|медленнее/i);
 });
 
-test("запрос: модель, схема ответа, чужой текст отдельно от указаний, без ключа (A-18)", async (t) => {
+test("запрос: модель, схема ответа, чужой текст отдельно от указаний, заглушка не уходит (A-18)", async (t) => {
   const before = process.env.DEPUTY_MODEL;
   t.after(() => {
     if (before === undefined) delete process.env.DEPUTY_MODEL;
@@ -123,6 +123,12 @@ test("запрос: модель, схема ответа, чужой текст
   assert.doesNotMatch(String(first!.body.system), /ioredis|ещё один сервис/);
   assert.equal(first!.headers.get("x-api-key"), null);
   assert.equal(first!.headers.get("authorization"), null);
+});
+
+test("свой ключ (не заглушка) уходит в запросе", async () => {
+  const { judge, sent } = fake(undefined, "sk-ant-own");
+  await judge(action, cards);
+  assert.equal(sent[0]!.headers.get("authorization"), "Bearer sk-ant-own");
 });
 
 const failures: [string, () => Response][] = [
