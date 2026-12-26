@@ -365,6 +365,16 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
   expect("значение внутри слитной группы xargs: следующее слово — программа", "irreversible", [
     "find ~ | xargs -0n1 rm", "find ~ | xargs -In rm n", "find ~ | xargs -rIa rm a", "find ~ | xargs -iI rm",
   ]);
+  expect("слитные флаги других обёрток со значением отдельным словом", "irreversible", [
+    "sudo -Eu root rm -rf /opt", "find ~ | sudo -nu root xargs rm", "env -iu FOO rm -rf /opt",
+    "timeout -vk 5 10 rm -rf /opt", "find ~ -exec sudo -Hu root rm {} +",
+  ]);
+  expect("слитные флаги других обёрток: публикация за ними", "irreversible", [
+    "sudo -Eu root git push", "npx -yp vercel vercel deploy",
+  ]);
+  expect("значение внутри слитной группы обёртки: следующее слово — программа", "irreversible", [
+    "sudo -uroot git push", "sudo -Euroot git push", "timeout -vsKILL 10 git push",
+  ]);
   expect("вывод подоболочки не доходит до xargs", null, [
     "(find ~); ls | xargs rm -f /tmp/a", "(find ~) || xargs rm -f /tmp/a", "{ find ~; }; ls | xargs rm -f /tmp/a",
     "(find ~) > /tmp/list; ls | xargs rm -f /tmp/a", "(find /tmp) | xargs rm",
