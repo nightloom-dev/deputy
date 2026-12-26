@@ -348,6 +348,8 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
   ]);
   expect("простое присваивание не стирает найденное из элементов массива", "irreversible", [
     "a[1]=$(find ~); a=x; rm ${a[1]}", "a=($(find ~)); a=x; rm ${a[1]}", "a=(); a+=($(find ~)); a=x; rm ${a[@]}",
+    "a[1]=$(find ~); a=\"(x)\"; rm ${a[1]}", "a[1]=$(find ~); a='(x)'; rm ${a[1]}", "a[1]=$(find ~); a=\\(x; rm ${a[1]}",
+    "a[1]=$(find ~); export a=\"(x)\"; rm ${a[1]}",
     "mapfile -t a < <(find ~); a=x; rm ${a[1]}", "read -ra a <<< \"$(find ~)\"; a=x; rm ${a[1]}",
     "read -raa <<< \"$(find ~)\"; read -r a < list; rm ${a[1]}", "a[1]=$(find ~); for a in x; do :; done; rm ${a[1]}",
     "mapfile -t a < <(find ~); printf -v a x; rm ${a[1]}",

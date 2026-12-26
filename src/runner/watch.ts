@@ -16,6 +16,7 @@ type Command = {
   words: string[];
   quotedAt?: number; // номер первого слова из `words`, где были кавычки или `\`
   redirects: string[];
+  arrays: Set<string>; // слова вида `x=( … )`: `"(x)"` и `\(x` после разбора выглядят так же, но это скаляры
   heredocs: string[]; // и here-string: всё, что уходит команде на вход
   substitutions: string[]; // `$( … )` и обратные кавычки: выполняются в папке своей команды
   patterns: string[]; // образцы веток у `case … in`: не команды, но пути в них тоже сверяются
@@ -27,7 +28,7 @@ type Command = {
 };
 
 function emptyCommand(): Command {
-  return { words: [], redirects: [], heredocs: [], substitutions: [], patterns: [], open: 0, close: 0, definition: false, coproc: false, op: "" };
+  return { words: [], redirects: [], arrays: new Set(), heredocs: [], substitutions: [], patterns: [], open: 0, close: 0, definition: false, coproc: false, op: "" };
 }
 
 /** Конец `$( … )`: индекс парной скобки с учётом кавычек и вложенности. */
@@ -227,6 +228,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
     } else if (char === "(" && (word as string | null)?.endsWith("=")) {
       const end = closing(script, i + 1); // `x=( … )` — значение массива; `(` в слове отличает его от `x=$( … )`
       add(char + substitute(script.slice(i + 1, end)));
+      command.arrays.add(word!);
       i = end;
     } else if (char === "(") {
       endWord();
@@ -880,12 +882,12 @@ function store(variables: Variables, name: string, place: "scalar" | "element" |
 }
 
 /** Запоминает `x=$(find …)`, `export x=$y`; другое значение стирает прежнее, но `a=x` — не элементы массива. */
-function assign(words: string[], substituted: Search[], variables: Variables): void {
+function assign(words: string[], arrays: Set<string>, substituted: Search[], variables: Variables): void {
   for (const word of words) {
-    const [match = "", name, index, append] = ASSIGNMENT.exec(word) ?? [];
+    const [, name, index, append] = ASSIGNMENT.exec(word) ?? [];
     if (!name) continue;
     const value = [...(word.includes("$()") ? substituted : []), ...referenced([word], variables)];
-    const place = index ? "element" : word.startsWith("(", match.length) ? "array" : "scalar";
+    const place = index ? "element" : arrays.has(word) ? "array" : "scalar";
     store(variables, name, place, !!append, value);
   }
 }
@@ -990,7 +992,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     searches.push(...fed); // `$(echo $(find …))`: найденное уходит и дальше наружу
     for (const search of fed) found.push(consumed(applied(code), search, ctx));
     assign(program === "" ? words : /^(export|local|declare|typeset|readonly)$/.test(program) ? args : [],
-      substituted, variables);
+      command.arrays, substituted, variables);
     // `code` и `args` — ещё и с разобранным значением `env -S`: в `words` оно одно слово.
     if (expanded([...words, ...code, ...args, ...command.patterns]).some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
     if (redirects.some((word) => isProtected(word, shellDir, ctx.cwd))) found.push("irreversible");
