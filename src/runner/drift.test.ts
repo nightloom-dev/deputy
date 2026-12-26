@@ -138,3 +138,19 @@ test("AC-20: игнорируемые node_modules, dist и __pycache__ внут
   sh("echo a > src/api/__pycache__/a.pyc && echo a > src/api/dist/a.js && echo 'services: {}' > node_modules/x/compose.yaml");
   assert.deepEqual(drift.changed(), []);
 });
+
+test("AC-20: игнорируемый compose в .venv, venv, vendor и target — не изменение", (t) => {
+  const { sh, drift } = repo(t);
+  sh("printf '.venv\\nvenv\\nvendor\\ntarget\\n' >> .gitignore");
+  sh("mkdir -p .venv/bin venv/bin sub/vendor/x target/debug");
+  sh("echo a > .venv/bin/docker-compose && echo a > venv/bin/docker-compose");
+  sh("echo 'services: {}' > sub/vendor/x/compose.yaml && echo a > target/debug/docker-compose.yml");
+  assert.deepEqual(drift.changed(), []);
+});
+
+test("AC-20: папка target внутри пути из таблицы и чужой с виду префикс не прячут файл", (t) => {
+  const { sh, drift } = repo(t);
+  sh("printf 'src/api/target\\ntargets\\n' >> .gitignore && mkdir -p src/api/target targets");
+  sh("echo x > src/api/target/route.ts && echo 'services: {}' > targets/compose.yaml");
+  assert.deepEqual(drift.changed(), ["src/api/target/route.ts", "targets/compose.yaml"]);
+});
