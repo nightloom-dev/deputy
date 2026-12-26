@@ -553,6 +553,24 @@ test('не принимает за пароль соседние строки в
   for (const text of samples) assert.equal(redact(text), text);
 });
 
+test("различает порт и пароль перед ' в адресе, открытом '", () => {
+  const kept = [
+    "<a href='http://h:8080'>me@x.com</a>",
+    "x='http://h:80'&&'a@b'",
+    "urls = ['http://h:80',admin@x]",
+    "urls = ['http://h:port','@scope']",
+  ];
+  // Почту вырезает своё правило, адрес и порт остаются.
+  for (const text of kept) assert.equal(redact(text), text.replace('me@x.com', '[почта]'), text);
+  const cut: [string, string][] = [
+    ["'postgres://u:pa'),ss@db'", "'postgres://u:[секрет]@db'"],
+    ["'postgres://u:pa',ss@db'", "'postgres://u:[секрет]@db'"],
+    ["'postgres://u:pa')ss@db'", "'postgres://u:[секрет]@db'"],
+    ["'postgres://u:1234'ss@db'", "'postgres://u:[секрет]@db'"],
+  ];
+  for (const [text, expected] of cut) assert.equal(redact(text), expected, text);
+});
+
 test('вырезает Bearer из заголовка, записанного парой name и value', () => {
   const pair = { name: 'Authorization', value: 'Bearer abc123' };
   const clean = { ...pair, value: 'Bearer [секрет]' };
