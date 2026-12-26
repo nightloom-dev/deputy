@@ -14,7 +14,11 @@ type Choice = { option: string; checkFirst: boolean };
 const clean = (label: string) => label.replace(/\s*\(recommended\)/i, "").trim();
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const day = (date: string) => Math.floor(Date.parse(date) / DAY_MS);
-const readable = (date: string) => /^\d{4}-\d{2}-\d{2}($|T)/.test(date) && !Number.isNaN(Date.parse(date));
+/** Несуществующий день (30 февраля) Date.parse молча переносит на следующий месяц — сверяем с разобранным. */
+const readable = (date: string) =>
+  /^\d{4}-\d{2}-\d{2}($|T)/.test(date) &&
+  !Number.isNaN(Date.parse(date)) &&
+  new Date(date.slice(0, 10)).toISOString().startsWith(date.slice(0, 10));
 /** Дату не прочитать — карточка не должна помогать разрешению: «против» — самая свежая, «за» — самая старая. */
 const cardDay = ({ card, relation }: Pick<Match, "card" | "relation">) =>
   readable(card.date) ? day(card.date) : relation === "against" ? Infinity : -Infinity;
