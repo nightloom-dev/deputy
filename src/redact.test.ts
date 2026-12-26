@@ -390,6 +390,8 @@ test('много незакрытых кавычек подряд не подв�
   const started = performance.now();
   const units = ['token=" ', 'token=\\" ', 'token=" \n', 'token=\\" \n', 'password="$(\n', 'password=\\"$(', 'password=a\\', 'token=\\"\\\\', '"token=" ', '\\', '="a",token="$', '="",token="', '",token="$('];
   for (const unit of units) redact(unit.repeat(100_000 / unit.length));
+  // Длиннее остальных: без предела длины в `$(…)` на 100k это 0,4 с и в общий срок укладывается.
+  redact(`'token='$( `.repeat(40_000));
   assert.ok(performance.now() - started < 2000);
 });
 
