@@ -303,6 +303,37 @@ test('закрывающая кавычка перед знаком не счи�
   for (const text of samples) assert.equal(redact(text), text);
 });
 
+test('кавычка, закрывающая строку с token=, не открывает значение', () => {
+  const samples = [
+    'curl -d "token="$TOKEN https://x',
+    'curl -d "token="$token https://x',
+    'curl "https://x/a?token="${TOKEN} -v',
+    '"password="$(cat f) --x',
+    'if ("token=".length > 0) run()',
+    "s.slice('token='.length)",
+    'grep "password=">out',
+    'grep "password="|wc -l',
+    'curl -H "Token: "$TOKEN https://x',
+    '{"command":"curl -d \\"token=\\"$TOKEN https://x"}',
+    '/token=\\s*(\\w+)/',
+    '{"pattern":"password=\\\\s*(\\\\S+)"}',
+  ];
+  for (const text of samples) assert.equal(redact(text), text);
+});
+
+test('после закрывающей кавычки буквальное значение и следующий секрет вырезаются', () => {
+  const p = 'hunter' + '2';
+  const samples: [string, string][] = [
+    [`"token="${p}`, '"token="[секрет]'],
+    [`don't password='$${p}`, "don't password='[секрет]"],
+    [`password="$${p} x`, 'password="[секрет]'],
+    [`grep "password=">out; token=${p}`, 'grep "password=">out; token=[секрет]'],
+    [`"token=".length; password=${p}`, '"token=".length; password=[секрет]'],
+    [`token=\\s${p}`, 'token=[секрет]'],
+  ];
+  for (const [text, clean] of samples) assert.equal(redact(text), clean);
+});
+
 test('много незакрытых кавычек подряд не подвешивают', () => {
   const started = performance.now();
   const units = ['token=" ', 'token=\\" ', 'token=" \n', 'token=\\" \n', 'password="$(\n', 'password=\\"$(', 'password=a\\', 'token=\\"\\\\', '"token=" ', '\\'];
