@@ -320,6 +320,22 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "(find ~) > /tmp/list; ls | xargs rm -f /tmp/a", "(find /tmp) | xargs rm",
   ]);
   expect("delete: find из подоболочки", "delete", ["(find src) | xargs rm", "{ find . -name '*.ts'; } | xargs rm", "(\n find src\n) | xargs rm"]);
+  expect("`)` образца case не закрывает подоболочку и группу", "irreversible", [
+    "{ find ~; case a in a) echo;; esac; } | xargs rm", "case a in a) find ~;; esac | xargs rm",
+    "find ~ | { case a in a) :;; esac; xargs rm; }", "find ~ | case a in a) xargs rm;; esac",
+    "(find ~; case a in (a|b) echo ;& c) ;; esac) | xargs rm", "(find ~; case a in(a) :;;& *) :; esac) | xargs rm",
+    "{ find ~; case a\nin\n a)\n  echo\n  ;;\n esac\n} | xargs rm", "{ find ~; case a in a) echo; esac; } | xargs rm",
+    "{ find ~; case a in a) case b in b) :;; esac;; *) :; esac; } | xargs rm", "{ find ~; case a in esac; } | xargs rm",
+    "{ find ~; echo $(case a in a) echo;; esac); } | xargs rm", "x=$(case a in a) find ~;; esac); rm $x",
+  ]);
+  expect("delete: команды веток и подстановки в образцах case", "delete", [
+    "case a in a) rm src/api/users.ts;; esac", "case a in $(rm src/api/users.ts)) :;; esac",
+    "case a in `rm src/api/users.ts`) :;; esac", "echo $(case a in a) rm src/api/users.ts;; esac)",
+  ]);
+  expect("защищённый путь в образце case", "irreversible", ["case $d in /tmp|'/opt/deputy') :;; esac"]);
+  expect("образцы case и heredoc в ветке — не команды", null, [
+    "case $1 in rm|git) echo;; push) :;; esac", "case a in a) cat <<E;;\n) rm src/api/users.ts\nE\nesac",
+  ]);
   expect("find над защищённым без изменения найденного", null, [
     "find ~ -print0 | xargs -0 grep x", "find ~ -exec cat {} +", "find ~; ls | xargs rm -f /tmp/a",
     "find ~ || xargs rm -f /tmp/a", "find ~/cache -print0 | xargs -0 rm",
