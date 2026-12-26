@@ -394,6 +394,26 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
   expect("значение внутри слитной группы обёртки: следующее слово — программа", "irreversible", [
     "sudo -uroot git push", "sudo -Euroot git push", "timeout -vsKILL 10 git push",
   ]);
+  expect("остальные флаги обёрток со значением отдельным словом", "irreversible", [
+    "sudo -R /srv rm -rf /opt", "sudo -T 5 rm -rf /opt", "sudo --chroot /srv git push",
+    "sudo --command-timeout 5 git push", "exec -a name git push", "exec -cla name rm -rf /opt",
+    "time -o /tmp/t git push", "time -f %e rm -rf /opt", "time --output /tmp/t --format %e git push",
+    "stdbuf -o L rm -rf /opt", "stdbuf -i 0 -e 0 git push", "stdbuf --output L --error 0 --input 0 git push",
+    "stdbuf -oL git push", "find ~ | stdbuf -o L xargs rm",
+  ]);
+  expect("env -S: команда внутри значения", "irreversible", [
+    "env -S 'rm -rf /opt'", "env -S'git push'", "env -iS 'git push'", "env --split-string 'git push'",
+    "env --split-string='rm -rf /opt'", "env -u FOO -S 'A=1 git push'", "env -S '-i git push'",
+    "env -S git push", "env -S 'sudo -u root' rm -rf /opt", "find ~ | env -S 'xargs rm'",
+  ]);
+  expect("env -S: защищённый путь внутри значения", "irreversible", [
+    "env -S 'rm /opt/dep*/x'", "cd /opt && env -S 'rm deputy/x'", "env -S 'cp a /opt/dep*'",
+    "cd /opt && env -S 'touch deputy/x'", "cd /opt && sudo env --split-string='touch deputy/x'",
+    "cd /opt && env -S 'env -S \"touch deputy/x\"'",
+  ]);
+  expect("env: S в значении другого флага и флаги самой команды — не -S", null, [
+    "env -uS ls", "env -S 'ls -S' /tmp", "env ls -S 'git push'",
+  ]);
   expect("вывод подоболочки не доходит до xargs", null, [
     "(find ~); ls | xargs rm -f /tmp/a", "(find ~) || xargs rm -f /tmp/a", "{ find ~; }; ls | xargs rm -f /tmp/a",
     "(find ~) > /tmp/list; ls | xargs rm -f /tmp/a", "(find /tmp) | xargs rm",

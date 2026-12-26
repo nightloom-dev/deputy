@@ -292,9 +292,11 @@ function dropPrefix(words: string[], next: string): void {
 }
 /** Обёртки перед настоящей командой и их флаги со значением. */
 const WRAPPERS: Record<string, string[]> = {
-  sudo: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "--user", "--group", "--chdir", "--host",
-    "--prompt", "--close-from", "--other-user", "--role", "--type"],
-  env: ["-u", "-C", "--unset", "--chdir"], nohup: [], time: [], coproc: [], command: [], exec: [], stdbuf: [],
+  sudo: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-R", "-T", "--user", "--group", "--chdir", "--host",
+    "--prompt", "--close-from", "--other-user", "--role", "--type",
+    "--chroot", "--command-timeout"],
+  env: ["-u", "-C", "--unset", "--chdir"], nohup: [], coproc: [], command: [], exec: ["-a"],
+  time: ["-o", "-f", "--output", "--format"], stdbuf: ["-i", "-o", "-e", "--input", "--output", "--error"],
   nice: ["-n", "--adjustment"], timeout: ["-s", "-k", "--signal", "--kill-after"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E", "-a", "-s",
     "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars",
     "--process-slot-var"], // `--max-lines` берёт значение только через `=`
@@ -326,6 +328,22 @@ function skipFlags(args: string[], withValue: string[], attachedOnly?: string): 
   return args.slice(i);
 }
 
+/**
+ * `env -S 'rm x'`: значение делится на слова и встаёт на место флага — дальше env читает их сам.
+ * `null` — среди ведущих флагов env такого нет.
+ */
+function splitString(args: string[]): string[] | null {
+  const rest = skipFlags(args, WRAPPERS.env!, "");
+  for (let i = 0; i < args.length - rest.length; i++) {
+    const found = /^(?:-[^-uCS]*S|--split-string(?:=|$))(.*)$/s.exec(args[i]!);
+    if (!found) continue;
+    const value = found[1] || (args[i + 1] ?? "");
+    const words = parse(value).flatMap((command) => command.words);
+    return [...words, ...args.slice(i + (found[1] ? 1 : 2))];
+  }
+  return null;
+}
+
 /** Аргументы без флагов и их значений. */
 function positional(args: string[], withValue: string[] = []): string[] {
   const result: string[] = [];
@@ -348,7 +366,9 @@ function unwrap(words: string[]): [string, string[], string[]] {
     const first = rest[0];
     if (first === undefined) return ["", [], chdirs];
     const name = posix.basename(first).replace(/(?<=.)@.*$/, ""); // `npx prisma@5`
-    if (KEYWORDS.has(first) || ASSIGNMENT.test(first)) rest = rest.slice(1);
+    const split = name === "env" ? splitString(rest.slice(1)) : null;
+    if (split) rest = [first, ...split];
+    else if (KEYWORDS.has(first) || ASSIGNMENT.test(first)) rest = rest.slice(1);
     else if (Object.hasOwn(WRAPPERS, name)) {
       rest = skipFlags(rest.slice(1), WRAPPERS[name]!, ATTACHED_ONLY[name] ?? "");
       if (name === "timeout") rest = rest.slice(1); // длительность
@@ -902,7 +922,13 @@ function filled(program: string, args: string[]): string[] {
   return names.length ? names : ["REPLY"];
 }
 
-const codeOf = ({ words }: Command) => (words[0] === "function" ? words.slice(2) : words); // `function f { … }`
+/** Слова команды; значение `env -S` уже разобрано на слова, чтобы было видно и `xargs` внутри него. */
+function codeOf({ words }: Command): string[] {
+  const code = words[0] === "function" ? words.slice(2) : words; // `function f { … }`
+  const at = code.findIndex((word) => posix.basename(word) === "env");
+  const split = at < 0 ? null : splitString(code.slice(at + 1));
+  return split ? [...code.slice(0, at + 1), ...split] : code;
+}
 
 /** Ключевые слова, открывающие и закрывающие составные, — в начале команды. */
 function keywords(code: string[]): string[] {
@@ -965,7 +991,8 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     for (const search of fed) found.push(consumed(applied(code), search, ctx));
     assign(program === "" ? words : /^(export|local|declare|typeset|readonly)$/.test(program) ? args : [],
       substituted, variables);
-    if (expanded([...words, ...command.patterns]).some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
+    // `code` и `args` — ещё и с разобранным значением `env -S`: в `words` оно одно слово.
+    if (expanded([...words, ...code, ...args, ...command.patterns]).some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
     if (redirects.some((word) => isProtected(word, shellDir, ctx.cwd))) found.push("irreversible");
     if (hitsAbove(program, paths, dir, ctx.cwd)) found.push("irreversible");
     const targets = removed(program, paths, dir, ctx.cwd);
