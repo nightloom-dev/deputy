@@ -228,6 +228,20 @@ describe("флаги со значением и остальные формы (A
     "find src | while read f; do rm \"$f\"; done", "find src | sort | while IFS= read -r f\ndo\n  rm -- \"$f\"\ndone",
     "rm $(find src)", "rm -f \"$(find . -name app.ts)\"", "rm `find src`", "cd src && rm $(find .)",
   ]);
+  expect("delete: найденное уходит в цикл или переменную не по конвейеру", "delete", [
+    "for f in $(find src); do rm \"$f\"; done", "while read f; do rm \"$f\"; done < <(find src)",
+    "files=$(find src); rm $files", "rm $(echo $(find src))", "xargs rm < <(find src)",
+    "files=$(find src); for f in $files; do rm \"$f\"; done", "export files=\"$(find src)\"\nrm \"${files}\"",
+    "files=($(find src)); rm \"${files[@]}\"", "a=$(find src); b=$a; rm $b", "files=$(find src); rm $(echo $files)",
+    "files=$(find src); echo $files | xargs rm", "files=$(find src); while read f; do rm \"$f\"; done <<< \"$files\"",
+    "{ read f; rm \"$f\"; } < <(find src)",
+  ]);
+  expect("цикл и переменная удаляют не из git или только читают", null, [
+    "for f in $(find src); do wc -l \"$f\"; done", "while read f; do echo \"$f\"; done < <(find src)",
+    "files=$(find src); wc -l $files", "files=$(find src); files=/tmp/a; rm $files", "rm $(echo $(find /tmp))",
+    "for f in $(find src); do echo; done; rm \"$x\"", "while read f; do rm \"$f\"; done < <(find /tmp)",
+    "for f in a b; do echo \"$f\"; done; files=$(find src)",
+  ]);
   expect("sh -c, цикл и $( … ) удаляют не из git", null, [
     "find . -name '*.pyc' | xargs sh -c 'rm \"$@\"' _", "find /tmp -exec sh -c 'rm \"$1\"' _ {} \\;",
     "find src -exec sh -c 'wc -l \"$1\"; rm /tmp/a' _ {} \\;", "find src | while read f; do wc -l \"$f\"; done",
@@ -279,6 +293,10 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "find ~ | xargs sh -c 'rm \"$@\"' _", "find ~ -exec sh -c 'rm \"$1\"' _ {} \\;",
     "find ~ | while read f; do rm \"$f\"; done", "rm $(find ~)", "find /opt | { read f; mv \"$f\" /tmp; }",
     "cd ~ && rm -rf $(find . -name '*.log')", "rm $(cd ~ && find .)", "chmod 000 $(find /opt | grep x)",
+  ]);
+  expect("найденное над защищённым уходит в цикл или переменную", "irreversible", [
+    "for f in $(find ~); do rm \"$f\"; done", "while read f; do rm \"$f\"; done < <(find ~)",
+    "files=$(find ~); rm $files", "rm $(echo $(find ~))",
   ]);
   expect("найденное над защищённым только читают", null, [
     "find ~ | xargs sh -c 'cat \"$@\"' _", "find ~ -exec sh -c 'wc -l \"$1\"' _ {} \\;",

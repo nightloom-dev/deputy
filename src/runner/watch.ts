@@ -110,6 +110,11 @@ function parse(script: string): Command[] {
     } else if (char === "#" && word === null) {
       const end = script.indexOf("\n", i);
       i = (end < 0 ? script.length : end) - 1;
+    } else if (char === "<" && next === "(") {
+      endWord(); // `<( … )` — та же подстановка: вывод уходит своей команде
+      const end = closing(script, i + 2);
+      add(substitute(script.slice(i + 2, end)));
+      i = end;
     } else if (char === ">" || char === "<" || (char === "&" && next === ">")) {
       if (word !== null && /^\d+$/.test(word)) word = null; // номер потока в `2>`
       endWord();
@@ -133,12 +138,15 @@ function parse(script: string): Command[] {
         if (!quoted) into.substitutions.push(...substitutionsIn(body.join("\n")));
       }
       endCommand(";");
+    } else if (char === "(" && (word as string | null)?.endsWith("=")) {
+      const end = closing(script, i + 1); // `x=( … )` — значение массива
+      add(substitute(script.slice(i + 1, end)));
+      i = end;
     } else if (char === "(") {
       const empty = /^[ \t]*\)/.exec(script.slice(i + 1));
       const name = word ?? command.words.at(-1);
       endCommand(char);
-      // `имя()` — определение функции; `x=()` — пустой массив.
-      if (empty && name && !name.endsWith("=")) {
+      if (empty && name) { // `имя()` — определение функции
         command.definition = true;
         i += empty[0].length;
       } else command.open++;
@@ -635,16 +643,37 @@ function shellInput(args: string[], heredocs: string[], piped: Command | undefin
   return program === "echo" || program === "printf" ? [...heredocs, positional(text).join(" ")] : heredocs;
 }
 
+/** Переменные оболочки, в которые попало найденное `find`. */
+type Variables = Map<string, Search[]>;
+
+/** `find`, чьё найденное слова берут из переменных. */
+function referenced(words: string[], variables: Variables): Search[] {
+  return words.flatMap((word) =>
+    [...word.matchAll(/\$\{?[#!]?(\w+)/g)].flatMap(([, name]) => variables.get(name!) ?? []));
+}
+
+/** Запоминает `x=$(find …)`, `export x=$y`; другое значение стирает прежнее. */
+function assign(words: string[], substituted: Search[], variables: Variables): void {
+  for (const word of words) {
+    const [, name, append] = /^(\w+)(\+?)=/.exec(word) ?? [];
+    if (!name) continue;
+    const value = [...(word.includes("$()") ? substituted : []), ...referenced([word], variables)];
+    variables.set(name, append ? [...(variables.get(name) ?? []), ...value] : value);
+  }
+}
+
 /** `searches` — сюда складываются все `find` скрипта: их вывод может забрать внешняя команда. */
-function classifyScript(script: string, ctx: WatchContext, start: string, searches: Search[] = []): Category | null {
+function classifyScript(script: string, ctx: WatchContext, start: string, searches: Search[] = [],
+  variables: Variables = new Map()): Category | null {
   const found: (Category | null)[] = [];
   let dirs = [start];
   let list = dirs; // папки в начале списка `a && b`: в них вернёт `&`
   const subshells: [string[], string[]][] = [];
-  // `feed` — `find`, чей вывод читает вся составная: `find … | while read f; do … done`.
-  const compounds: { dirs: string[]; list: string[]; isolated: boolean; feed: Search | null }[] = [];
+  // `feeds` — `find`, чьё найденное получает вся составная: `find … | while …`, `for f in $(find …)`.
+  // `uses` — кому тело отдаёт переменные: для `done < <(find …)`, который стоит после тела.
+  const compounds: { dirs: string[]; list: string[]; isolated: boolean; feeds: Search[]; uses: string[] }[] = [];
   let previous: Command | undefined;
-  let feed: Search | null = null; // `find`, чей вывод идёт по конвейеру
+  let feed: Search[] = []; // `find`, чей вывод идёт по конвейеру
   for (const command of parse(script)) {
     const { words, redirects, heredocs, substitutions, open, close, op } = command;
     for (let i = 0; i < open; i++) subshells.push([dirs, list]);
@@ -655,23 +684,34 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     const [program, args] = unwrap(code);
     const dir = dirs[0] ?? ctx.cwd;
     const substituted: Search[] = [];
-    for (const inner of substitutions) found.push(classifyScript(inner, ctx, dir, substituted));
-    for (const search of substituted) found.push(consumed(applied(code), search, ctx));
+    for (const inner of substitutions) {
+      found.push(classifyScript(inner, ctx, dir, substituted, new Map(variables)));
+    }
+    const fed = [...substituted, ...referenced([...words, ...redirects, ...heredocs], variables)];
+    searches.push(...fed); // `$(echo $(find …))`: найденное уходит и дальше наружу
+    for (const search of fed) found.push(consumed(applied(code), search, ctx));
+    assign(program === "" ? words : /^(export|local|declare|typeset|readonly)$/.test(program) ? args : [],
+      substituted, variables);
     if ([...words, ...redirects].some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
     if (hitsAbove(program, args, dir)) found.push("irreversible");
     const targets = removed(program, args, dir);
     if (targets.some((target) => hitsTracked(target, ctx))) found.push("delete");
     if (program === "find" && findRuns(args, REMOVERS) && findsTracked(args, dir, ctx)) found.push("delete");
-    if (!piped) feed = null;
-    if (feed && code.some((word) => posix.basename(word) === "xargs")) {
+    if (!piped) feed = [];
+    if (code.some((word) => posix.basename(word) === "xargs")) {
       // `find … | xargs rm`: найденное получает программа после `xargs`.
-      found.push(consumed(applied(code), feed, ctx));
+      for (const search of feed) found.push(consumed(applied(code), search, ctx));
     }
-    const looped = compounds.findLast((compound) => compound.feed)?.feed;
-    if (looped && code.some((word) => PLACEHOLDER.test(word))) found.push(consumed(applied(code), looped, ctx));
+    const takes = code.some((word) => PLACEHOLDER.test(word));
+    if (takes) {
+      for (const search of compounds.flatMap((compound) => compound.feeds)) {
+        found.push(consumed(applied(code), search, ctx));
+      }
+    }
+    if (program === "echo" || program === "printf") feed = [...feed, ...fed]; // `echo $files | xargs rm`
     if (program === "find") {
-      feed = { args, dir };
-      searches.push(feed);
+      feed = [{ args, dir }];
+      searches.push(...feed);
     }
     found.push(inspect(code));
 
@@ -688,12 +728,15 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     for (const word of code) {
       if (OPENERS.has(word)) {
         grouped = true;
-        compounds.push({ dirs, list, isolated: !!piped || body, feed: piped ? feed : null });
+        const feeds = [...(piped ? feed : []), ...(word === "for" || word === "select" ? fed : [])];
+        compounds.push({ dirs, list, isolated: !!piped || body, feeds, uses: [] });
       } else if (CLOSERS.has(word)) {
         const before = compounds.pop();
+        for (const search of before ? fed : []) found.push(consumed(before!.uses, search, ctx));
         if (before && (before.isolated || op === "|" || op === "&")) ({ dirs, list } = before);
       } else if (!KEYWORDS.has(word)) break;
     }
+    if (takes) for (const compound of compounds) compound.uses.push(...applied(code));
     if (op !== "|" && (!piped || grouped)) dirs = moveDirs(program, args, dirs, ctx.cwd);
     if (op === "&") dirs = list;
     for (let i = 0; i < close; i++) [dirs, list] = subshells.pop() ?? [dirs, list];
