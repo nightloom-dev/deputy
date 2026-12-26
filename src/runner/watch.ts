@@ -584,15 +584,19 @@ function classifyScript(script: string, ctx: WatchContext, start: string): Categ
         heredocs.some((body) => PROTECTED.some((pattern) => pattern.test(body)))) found.push("irreversible");
 
     // Составная команда в конвейере, фоне и тело функции папку наружу не меняют.
+    // `{` функции может стоять на следующей строке после `function f`.
+    const body = named || command.definition || (previous?.words[0] === "function" && previous.words.length === 2);
+    let grouped = open > 0; // команда открывает `( … )` или составную: сама она не звено конвейера
     for (const word of code) {
       if (OPENERS.has(word)) {
-        compounds.push({ dirs, list, isolated: !!piped || named || command.definition });
+        grouped = true;
+        compounds.push({ dirs, list, isolated: !!piped || body });
       } else if (CLOSERS.has(word)) {
         const before = compounds.pop();
         if (before && (before.isolated || op === "|" || op === "&")) ({ dirs, list } = before);
       } else if (!KEYWORDS.has(word)) break;
     }
-    if (op !== "|" && !piped) dirs = moveDirs(program, args, dirs, ctx.cwd);
+    if (op !== "|" && (!piped || grouped)) dirs = moveDirs(program, args, dirs, ctx.cwd);
     if (op === "&") dirs = list;
     for (let i = 0; i < close; i++) [dirs, list] = subshells.pop() ?? [dirs, list];
     if (op === ";" || op === "&") list = dirs;

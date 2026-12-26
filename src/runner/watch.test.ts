@@ -120,6 +120,17 @@ describe("тело функции, конвейер, pushd, $(pwd) и unlink (AC
     "ls | { cd /tmp; ls; }; rm README.md", "ls | if true; then cd /tmp; fi; rm README.md",
     "for x in a; do cd /tmp; done & rm README.md",
   ]);
+  expect("после `|` первый cd составной команды действует внутри неё", "delete", [
+    "ls | { cd src && rm app.ts; }", "ls | (cd src && rm app.ts)", "ls | while cd src; do rm app.ts; done",
+    "ls | if cd src; then rm app.ts; fi", "ls |\n{ cd src; rm app.ts; }",
+  ]);
+  expect("после `|` cd из составной команды наружу не выходит", "delete", [
+    "ls | { cd /tmp && ls; }; rm README.md", "ls | (cd /tmp && ls); rm README.md",
+  ]);
+  expect("`{` тела функции на следующей строке", "delete", [
+    "function f\n{ cd /tmp; }\nrm README.md", "function f\n\n{\n cd /tmp\n}\nrm README.md",
+    "function f\n{ cd src && rm app.ts; }",
+  ]);
   expect("без конвейера cd из составной команды действует дальше", null, [
     "while read x; do cd /tmp; done; rm README.md", "if true; then cd /tmp; fi; rm README.md",
     "x=(); { cd /tmp; }; rm README.md", "f() { cd /tmp && rm README.md; }",
