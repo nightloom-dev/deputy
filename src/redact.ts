@@ -59,7 +59,7 @@ const BARE_SLASH = String.raw`(?:(?:\\\\)+(?![nrt"'${TICK}\\])|\\(?![nrt\s"'${TI
 function openedBefore(quote: string): string {
   const content = String.raw`(?:\\${quote}|(?!${quote})[^\r\n])*`;
   const nextArgument = String.raw`(?=&)(?<=[ \t]${quote}[ \t]{0,32},[ \t]{0,32}${quote})`;
-  const neighbor = String.raw`(?=[,&|])(?!${nextArgument})(?<=(?<![^=(\[{:,&|+\-*?!<>; \t\r\n])${quote}${content}${quote})`;
+  const neighbor = String.raw`(?=[,&|])(?!${nextArgument})(?<=(?<![^=(\[{:,&|+\-*?!<>;/%~^ \t\r\n])${quote}${content}${quote})`;
   return String.raw`(?<=${quote}(?!;|${neighbor})[^\s"'${TICK}\\]{0,200}(?:${NAMES})${SIGN_PART}${quote})`;
 }
 function closesString(quote: string): string {
