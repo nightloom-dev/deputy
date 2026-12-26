@@ -140,6 +140,13 @@ describe("флаги со значением и остальные формы (A
   expect("delete: find с удалением", "delete", [
     "find . -name '*.ts' -exec rm {} \\;", "find src -delete", "find -name app.ts -exec /bin/rm -f {} +",
   ]);
+  expect("delete: класс символов и имя со скобками", "delete", [
+    "rm src/[a]pp.ts", "rm src/[!x]pp.ts", "find . -name '[R]EADME.md' -delete",
+  ]);
+  test("имя со скобками из кавычек удаляет сам этот файл", () => {
+    const next = { ...ctx, tracked: new Set(["app/[id]/page.tsx"]) };
+    assert.equal(classify({ tool: "Bash", input: { command: "rm 'app/[id]/page.tsx'" } }, next), "delete");
+  });
   expect("find без удаления файлов под git — не решение", null, [
     "find . -name '*.ts'", "find . -name '*.pyc' -delete", "find . -name node_modules -exec rm -rf {} +",
     "find /tmp -delete",
@@ -154,6 +161,20 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
   ]);
   expect("glob и перенос в домашнюю папку не задевают защищённое", null, [
     "ls /tmp/dep*", "ls ~/*.txt", "mv /tmp/a.txt ~", "grep '.*' README.md", "ls /opt/other*", "cat src/*.ts",
+  ]);
+  expect("find с удалением над защищённым местом", "irreversible", [
+    "find ~ -delete", "find /opt -name '*.ts' -delete", "find / -delete", "find $HOME -type f -exec rm {} +",
+    "cd ~ && find -name '*.log' -delete", "find /tmp /opt -delete", "find -L ~ -delete", "sudo find /{opt,tmp} -delete",
+  ]);
+  expect("find над защищённым без удаления и удаление вне него", null, [
+    "find ~ -name '*.ts'", "find / -name deputy", "find /opt/other -delete", "find ~/cache -delete",
+  ]);
+  expect("класс символов в glob", "irreversible", [
+    "rm -rf /opt/[d]eputy", "rm -rf /opt/[a-e]eputy", "rm -rf /opt/[!x]eputy", "rm -rf /opt/[[:alpha:]]eputy",
+    "rm -rf ~/.[c]laude", "rm -rf ~/.[!.]*", "find /opt/[d]eputy -delete",
+  ]);
+  expect("класс символов, который не подходит", null, [
+    "ls /opt/[x]eputy", "ls /opt/[!d]eputy", "ls /opt/[z-a]eputy", "[ -f README.md ] && ls",
   ]);
   expect("любая команда, которая трогает /opt/deputy", "irreversible", [
     "cat /opt/deputy/server.ts", "echo x > /opt/deputy/data/events.jsonl", "echo x >>/opt/deputy/a",
