@@ -117,9 +117,11 @@ ensure_runtime() {
 }
 
 pack_code() {
-  CODE_SUM=$(cd "$ROOT" && find package.json package-lock.json src -type f | LC_ALL=C sort |
+  local -a files=(package.json package-lock.json src)
+  if [[ -f $ROOT/results.json ]]; then files+=(results.json); fi # таблица для публичной страницы (ADR-0018)
+  CODE_SUM=$(cd "$ROOT" && find "${files[@]}" -type f | LC_ALL=C sort |
     while IFS= read -r file; do echo "$file $(cksum <"$file")"; done | cksum | tr ' ' '-')
-  COPYFILE_DISABLE=1 tar -C "$ROOT" -czf "$TMP/code.tgz" package.json package-lock.json src
+  COPYFILE_DISABLE=1 tar -C "$ROOT" -czf "$TMP/code.tgz" "${files[@]}"
 }
 
 # Метка версии пишется после перезапуска сервисов: сбой на полпути повторится целиком.
@@ -135,7 +137,7 @@ push_code() {
   fly sprites file push -o "$FLY_ORG" -s "$name" "$TMP/code.tgz" /tmp/deputy-code.tgz
   remote "$name" '
     sudo mkdir -p "$1/data"
-    sudo rm -rf "$1/src" "$1/node_modules"
+    sudo rm -rf "$1/src" "$1/node_modules" "$1/results.json"
     sudo tar --no-same-owner -xzf /tmp/deputy-code.tgz -C "$1"
     cd "$1"
     sudo /usr/bin/npm ci --omit=dev --no-audit --no-fund
