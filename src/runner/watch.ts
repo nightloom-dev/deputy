@@ -170,8 +170,10 @@ function parse(script: string, cases: Command[] = []): Command[] {
       if (char === "'") quote = "";
       else add(char);
     } else if (char === "\\") {
-      literal = true;
-      if (next !== "\n") add(next);
+      if (next !== "\n") { // перенос строки bash убирает: слово остаётся ключевым
+        literal = true;
+        add(next);
+      }
       i++;
     } else if (char === "$" && next === "(") {
       const end = substitutionEnd(script, i + 2);
