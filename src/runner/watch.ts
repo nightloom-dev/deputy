@@ -409,7 +409,7 @@ const CHDIR: Record<string, { letter: string; shortest: string; valued: string }
 function fullChdir(name: string, args: string[]): string[] {
   const result = [...args];
   for (let i = 0; i < result.length; i++) {
-    if (name === "sudo" && ASSIGNMENT.test(result[i]!)) {
+    if (name === "sudo" && WRAPPER_ASSIGNMENT.test(result[i]!)) {
       result.splice(i--, 1);
       continue;
     }
@@ -448,6 +448,9 @@ function positional(args: string[], withValue: string[] = []): string[] {
 /** Присваивание переменной или элементу массива: `x=`, `x+=`, `a[0]=`. */
 const ASSIGNMENT = /^(\w+)(\[.*\])?(\+?)=/;
 
+/** Присваивание для `env` и `sudo`: им годится любое имя (`a.b=1`), лишь бы слово не было флагом. */
+const WRAPPER_ASSIGNMENT = /^[^-].*=/s;
+
 /** Имя программы, аргументы без присваиваний, ключевых слов и обёрток и папки, куда перед ней перешли обёртки. */
 function unwrap(words: string[]): [string, string[], string[]] {
   let rest = words;
@@ -463,7 +466,10 @@ function unwrap(words: string[]): [string, string[], string[]] {
     else if (Object.hasOwn(WRAPPERS, name)) {
       const args = rest.slice(1);
       rest = skipFlags(args, WRAPPERS[name]!, ATTACHED_ONLY[name] ?? "");
-      if (Object.hasOwn(CHDIR, name)) chdirs.push(...wrapperDirectory(name, args.slice(0, args.length - rest.length)));
+      if (Object.hasOwn(CHDIR, name)) {
+        chdirs.push(...wrapperDirectory(name, args.slice(0, args.length - rest.length)));
+        while (WRAPPER_ASSIGNMENT.test(rest[0] ?? "")) rest = rest.slice(1);
+      }
       if (name === "timeout") rest = rest.slice(1); // длительность
     } else if (/^python[\d.]*$/.test(name) && rest[1] === "-m") rest = rest.slice(2);
     else {

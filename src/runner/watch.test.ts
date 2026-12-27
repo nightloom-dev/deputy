@@ -955,3 +955,16 @@ describe("sudo -D, --chdir и сокращения --chdir: пути счита�
     "sudo -D /opt ls; touch deputy/x", "sudo FOO=1 touch -D /opt deputy/x", "env FOO=1 -C /opt touch deputy/x",
   ]);
 });
+
+describe("env и sudo принимают присваивание с любым именем — `.`, `-` — а не только переменные shell", () => {
+  expect("irreversible: защищённое после такого присваивания", "irreversible", [
+    "sudo a.b=1 -D /opt touch deputy/x", "env a-b=1 touch /opt/deputy/x", "env -C /opt a.b=1 touch deputy/x",
+  ]);
+  expect("delete: команда после присваивания", "delete", [
+    "sudo a.b=1 rm README.md", "env a-b=1 rm README.md", "sudo -E a-b=1 c.d=2 rm README.md",
+    "env -i a.b=1 rm README.md", "env -S 'a.b=1 rm README.md'",
+  ]);
+  expect("без обёртки такое слово — имя программы, а не присваивание", null, [
+    "a.b=1 rm README.md", "a-b=1 rm README.md",
+  ]);
+});
