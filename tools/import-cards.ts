@@ -119,8 +119,9 @@ const SAID = /the user said:\n([\s\S]*?)(?:\n\nNote: The user's next message|$)/
 // Служебные записи от имени пользователя — не слова владельца.
 const SERVICE = /^(?:\[Request interrupted|<(?:command-|local-command-|bash-|task-notification))/;
 
-// Напоминания и вставки IDE (открытый файл, выделенное) харнесс дописывает в сообщение владельца.
-const INSERTED = /<(system-reminder|ide_[a-z_]+)>[\s\S]*?<\/\1>/g;
+// Напоминания, вставки IDE (открытый файл, выделенное) и чужой текст из буфера: в записи владельца, но слова не его.
+const INSERTED = /<(system-reminder|ide_[a-z_]+|pasted_content)(?:\s[^>]*)?>[\s\S]*?<\/\1(?:\s[^>]*)?>/g;
+const ownWords = (text: string): string => text.replace(INSERTED, "").trim();
 
 const blocksOf = (line: Line): Block[] => (Array.isArray(line.message?.content) ? line.message.content : []);
 
@@ -133,7 +134,7 @@ const textOf = (content: unknown): string =>
 function ownerText(line: Line): string {
   if (line.type !== "user" || line.isMeta || line.isCompactSummary) return "";
   if (blocksOf(line).some((b) => b.type === "tool_result")) return "";
-  const text = textOf(line.message?.content).replace(INSERTED, "").trim();
+  const text = ownWords(textOf(line.message?.content));
   return SERVICE.test(text) ? "" : text;
 }
 
@@ -254,7 +255,7 @@ function parseSession(
         postpone(id, "отказ без вызова");
       } else {
         const rejection = { id, source: sourceOf(id, 1), date, tool: call.name, input: redact(JSON.stringify(call.input ?? null)) };
-        const said = SAID.exec(result)?.[1]?.trim();
+        const said = ownWords(SAID.exec(result)?.[1] ?? "");
         if (said) reject(rejection, said);
         else waiting.push(rejection);
       }
