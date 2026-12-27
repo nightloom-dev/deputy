@@ -618,10 +618,22 @@ function applied(words: string[]): string[] {
     .flatMap((command) => applied(command.words));
 }
 
+const EXEC = /^-(exec|execdir|ok|okdir)$/;
+
+/** Команды, которые `find` запускает через `-exec` и похожие: до `;` или `{} +`. */
+function execs(args: string[]): string[][] {
+  return args.flatMap((arg, i) => {
+    if (!EXEC.test(arg)) return [];
+    const rest = args.slice(i + 1);
+    const end = rest.findIndex((word, j) => word === ";" || (word === "+" && rest[j - 1] === "{}"));
+    return [end < 0 ? rest : rest.slice(0, end)];
+  });
+}
+
 /** Делает ли `find` с найденным одно из `programs`: `-delete` или `-exec` с любой обёрткой. */
 function findRuns(args: string[], programs: string[]): boolean {
   return args.includes("-delete") ||
-    args.some((arg, i) => /^-(exec|execdir|ok|okdir)$/.test(arg) &&
+    args.some((arg, i) => EXEC.test(arg) &&
       applied(args.slice(i + 1)).some((program) => programs.includes(program)));
 }
 
@@ -1133,6 +1145,13 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     else if (/^(python[\d.]*|node|ruby|perl)$/.test(program) &&
         heredocs.some((body) => PROTECTED.some((pattern) => pattern.test(body.replaceAll("\\/", "/"))))) {
       found.push("irreversible");
+    }
+    // Команда после `find -exec` — по той же таблице, и скрипт из её `sh -c` тоже.
+    for (const exec of program === "find" ? execs(args) : []) {
+      found.push(inspect(exec));
+      const [run, runArgs] = unwrap(exec);
+      const inner = SHELL.test(run) ? inlineScript(runArgs) : null;
+      if (inner !== null) runs([inner], []);
     }
 
     // Составная команда в конвейере, фоне и тело функции папку наружу не меняют.
