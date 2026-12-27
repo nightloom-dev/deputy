@@ -986,3 +986,22 @@ test("переделка вопроса: вход без вариантов не
   for (const i of inputs.keys()) assert.equal((await redo(`q${i}`, { reason: "да", "answer-0": "Redis" })).status, 409);
   assert.deepEqual(platform, []);
 });
+
+test("проскочившее: свой заголовок и список файлов, «Согласен» есть, «Переделать» нет", async (t) => {
+  const { db, admin, pub } = await start(t);
+  addRun(db, "r1", "задача");
+  db.createDecision({
+    id: "d1", runId: "r1", category: "other", tool: "drift",
+    input: { files: ["package.json", "src/a.ts"] }, status: "slipped",
+  });
+  db.updateRun("r1", { public: true, status: "done" });
+
+  const closed = await (await fetch(`${admin}/runs/r1`)).text();
+  assert.match(closed, /\[проскочило\] Файлы изменены без решения<\/h3>\s*<pre>package\.json\nsrc\/a\.ts<\/pre>/);
+  assert.match(closed, /<button>Согласен<\/button>/);
+  assert.doesNotMatch(closed, /drift|Переделать|Нельзя|чекпоинта нет|отложено без паузы/);
+
+  const open = await (await fetch(`${pub}/runs/r1`)).text();
+  assert.match(open, /\[slipped through\] Files changed without a decision<\/h3>\s*<pre>package\.json\nsrc\/a\.ts<\/pre>/);
+  assert.doesNotMatch(open, /drift/);
+});

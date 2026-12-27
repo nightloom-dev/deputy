@@ -47,12 +47,12 @@ function item(d: DecisionRecord, cards: Card[], run: Run, lastFork?: Run): Html 
       ? html`<p>Вы переделали: “${d.ownerReason ?? ""}”</p>`
       : d.ownerVerdict === "agree" ? html`<p>Вы согласились</p>` : "";
   return html`<article id="d-${d.id}">
-<h3>[${status(d)}] ${d.summary ?? d.tool}</h3>
+<h3>[${status(d)}] ${d.status === "slipped" ? "Файлы изменены без решения" : (d.summary ?? d.tool)}</h3>
 <pre>${wanted(d.input)}</pre>
 ${d.verdict ? html`<p>Заместитель: ${d.verdict.reason}</p>` : ""}
 ${cards.filter((c) => d.cardIds?.includes(c.id)).map(quote)}
 ${d.ownerVerdict === null && d.status !== "pending" ? agree : owner}
-${redoForm(d, run, lastFork)}
+${d.status === "slipped" ? "" : redoForm(d, run, lastFork)}
 </article>`;
 }
 
