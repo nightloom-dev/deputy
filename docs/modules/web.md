@@ -3,7 +3,7 @@
 - Владелец: naezo (см. OWNERS)
 - Пути: `src/deputy/server.ts`, `src/deputy/server.test.ts`, `src/deputy/pages/`
 - Контракты: `contracts/web.md`, `contracts/db.md`
-- Связанные ADR: ADR-0013, ADR-0018, ADR-0021
+- Связанные ADR: ADR-0013, ADR-0018, ADR-0021, ADR-0029
 - Для карточки: `read: docs/spec/SPEC.md#10. Хранение, docs/architecture/contracts/db.md#Контракт, docs/architecture/contracts/cards.md#Контракт` и сценарий задачи: AC-6 (отчёт), AC-9 (публичная), AC-32 (доступ), AC-34 (`/try`), AC-35 (переделка)
 
 ## Назначение
