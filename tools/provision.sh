@@ -96,6 +96,7 @@ ensure_grant() {
 
 # Node 24, Claude Code не ниже 2.1.349, пользователь сервиса. Печатает, что нашёл (A-7, A-9, A-10).
 # На work (там же, где sudo) — ещё репо проекта: без git runner держит каждый вызов. Повторный git init файлы не трогает.
+# Там же Postgres и база demo: demo-app без DATABASE_URL ходит в неё через сокет под именем процесса. Есть — не трогаем.
 # shellcheck disable=SC2016 # переменные раскрываются внутри Sprite
 ensure_runtime() {
   local name=$1 sudoer=$2
@@ -121,6 +122,22 @@ ensure_runtime() {
       sudo chmod 440 "/etc/sudoers.d/$1"
     fi
     if [ "$2" = sudo ]; then sudo -H -u "$1" git init -q "/home/$1/project"; fi
+    if [ "$2" = sudo ]; then
+      cd / # из домашней папки чужого пользователя psql ругается
+      if ! command -v pg_ctlcluster >/dev/null; then
+        sudo apt-get update
+        sudo apt-get install -y postgresql
+      fi
+      for _ in $(seq 30); do pg_isready -q && break; sleep 1; done
+      pg_isready -q || { echo "Postgres не отвечает 30 с: проверьте pg_lsclusters" >&2; exit 1; }
+      roles=$(sudo -u postgres psql -Atc "select rolname from pg_roles")
+      grep -Fxq "$1" <<<"$roles" || sudo -u postgres createuser --createdb "$1"
+      bases=$(sudo -u postgres psql -Atc "select datname from pg_database")
+      grep -Fxq demo <<<"$bases" || sudo -u postgres createdb --owner "$1" demo
+      sudo -u "$1" psql -d demo -c "select 1" >/dev/null
+      version=$(sudo -u postgres psql -Atc "show server_version")
+      echo "Postgres $version"
+    fi
     id "$1"
   ' "$RUN_AS" "$sudoer"
 }
