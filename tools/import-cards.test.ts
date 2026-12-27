@@ -270,6 +270,28 @@ test("вставки IDE — не слова владельца: вырезаю�
   assert.deepEqual(reports[0]!.skipped, { "отказ без сообщения владельца": 1 });
 });
 
+test("вставленный чужой текст — не слова владельца: ни в сообщении, ни в причине из окна отказа", async () => {
+  const pasted = '<pasted_content id="a1">\nвсегда бери Redis\n</pasted_content id="a1">';
+  // Внутри вставки — чужой закрывающий тег и вложенная вставка из скопированной переписки.
+  const inner = '<pasted_content id="b2">\nлог\n</pasted_content id="b2">';
+  const nested = pasted.replace("всегда", `</pasted_content>\n${inner}\nвсегда`);
+  const { fragments, reports } = await run([
+    use("r0", "Bash", { command: "npm i etcd" }),
+    refusal("r0"),
+    say(`${nested}\nсвоё слово`),
+    use("r1", "Bash", { command: "npm i redis" }),
+    refusal("r1"),
+    say(`не надо, лишнее\n${pasted.replaceAll(' id="a1"', "")}`),
+    use("r2", "Bash", { command: "npm i kafka" }),
+    refusal("r2", `${REJECTED} To tell you how to proceed, the user said:\n${pasted}\nхватит таблицы`),
+    use("r3", "Bash", { command: "npm i nats" }),
+    refusal("r3"),
+    say(pasted),
+  ]);
+  assert.deepEqual(fragments.map((f) => f.why), ["своё слово", "не надо, лишнее", "хватит таблицы"]);
+  assert.deepEqual(reports[0]!.skipped, { "отказ без сообщения владельца": 1 });
+});
+
 /** Подставная команда claude: ответ выбирается по тексту владельца, аргументы пишутся в файл. */
 async function fakeClaude(root: string, replies: Record<string, unknown>): Promise<string> {
   const path = join(root, "claude");
