@@ -365,6 +365,12 @@ function envWords(value: string): string[] {
   return words;
 }
 
+/** `${X}` — кроме `HOME` и `PWD`: те остаются путями. */
+const FOREIGN_VARIABLE = /\$\{(?!(?:HOME|PWD)\})[A-Za-z_]\w*\}/g;
+
+/** Второе прочтение значения `env -S`: `seen` — в нём встретилась чужая переменная, `drop` — читаем без неё. */
+const envReading = { drop: false, seen: false };
+
 /** Флаг обёртки, чьё значение — следующее слово (`-u`, `-iC`). */
 function takesNext(name: string, flag: string): boolean {
   return WRAPPERS[name]!.includes(flag) || endsWithFlag(flag, WRAPPERS[name]!, "");
@@ -377,13 +383,15 @@ function takesNext(name: string, flag: string): boolean {
 function splitString(args: string[]): string[] | null {
   const rest = skipFlags(args, WRAPPERS.env!, "");
   for (let i = 0; i < args.length - rest.length; i++) {
-    const found = /^(?:-[^-uCaS]*S|--split-string(?:=|$))(.*)$/s.exec(args[i]!);
+    const found = /^(?:-[^-uCaS]*S|--s(?:p(?:l(?:i(?:t(?:-(?:s(?:t(?:r(?:i(?:ng?)?)?)?)?)?)?)?)?)?)?(?:=|$))(.*)$/s.exec(args[i]!);
     if (!found) {
       if (takesNext("env", args[i]!)) i++; // `-u -S`: это имя переменной, не флаг
       continue;
     }
     const value = found[1] || (args[i + 1] ?? "");
-    return [...args.slice(0, i), ...envWords(value), ...args.slice(i + (found[1] ? 1 : 2))];
+    const without = value.replace(FOREIGN_VARIABLE, "");
+    envReading.seen ||= without !== value;
+    return [...args.slice(0, i), ...envWords(envReading.drop ? without : value), ...args.slice(i + (found[1] ? 1 : 2))];
   }
   return null;
 }
@@ -1176,6 +1184,18 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
   return strictest(found);
 }
 
+/**
+ * `env -S 'git${X} push'`: env раскроет чужую переменную, возможно в пустоту. Проверяем оба прочтения — как
+ * написано (переменная может нести найденное `find`) и без неё.
+ */
+function classifyCommand(script: string, ctx: WatchContext): Category | null {
+  Object.assign(envReading, { drop: false, seen: false });
+  const written = classifyScript(script, ctx, ctx.cwd);
+  if (!envReading.seen) return written;
+  envReading.drop = true;
+  return strictest([written, classifyScript(script, ctx, ctx.cwd)]);
+}
+
 // --- инструменты, кроме Bash
 
 /** Поля `package.json`, которые меняют набор или версии зависимостей. */
@@ -1287,7 +1307,7 @@ function toolPaths(tool: string, input: Record<string, unknown>, cwd: string): s
 export const classify: Classify = ({ tool, input }, ctx) => {
   const fields = Object(input) as Record<string, unknown>;
   if (tool === "Bash") {
-    return typeof fields.command === "string" ? classifyScript(fields.command, ctx, ctx.cwd) : null;
+    return typeof fields.command === "string" ? classifyCommand(fields.command, ctx) : null;
   }
   if (tool === "AskUserQuestion") return "question";
   const hitsProtected = toolPaths(tool, fields, ctx.cwd).some((path) =>
