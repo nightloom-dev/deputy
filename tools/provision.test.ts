@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
@@ -173,6 +173,93 @@ chmod +x "$HOME/.local/bin/claude"
     else await assert.rejects(run, /Claude Code ниже 2\.1\.349/);
   });
 }
+
+// Подставные команды Postgres: что установлено, кто есть в базе и что меняли — файлы в одной папке.
+const fakePostgres = {
+  sudo: 'if [ "$1" = -u ]; then export AS="$2"; shift 2; fi\nexec "$@"',
+  "apt-get": 'echo "apt-get $*" >>"$PG/changes"\nif [ "$1" = install ]; then cp "$PG/pg_ctlcluster" "$PG/bin/"; fi',
+  sleep: 'echo >>"$PG/sleeps"',
+  pg_isready: '[ ! -e "$PG/down" ]',
+  createuser: 'echo "$AS: createuser $*" >>"$PG/changes"\necho "${@: -1}" >>"$PG/roles"',
+  createdb: 'echo "$AS: createdb $*" >>"$PG/changes"\necho "${@: -1}" >>"$PG/bases"',
+  psql: `case "$*" in
+  *pg_roles*) cat "$PG/roles" ;;
+  *pg_database*) cat "$PG/bases" ;;
+  *server_version*) echo 18.1 ;;
+  "-d demo -c select 1") [ "$AS" = deputyd ] && grep -Fxq deputyd "$PG/roles" && grep -Fxq demo "$PG/bases" && [ ! -e "$PG/denied" ] ;;
+  *) exit 2 ;;
+esac`,
+};
+
+// Шаг Postgres ровно в том виде, в каком он ушёл на work, на подставных командах.
+async function postgres() {
+  const { changes } = (await (await stand())()).state;
+  const sent = changes.find((line) => line.startsWith("sprites exec") && line.includes("-s work") && line.includes("useradd")) ?? "";
+  const step = /if \[ "\$2" = sudo \]; then\n *cd \/[\s\S]*?echo "Postgres \$version"\n *fi/.exec(sent)?.[0];
+  assert.ok(step, sent);
+
+  const dir = await mkdtemp(join(tmpdir(), "provision-pg-"));
+  dirs.push(dir);
+  await mkdir(join(dir, "bin"));
+  for (const [name, body] of Object.entries(fakePostgres)) {
+    await writeFile(join(dir, "bin", name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  }
+  await writeFile(join(dir, "pg_ctlcluster"), "#!/bin/sh\n", { mode: 0o755 });
+  for (const file of ["roles", "bases", "changes", "sleeps"]) await writeFile(join(dir, file), "");
+  // Настоящие pg_ctlcluster и psql этой машины в PATH попасть не должны.
+  for (const tool of ["bash", "cat", "cp", "grep", "seq"]) await symlink(`/usr/bin/${tool}`, join(dir, "bin", tool));
+
+  const run = (sudoer = "sudo") =>
+    promisify(execFile)("bash", ["-c", `set -euo pipefail; ${step}`, "provision", "deputyd", sudoer], {
+      env: { PATH: join(dir, "bin"), PG: dir },
+    });
+  const lines = async (file: string) => (await readFile(join(dir, file), "utf8")).split("\n").filter(Boolean);
+  const touch = (file: string) => writeFile(join(dir, file), "");
+  const installed = () => copyFile(join(dir, "pg_ctlcluster"), join(dir, "bin", "pg_ctlcluster"));
+  return { run, lines, touch, installed, sleeps: async () => (await readFile(join(dir, "sleeps"), "utf8")).length };
+}
+
+test("Postgres, роль deputyd и база demo заводятся один раз", async () => {
+  const pg = await postgres();
+  assert.match((await pg.run()).stdout, /^Postgres 18\.1$/m);
+  const made = [
+    "apt-get update",
+    "apt-get install -y postgresql",
+    "postgres: createuser --createdb deputyd",
+    "postgres: createdb --owner deputyd demo",
+  ];
+  assert.deepEqual(await pg.lines("changes"), made);
+  await pg.run();
+  assert.deepEqual(await pg.lines("changes"), made);
+});
+
+test("поставленный руками Postgres не переустанавливается", async () => {
+  const pg = await postgres();
+  await pg.installed();
+  await pg.run();
+  assert.equal(count(await pg.lines("changes"), "apt-get"), 0);
+});
+
+test("на deputy Postgres не ставится", async () => {
+  const pg = await postgres();
+  await pg.run("no");
+  assert.deepEqual(await pg.lines("changes"), []);
+});
+
+test("Postgres не отвечает 30 секунд: понятная ошибка, в базу не пишем", async () => {
+  const pg = await postgres();
+  await pg.installed();
+  await pg.touch("down");
+  await assert.rejects(pg.run(), /Postgres не отвечает 30 с/);
+  assert.equal(await pg.sleeps(), 30);
+  assert.deepEqual(await pg.lines("changes"), []);
+});
+
+test("deputyd не подключился к demo: шаг падает", async () => {
+  const pg = await postgres();
+  await pg.touch("denied");
+  await assert.rejects(pg.run(), (error: { stdout: string }) => !error.stdout.includes("Postgres 18.1"));
+});
 
 test("на work заводится git-репо проекта от deputyd, runner получает его путь", async () => {
   const run = await stand();
