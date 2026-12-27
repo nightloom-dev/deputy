@@ -955,3 +955,26 @@ test("переделка вопроса: новый вариант из форм
   assert.deepEqual(request.verdict.answers, { "Очередь?": "Postgres" });
   assert.equal(db.listCards()[0]?.chosen, "Postgres");
 });
+
+test("переделка вопроса: вход без вариантов не роняет отчёт, кнопка выключена с причиной", async (t) => {
+  const { db, redo, read, platform } = await redoStand(t);
+  const inputs = [
+    { questions: [{ question: "Очередь?" }] },
+    { questions: [{ question: "Очередь?", options: "Redis" }] },
+    { questions: [{ question: "Очередь?", options: [] }] },
+    { questions: [null] },
+    { questions: "Очередь?" },
+    { questions: [] },
+    null,
+  ];
+  inputs.forEach((input, i) => {
+    const id = `q${i}`;
+    db.createDecision({ id, runId: "r1", toolUseId: `t-${id}`, category: "question", tool: "AskUserQuestion", input });
+    db.recordResult(id, { summary: id, verdict: { kind: "hold", reason: "непонятно" }, checkpointId: id });
+    db.setDecisionStatus(id, "decided");
+  });
+  const body = await read("/runs/r1");
+  assert.equal(body.match(/disabled>Переделать<\/button> Нельзя: вопрос записан без вариантов ответа/g)?.length, inputs.length);
+  for (const i of inputs.keys()) assert.equal((await redo(`q${i}`, { reason: "да", "answer-0": "Redis" })).status, 409);
+  assert.deepEqual(platform, []);
+});

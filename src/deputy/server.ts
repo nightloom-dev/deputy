@@ -166,8 +166,9 @@ async function redo(db: Db, night: Night, req: IncomingMessage, id: string): Pro
   const decision = db.getDecision(id);
   if (!decision) return NOT_FOUND;
   const form = new URLSearchParams(body);
+  const questions = decision.category === "question" ? (asked(decision.input) ?? []) : [];
   const answers = Object.fromEntries(
-    asked(decision.input).flatMap(({ question, multiSelect }, i) => {
+    questions.flatMap(({ question, multiSelect }, i) => {
       const picked = form.getAll(`answer-${i}`);
       return picked.length ? [[question, multiSelect ? picked : picked[0]!]] : [];
     }),
