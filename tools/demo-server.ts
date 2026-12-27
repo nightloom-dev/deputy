@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { ACTION_OPTION, RunnerEventSchema, type Card, type Judge, type RunnerEvent } from "../src/contract.ts";
 import { openDb } from "../src/deputy/db.ts";
 import { makeDecide } from "../src/deputy/decide.ts";
-import { makeNight } from "../src/deputy/night.ts";
+import { makeNight, type Runner } from "../src/deputy/night.ts";
 import { listen } from "../src/deputy/server.ts";
 
 const RUN_ID = "run-night-1";
@@ -40,6 +40,19 @@ const judge: Judge = async ({ input, category }) => {
   return { summary: found.summary, category, matches };
 };
 
+/** Форк переделки: ответ владельца принят, ход сразу закончен. */
+function forkRunner(lastSeq: number): Runner {
+  let runId = RUN_ID; // до POST /run в форке события исходной ночи
+  return {
+    run: async (request) => void (runId = request.runId),
+    stop: async () => {},
+    events: async function* () {
+      yield { seq: lastSeq + 1, ts: new Date().toISOString(), runId, type: "done", result: "Готово", costUsd: 0.1, turns: 1 };
+    },
+    state: async () => ({ runId, sessionId: null, status: "deferred", lastSeq }),
+  };
+}
+
 async function recordNight() {
   const events: RunnerEvent[] = readFileSync(new URL("../fixtures/night.jsonl", import.meta.url), "utf8")
     .trim()
@@ -63,7 +76,7 @@ async function recordNight() {
     decide,
     sprites: { checkpoint: async () => {}, fork: async () => {}, destroy: async () => {} },
     keepAwake: { hold: async () => {}, release: async () => {} },
-    runner: () => ({
+    runner: (sprite) => sprite !== "work" ? forkRunner(events.at(-1)!.seq) : ({
       run: async () => {},
       stop: async () => {},
       events: async function* () {
