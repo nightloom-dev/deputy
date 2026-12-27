@@ -408,7 +408,7 @@ test("запуск: параметры SPEC §6 все, лимиты из зап
   assert.equal(options.allowDangerouslySkipPermissions, true);
   assert.equal(options.hooks!.PreToolUse![0]!.onFailure, "block");
   assert.deepEqual(options.disallowedTools, ["Agent"]);
-  assert.deepEqual(options.settings, { disableAllHooks: false });
+  assert.deepEqual(options.settings, { disableAllHooks: false, autoMemoryEnabled: false });
   assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code", append: APPEND });
   assert.equal(options.maxTurns, 10);
   assert.equal(options.maxBudgetUsd, 1);

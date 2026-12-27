@@ -127,6 +127,7 @@ test("все четыре режима, пять чисел в results.json и �
   // Условия: общие параметры, настройки человека не грузятся, CLAUDE.md и prompt-хук — только в своих режимах.
   assert.ok(seen.every((s) => s.options.settingSources?.join() === "project" && !existsSync(s.cwd)));
   assert.deepEqual(seen.filter((s) => s.memory).map((s) => s.memory!.includes(CARD.why)), [true]);
+  assert.ok(seen.every((s) => Object(s.options.settings).autoMemoryEnabled === false)); // A-65
   const hook = seen.find((s) => s.mode === "prompt_hook")!.options.settings;
   assert.match(JSON.stringify(hook), /"type":"prompt".*новых сервисов не надо/);
 
