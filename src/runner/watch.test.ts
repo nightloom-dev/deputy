@@ -333,6 +333,16 @@ describe("флаги со значением и остальные формы (A
     const next = { ...ctx, tracked: new Set(["app/[id]/page.tsx"]) };
     assert.equal(classify({ tool: "Bash", input: { command: "rm 'app/[id]/page.tsx'" } }, next), "delete");
   });
+  expect("irreversible: команда после find -exec", "irreversible", [
+    "find . -exec git push \\;", "find . -exec env -S 'git push' \\;", "find . -execdir sudo git push {} +",
+    "find . -ok git push \\;", "find . -exec sh -c 'git push' \\;", "find . -exec echo {} \\; -exec git push \\;",
+    "find . -exec env -S 'git${X} push' \\;",
+  ]);
+  expect("dependency: команда после find -exec", "dependency", ["find . -maxdepth 0 -exec npm install left-pad \\;"]);
+  expect("после find -exec — не решение", null, [
+    "find . -exec git status \\;", "find . -exec echo git push \\;", "find . -exec grep -l push {} +",
+    "find . -exec wc -l {} \\; -name push",
+  ]);
   expect("find без удаления файлов под git — не решение", null, [
     "find . -name '*.ts'", "find . -name '*.pyc' -delete", "find . -name node_modules -exec rm -rf {} +",
     "find /tmp -delete",
