@@ -137,6 +137,8 @@ export type NightDeps = {
   keepAwake: KeepAwake;
   now: () => Date;
   newId?: () => string;
+  /** Адрес приложения на Sprite, для отчёта (A-63); не задан — runs.app_url пуст. */
+  appUrl?: (sprite: string) => string;
   /** Пауза перед повтором. */
   pause?: (ms: number) => Promise<void>;
 };
@@ -585,6 +587,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     const seq = await makeFork(decision.checkpointId, parent.sprite, sprite, replaceFork);
     const { task, rules, limits } = parent;
     db.createRun({ id: runId, sprite, task, rules, limits, parentRunId: parent.id, redoDecisionId: decision.id });
+    db.updateRun(runId, { appUrl: deps.appUrl?.(sprite) });
     // ответ владельца записан решением новой ночи: после перезапуска deputy отправит его же
     db.handleEvent(runId, seq, () => {
       const id = newId();
@@ -614,6 +617,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     start: async ({ task, rules, limits }) => {
       const runId = newId();
       db.createRun({ id: runId, sprite: deps.sprite, task, rules, limits });
+      db.updateRun(runId, { appUrl: deps.appUrl?.(deps.sprite) });
       launch(runId, false);
       return runId;
     },

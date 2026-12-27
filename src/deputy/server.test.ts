@@ -18,7 +18,7 @@ import { openDb, type Db } from "./db.ts";
 import { makeNight } from "./night.ts";
 import { loadResults, modeTotals } from "./pages/results.ts";
 import { loadTranslations, type Translations } from "./pages/translations.ts";
-import { listen } from "./server.ts";
+import { appUrlFrom, listen } from "./server.ts";
 
 // Только то, что важно этим тестам: id (из него и source) и тексты.
 const card = (id: string, texts: { question?: string; why?: string } = {}): Card => ({
@@ -521,6 +521,7 @@ test("процесс: POST /runs доходит до runner, запрет воз
     DEPUTY_TRANSLATIONS: translationsPath, DEPUTY_RESULTS: resultsPath, DEPUTY_VIDEO_URL: "https://example.com/v",
     DEPUTY_DB: dbPath, DEPUTY_RUNNER_URL: runner, ANTHROPIC_BASE_URL: model, ANTHROPIC_API_KEY: "sprites",
     DEPUTY_MODEL: "claude-fake", DEPUTY_WORK_SPRITE: "work-test",
+    DEPUTY_APP_URL: "https://{sprite}-abc12.sprites.app",
   });
 
   const home = await (await fetch(`${pub}/`)).text();
@@ -555,6 +556,7 @@ test("процесс: POST /runs доходит до runner, запрет воз
   assert.match(decision?.checkpointError ?? "", /Sprites ещё не написан/);
   assert.equal(decision?.checkpointId, null);
   assert.equal(db.getRun(resume.runId)?.sprite, "work-test");
+  assert.equal(db.getRun(resume.runId)?.appUrl, "https://work-test-abc12.sprites.app");
 });
 
 test("процесс: незаконченная ночь из файла базы подхватывается при старте", { timeout: 30_000 }, async (t) => {
@@ -575,6 +577,12 @@ test("процесс: незаконченная ночь из файла баз
     DEPUTY_DB: dbPath, DEPUTY_RUNNER_URL: runner, ANTHROPIC_API_KEY: "sprites", DEPUTY_TRANSLATIONS: broken,
   });
   assert.equal(await asked.promise, "/state");
+});
+
+test("DEPUTY_APP_URL: имя Sprite вместо {sprite}; без переменной или без {sprite} адреса нет", () => {
+  assert.equal(appUrlFrom("https://{sprite}-abc12.sprites.app")?.("redo-1"), "https://redo-1-abc12.sprites.app");
+  assert.equal(appUrlFrom(undefined), undefined);
+  assert.equal(appUrlFrom("https://work-abc12.sprites.app"), undefined);
 });
 
 const startFields = (patch: Record<string, string> = {}) =>
