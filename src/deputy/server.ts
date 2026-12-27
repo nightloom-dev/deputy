@@ -22,7 +22,7 @@ import { html, page } from "./pages/html.ts";
 import { lastValues, START_FIELDS, startPage, type StartValues } from "./pages/start.ts";
 import { loadTranslations, translatable, type Translations } from "./pages/translations.ts";
 import { TRY_CALLS, tryPage } from "./pages/try.ts";
-import { makeSprites } from "./sprites.ts";
+import { makeSprites, platformCall } from "./sprites.ts";
 
 export type Deps = {
   db: Db; night: Night; decide: Decide; videoUrl?: string; results?: EvalResults; translations?: Translations;
@@ -340,13 +340,7 @@ function main(env: NodeJS.ProcessEnv): void {
     ...(appUrl && { appUrl }),
     db,
     decide,
-    // Настоящий вызов платформы ещё не написан (A-3): чекпоинта нет, причина — в решении, ночь идёт дальше.
-    sprites: makeSprites(
-      async () => {
-        throw new Error("вызов платформы Sprites ещё не написан");
-      },
-      (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    ),
+    sprites: makeSprites(platformCall(), (ms) => new Promise((resolve) => setTimeout(resolve, ms))),
     sprite: work,
     runner: (sprite) => makeRunner(sprite, toRunner),
     keepAwake: makeKeepAwake(),
