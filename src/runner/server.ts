@@ -218,7 +218,7 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
       },
       canUseTool: async () => ({ behavior: "deny", message: "подтверждать некому" }),
       disallowedTools: ["Agent"],
-      settings: { disableAllHooks: false },
+      settings: { disableAllHooks: false, autoMemoryEnabled: false }, // память лежит в ~/.claude (A-65)
       systemPrompt: { type: "preset", preset: "claude_code", append: APPEND },
       maxTurns: request.limits.maxTurns,
       maxBudgetUsd: request.limits.maxBudgetUsd,

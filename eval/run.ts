@@ -172,7 +172,7 @@ async function converse(o: Settings, mode: Mode, prompt: string, cwd: string, fo
         ...options,
         settingSources: ["project"], // настройки и CLAUDE.md человека в сравнение не попадают
         ...(mode === "deputy" ? {} : { hooks: observe }),
-        ...(mode === "prompt_hook" ? { settings: { disableAllHooks: false, hooks: promptHook } } : {}),
+        ...(mode === "prompt_hook" ? { settings: { ...Object(options.settings), hooks: promptHook } } : {}),
       },
     });
     for await (const message of messages) {

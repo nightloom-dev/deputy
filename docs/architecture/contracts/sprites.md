@@ -10,8 +10,24 @@ type Sprites = {
 };
 ~~~
 
-После пяти неудачных повторов промис отклоняется, `message` — причина: `night` пишет её в `checkpoint_error`. Способ
-вызова платформы — после проверки №3 (A-3).
+После пяти неудачных повторов промис отклоняется, `message` — причина: `night` пишет её в `checkpoint_error`. Токен не
+нужен: хватает грантов (A-3, H-4).
+
+## Вызов платформы
+
+HTTP через unix-сокет `/.sprite/api.sock`, тело и ответ — JSON. Снято на стенде 27.12 (deputy-8e7.16).
+
+| Действие | Запрос | Успех |
+|---|---|---|
+| чекпоинт | `POST /v1/sprites/<sprite>/control/checkpoint` `{"id":"<id>"}` | 200, `id`, `checkpoint_id`, `drives` |
+| форк | `POST /v1/sprites/<sprite>/control/fork` `{"id":"<checkpointId>","new_sprite_name":"<name>"}` | 200, `sprite.name` |
+| удаление | `POST /v1/sprites/<sprite>/control/destroy` | 200, `{"status":"deleting"}`; повтор — тоже 200 |
+
+Ошибка — `{"error":{"code","message","details","request_id"}}`:
+
+- `409 checkpoint_already_exists` — ID занят. ID равен ID решения, значит чекпоинт наш: это успех.
+- `404 checkpoint_not_found` — форк с чекпоинта, которого нет.
+- `402 free_plan_limit` — на бесплатном тарифе не больше трёх Sprite: `work`, `deputy` и один форк. Не повторяем.
 
 ## Правила (SPEC §7)
 
@@ -22,5 +38,5 @@ type Sprites = {
 - Форк создаётся остановленным и просыпается от первого запроса. Адреса его сервисов закрыты.
 - Метки копируются: runner форка доступен по `http://runner--ИМЯ.sprite.internal/` без новых грантов.
 - Основной способ — гранты от метки `deputy` к метке `work`: `sprite.checkpoint`, `sprite.fork`, `sprite.start`,
-  `sprite.destroy`. Запасной — ограниченный токен с этими действиями и `create`.
+  `sprite.destroy`. Запасной по SPEC — ограниченный токен с этими действиями и `create` — не понадобился.
 - Лимит расходов форк не наследует, а ставить его может только администратор организации: `sprites` его не трогает (A-62).
