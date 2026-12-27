@@ -375,9 +375,20 @@ function splitString(args: string[]): string[] | null {
     const found = /^(?:-[^-uCaS]*S|--split-string(?:=|$))(.*)$/s.exec(args[i]!);
     if (!found) continue;
     const value = found[1] || (args[i + 1] ?? "");
-    return [...envWords(value), ...args.slice(i + (found[1] ? 1 : 2))];
+    return [...args.slice(0, i), ...envWords(value), ...args.slice(i + (found[1] ? 1 : 2))];
   }
   return null;
+}
+
+/** Папка из `env -C` и `--chdir`, в том числе слитно (`-iC/opt`); повторный флаг перебивает прежний. */
+function envDirectory(flags: string[]): string[] {
+  let found: string | undefined;
+  for (let i = 0; i < flags.length; i++) {
+    const joined = /^(?:--chdir(?:=|$)|-[^-uCS]*C)(.*)$/s.exec(flags[i]!);
+    if (joined) found = joined[1] || flags[++i];
+    else if (WRAPPERS.env!.includes(flags[i]!) || endsWithFlag(flags[i]!, WRAPPERS.env!, "")) i++; // `-u -C`
+  }
+  return found === undefined ? [] : [found];
 }
 
 /** Аргументы без флагов и их значений. */
@@ -406,7 +417,9 @@ function unwrap(words: string[]): [string, string[], string[]] {
     if (split) rest = [first, ...split];
     else if (KEYWORDS.has(first) || ASSIGNMENT.test(first)) rest = rest.slice(1);
     else if (Object.hasOwn(WRAPPERS, name)) {
-      rest = skipFlags(rest.slice(1), WRAPPERS[name]!, ATTACHED_ONLY[name] ?? "");
+      const args = rest.slice(1);
+      rest = skipFlags(args, WRAPPERS[name]!, ATTACHED_ONLY[name] ?? "");
+      if (name === "env") chdirs.push(...envDirectory(args.slice(0, args.length - rest.length)));
       if (name === "timeout") rest = rest.slice(1); // длительность
     } else if (/^python[\d.]*$/.test(name) && rest[1] === "-m") rest = rest.slice(2);
     else {
@@ -1018,7 +1031,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     const code = codeOf(command);
     const [program, args, chdirs] = unwrap(code);
     const shellDir = dirs[0] ?? ctx.cwd;
-    // `uv --directory` и `poetry -C` меняют папку команды, но не оболочки: `$PWD`, `$( … )` и `>` считаются от прежней.
+    // `env -C`, `uv --directory` и `poetry -C` меняют папку команды, но не оболочки: `$PWD`, `$( … )` и `>` считаются от прежней.
     const dir = chdirs.reduce((from, to) => changeDir([to], from, ctx.cwd), shellDir);
     const expanded = (list: string[]) =>
       dir === shellDir ? list : list.map((word) => word.replace(/\$\{?PWD\}?/g, () => masked(shellDir)));
