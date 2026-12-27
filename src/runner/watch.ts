@@ -863,6 +863,93 @@ function scriptName(name: string): Category | null {
   return /migrat/i.test(name) && !/status|list|check/i.test(name) ? "schema" : null;
 }
 
+// --- скрипты package.json
+
+/** Команды самих pnpm и yarn: краткая форма с таким словом скрипт не запускает. */
+const NOT_SCRIPTS = new Set(["run", "run-script", "exec", "dlx", "x", "publish", "global", "workspace"]);
+const FOLDER_FLAG = /^(?:--prefix|--dir|--cwd|-C)(?:=(.*))?$/s;
+
+/** Какой скрипт запускает команда, что ей дописано и какую папку назвали флагом. */
+function scriptCall(program: string, args: string[]): { name: string; extra: string[]; folder?: string } | null {
+  if (!Object.hasOwn(NODE_FLAGS, program)) return null;
+  const [sub = "", second] = positional(args, NODE_FLAGS[program]!).filter((arg) => arg !== "true" && arg !== "false");
+  let name: string | undefined;
+  if (sub === "run" || sub === "run-script") name = second;
+  else if (program === "npm") name = ["test", "t", "tst"].includes(sub) ? "test" : sub === "start" ? sub : undefined;
+  else if (program === "pnpm" && sub === "t") name = "test";
+  else if (program !== "bun" && !NOT_SCRIPTS.has(sub) && !NODE_DEPENDENCY[program]!.includes(sub)) name = sub;
+  if (!name) return null;
+  const dash = args.indexOf("--");
+  let folder: string | undefined;
+  for (let i = 0; i < (dash < 0 ? args.length : dash); i++) {
+    const flag = FOLDER_FLAG.exec(args[i]!);
+    if (flag) folder = flag[1] ?? args[++i];
+  }
+  // npm забирает себе только флаги: скрипту идут позиционные после имени и всё после `--`. Остальные отдают всё после имени.
+  let extra = args.slice(args.indexOf(name) + 1);
+  if (program === "npm") {
+    const before = positional(dash < 0 ? args : args.slice(0, dash), NODE_FLAGS.npm)
+      .filter((arg) => arg !== "true" && arg !== "false");
+    const after = dash < 0 ? [] : args.slice(dash + 1);
+    extra = [...before, ...after].slice(sub === "run" || sub === "run-script" ? 2 : 1);
+  } else if (extra[0] === "--") extra = extra.slice(1);
+  return { name, extra, folder };
+}
+
+/** Скрипты ближайшего `package.json` от `folder` вверх — так его ищут сами менеджеры. */
+function packageScripts(folder: string, ctx: WatchContext): { folder: string; scripts: Record<string, unknown> } | null {
+  for (;;) {
+    // Не прочитать или не разобрать — решаем по самой команде: падение хука остановит ночь.
+    try {
+      const text = ctx.readFile(posix.join(folder, "package.json"));
+      if (text !== null) {
+        const json = Object(JSON.parse(text.replace(/^\uFEFF/, ""))) as Record<string, unknown>;
+        return { folder, scripts: Object(json.scripts) as Record<string, unknown> };
+      }
+    } catch {
+      return null;
+    }
+    if (folder === "/") return null;
+    folder = posix.dirname(folder);
+  }
+}
+
+/**
+ * Скрипты одного прохода: `running` — открытые сейчас (защита от цикла), `done` — уже разобранные и их найденное
+ * `find` (без повторов дерево вызовов не растёт вдвое на каждом уровне).
+ */
+const scriptRuns = { running: new Set<string>(), done: new Map<string, Search[]>() };
+
+/** Тело скрипта вместе с `preX` и `postX` — обычная команда из папки `package.json`; `output` — что найдёт `find`. */
+function classifyPackageScript(words: string[], ctx: WatchContext, dir: string, stdin: Search[],
+  output: Search[]): Category | null {
+  const [program, args] = unwrap(words);
+  const call = scriptCall(program, args);
+  if (!call) return null;
+  const found = packageScripts(call.folder === undefined ? dir : resolveTarget(dir, call.folder), ctx);
+  if (!found || !Object.hasOwn(found.scripts, call.name)) return null;
+  const id = JSON.stringify([found.folder, call.name]);
+  if (scriptRuns.running.has(id)) return null;
+  const key = JSON.stringify([id, call.extra, stdin]);
+  const known = scriptRuns.done.get(key);
+  if (known) {
+    output.push(...known);
+    return null; // категория уже учтена там, где скрипт разбирали
+  }
+  const extra = call.extra.map((arg) => ` '${arg.replaceAll("'", `'\\''`)}'`).join("");
+  const own: Search[] = [];
+  scriptRuns.running.add(id);
+  const categories = [`pre${call.name}`, call.name, `post${call.name}`].map((name) => {
+    const body = Object.hasOwn(found.scripts, name) ? found.scripts[name] : undefined;
+    if (typeof body !== "string") return null;
+    return classifyScript(name === call.name ? body + extra : body, ctx, found.folder, own, new Map(), stdin);
+  });
+  scriptRuns.running.delete(id);
+  scriptRuns.done.set(key, own);
+  output.push(...own);
+  return strictest(categories);
+}
+
 /** Pathspec на всё дерево: откат названных файлов — не решение, его требует `drift`. */
 const WHOLE_TREE = [".", "./", ":/"];
 
@@ -1390,6 +1477,10 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     }
     for (let i = 0; i < open; i++) groups.push({ input, output: [] });
     found.push(inspect(code));
+    const printed: Search[] = [];
+    found.push(classifyPackageScript(code, ctx, dir, input, printed));
+    feed = [...feed, ...printed];
+    searches.push(...printed);
 
     // Кавычки после разбора не различить: `$PWD` во вложенном скрипте — папка обёртки (`'…'`) или оболочки (`"…"`),
     // поэтому проверяем оба прочтения.
@@ -1410,7 +1501,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     }
     // Команда после `find -exec` — по той же таблице, и скрипт из её `sh -c` тоже.
     for (const exec of program === "find" ? execs(args) : []) {
-      found.push(inspect(exec));
+      found.push(inspect(exec), classifyPackageScript(exec, ctx, dir, [], []));
       const [run, runArgs] = unwrap(exec);
       const inner = SHELL.test(run) ? inlineScript(runArgs) : null;
       if (inner !== null) runs([inner], []);
@@ -1471,10 +1562,15 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
  */
 function classifyCommand(script: string, ctx: WatchContext): Category | null {
   Object.assign(envReading, { drop: false, seen: false });
-  const written = classifyScript(script, ctx, ctx.cwd);
+  const read = () => {
+    scriptRuns.running.clear();
+    scriptRuns.done.clear();
+    return classifyScript(script, ctx, ctx.cwd);
+  };
+  const written = read();
   if (!envReading.seen) return written;
   envReading.drop = true;
-  return strictest([written, classifyScript(script, ctx, ctx.cwd)]);
+  return strictest([written, read()]);
 }
 
 // --- инструменты, кроме Bash
