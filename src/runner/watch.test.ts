@@ -306,7 +306,18 @@ describe("флаги со значением и остальные формы (A
     "find src | rm $(head -n 5)", "find src | rm $(cat | sort)", "find src | rm $(date; cat)",
     "find src | rm $(grep ts)", "find src | rm $(timeout 1 cat)", "find src | rm \"$(echo \"$(cat)\")\"",
   ]);
+  expect("delete: длинные формы и слитные флаги фильтров не принимаются за файл", "delete", [
+    "find src | rm $(head --lines 5)", "find src | rm $(tail --bytes 100)", "find src | rm $(head -qn 5)",
+    "find src | rm $(sort -rk 2)", "find src | rm $(cut --delimiter : -f1)",
+  ]);
+  expect("delete: stdin под другим именем и git, читающий вход", "delete", [
+    "find src | rm $(cat /dev/fd/0)", "find src | rm $(cat /proc/self/fd/0)", "find src | rm $(<&0)",
+    "find src | rm $(git stripspace)", "find src | rm $(git cat-file --batch-check)",
+    "find src | rm $(git -C . hash-object --stdin)",
+  ]);
   expect("$( … ), не читающая stdin, его не отдаёт", null, [
+    "find src | rm $(head -qn 5 /tmp/list)", "find src | rm $(cut --delimiter=: -f1 /tmp/list)",
+    "find src | rm $(git -C . rev-parse HEAD)",
     "find src | sh -c 'rm /tmp/a-$(date +%s)'", "find src | rm $(cat /tmp/list)", "find src | rm $(< /tmp/list)",
     "find src | rm $(head -n 5 /tmp/list)", "find src | rm $(cat /tmp/list | sort)",
     "find src | rm /tmp/a-$(git rev-parse HEAD)",

@@ -1011,31 +1011,46 @@ function closersOf(commands: Command[]): (Command | undefined)[] {
 }
 
 /** Программы, чей вывод от stdin не зависит. */
-const DEAF = new Set(["[", "basename", "cd", "date", "dirname", "echo", "false", "find", "git", "hostname", "id", "ls",
+const DEAF = new Set(["[", "basename", "cd", "date", "dirname", "echo", "false", "find", "hostname", "id", "ls",
   "mktemp", "printf", "pwd", "readlink", "realpath", "seq", "stat", "test", "true", "uname", "which", "whoami"]);
+
+/** Подкоманды git, не читающие stdin без `--stdin` и `-`; `stripspace`, `cat-file` и прочие считаются читающими. */
+const DEAF_GIT = new Set(["branch", "config", "describe", "diff", "log", "ls-files", "merge-base", "remote", "rev-list",
+  "rev-parse", "show", "status", "symbolic-ref", "tag"]);
 
 /** Фильтры читают stdin только без файла в аргументах; значения — их флаги со значением отдельным словом. */
 const FILTERS: Record<string, string[]> = {
-  cat: [], tac: [], rev: [], nl: ["-b", "-s", "-w"], wc: [], head: ["-n", "-c"], tail: ["-n", "-c"],
-  sort: ["-k", "-t", "-o", "-S", "-T"], uniq: ["-f", "-s", "-w"], cut: ["-b", "-c", "-d", "-f"],
+  cat: [], tac: ["-s"], rev: [], nl: ["-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"], wc: [],
+  head: ["-n", "-c"], tail: ["-n", "-c", "-s"], sort: ["-k", "-t", "-o", "-S", "-T"], uniq: ["-f", "-s", "-w"],
+  cut: ["-b", "-c", "-d", "-f"],
 };
+
+/** Слово, называющее stdin: `-`, `--stdin`, `/dev/fd/0`, `--files0-from=-`. */
+const STDIN_WORD = /^(?:--stdin|(?:--[^=]+=)?(?:-|\/dev\/(?:stdin|fd\/0)|\/proc\/[^/]+\/fd\/0))$/;
+
+/** Нет ли у фильтра файла вместо stdin. Незнакомый длинный флаг мог забрать слово следом — тогда это не файл. */
+function filtersInput(args: string[], withValue: string[]): boolean {
+  if (args.some((arg) => /^--[^=]+$/.test(arg))) return true;
+  const spread = args.map((arg) => (endsWithFlag(arg, withValue, "") ? `-${arg.at(-1)}` : arg)); // `-qn 5` → `-n 5`
+  return positional(spread, withValue).length === 0;
+}
 
 /**
  * Может ли `$( … )` с этим скриптом отдать наружу вход своей команды: `$(cat)` — да, `$(date)` и `$(cat /tmp/a)` —
  * нет. Незнакомая программа считается читающей.
  */
 function readsInput(script: string): boolean {
+  if (/<&\s*["']?0(?!\d)/.test(script)) return true; // `<&0`: парсер оператор не хранит
   return parse(script).some((command, i, commands) => {
     if (commands[i - 1]?.op === "|") return false; // читает конвейер: его начало проверено само
     if (command.substitutions.some(readsInput)) return true;
     const code = codeOf(command);
-    if ([...code, ...command.redirects].some((word) => word === "/dev/stdin" || word === "-" || word === "--stdin")) {
-      return true;
-    }
+    if ([...code, ...command.redirects].some((word) => STDIN_WORD.test(word))) return true;
     if (code.some((word) => posix.basename(word) === "xargs")) return true;
     const [program, args] = unwrap(code);
     if (program === "" || command.heredocs.length || DEAF.has(program)) return false;
-    return !Object.hasOwn(FILTERS, program) || positional(args, FILTERS[program]).length === 0;
+    if (program === "git") return !DEAF_GIT.has(skipFlags(args, ["-C", "-c", "--git-dir", "--work-tree"])[0] ?? "");
+    return !Object.hasOwn(FILTERS, program) || filtersInput(args, FILTERS[program]!);
   });
 }
 
