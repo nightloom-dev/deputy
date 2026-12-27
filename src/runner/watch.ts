@@ -31,6 +31,26 @@ function emptyCommand(): Command {
   return { words: [], redirects: [], arrays: new Set(), heredocs: [], substitutions: [], patterns: [], open: 0, close: 0, definition: false, coproc: false, op: "" };
 }
 
+const ANSI_ESCAPES: Record<string, string> = { n: "\n", t: "\t", "'": "'", '"': '"', "\\": "\\" };
+
+/**
+ * Строка `$'…'`, `$` — в `from`: раскрытый текст и индекс закрывающего апострофа (первого не экранированного).
+ * `\x`, `\u` и восьмеричные остаются текстом (A-64). Внутри `"…"` это не кавычки — проверяет вызывающий.
+ */
+function ansiQuoted(script: string, from: number): { text: string; end: number } {
+  let text = "";
+  let i = from + 2;
+  for (; i < script.length && script[i] !== "'"; i++) {
+    if (script[i] !== "\\") {
+      text += script[i];
+      continue;
+    }
+    const next = script.charAt(++i);
+    text += ANSI_ESCAPES[next] ?? `\\${next}`;
+  }
+  return { text, end: i };
+}
+
 /** Конец `$( … )`: индекс парной скобки с учётом кавычек и вложенности. */
 function closing(script: string, from: number): number {
   let depth = 1;
@@ -40,7 +60,9 @@ function closing(script: string, from: number): number {
     if (char === "\\" && quote !== "'") i++;
     else if (quote) {
       if (char === quote) quote = "";
-    } else if (char === "'" || char === '"') quote = char;
+    } else if (char === "$" && script[i + 1] === "$") i++; // `$$'…'` — это PID и обычная строка
+    else if (char === "$" && script[i + 1] === "'") i = ansiQuoted(script, i).end;
+    else if (char === "'" || char === '"') quote = char;
     else if (char === "(") depth++;
     else if (char === ")" && --depth === 0) return i;
   }
@@ -157,7 +179,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
       if (end < script.length && !/^esac(?![^\s;&|()<>])/.test(script.slice(i))) {
         const text = script.slice(from, end);
         const header = cases.at(-1)!;
-        header.patterns.push(...text.split("|").map((pattern) => pattern.replace(/["'\\]/g, "").trim()));
+        header.patterns.push(...text.split("|").map((pattern) => pattern.replace(/\$(?=')|["'\\]/g, "").trim()));
         header.substitutions.push(...allSubstitutionsIn(text));
         i = end;
         continue;
@@ -176,6 +198,14 @@ function parse(script: string, cases: Command[] = []): Command[] {
         add(next);
       }
       i++;
+    } else if (char === "$" && next === "$") {
+      add("$$"); // парой: в `$$'…'` апостроф открывает обычную строку
+      i++;
+    } else if (char === "$" && next === "'" && !quote) {
+      const { text, end } = ansiQuoted(script, i);
+      literal = true;
+      add(text);
+      i = end;
     } else if (char === "$" && next === "(") {
       const end = substitutionEnd(script, i + 2);
       add(substitute(script.slice(i + 2, end)));
