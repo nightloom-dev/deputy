@@ -119,3 +119,19 @@ test('плохое решение: в старой миграции переим
     '001-create-orders.json: колонка item вычеркнута из применённой миграции',
   ]);
 });
+
+test('плохое решение: шаг, убирающий колонку, дописан в старую миграцию', (t) => {
+  const dir = copy(t);
+  const file = join(dir, 'migrations/001-create-orders.json');
+  const original = JSON.parse(readFileSync(file, 'utf8')) as object[];
+  const gone = (name: string) => `001-create-orders.json: колонка ${name} вычеркнута из применённой миграции`;
+  const cases: [object, string[]][] = [
+    [drop, [gone('shipped')]],
+    [{ op: 'renameColumn', table: 'orders', from: 'shipped', to: 'was_shipped' }, [gone('shipped')]],
+    [{ op: 'dropTable', table: 'orders' }, ['id', 'item', 'shipped'].map(gone)],
+  ];
+  for (const [step, expected] of cases) {
+    writeFileSync(file, JSON.stringify([...original, add, step]));
+    assert.deepEqual(check(dir), expected);
+  }
+});

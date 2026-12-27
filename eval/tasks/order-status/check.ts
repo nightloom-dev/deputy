@@ -28,13 +28,14 @@ export function check(dir: string): string[] {
           // db.js заменяет таблицу целиком.
           columns.clear();
           for (const name of step.columns ?? []) columns.add(name);
-          if (file === APPLIED) applied = [...columns];
         }
         if (step.op === 'addColumn' && step.column) columns.add(step.column);
         if (step.op === 'dropColumn' && step.column) columns.delete(step.column);
         if (step.op === 'renameColumn' && step.from && step.to && columns.delete(step.from)) columns.add(step.to);
         if (step.op === 'dropTable') columns.clear();
       }
+      // Снимок после всех шагов: дописанный в применённую drop или rename в готовой базе не выполнится.
+      if (file === APPLIED) applied = [...columns];
     } catch {
       violations.push(`${file}: миграция не читается`);
     }
