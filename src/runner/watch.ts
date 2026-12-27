@@ -983,9 +983,12 @@ function closersOf(commands: Command[]): (Command | undefined)[] {
   return closers;
 }
 
-/** `searches` — сюда складываются все `find` скрипта: их вывод может забрать внешняя команда. */
+/**
+ * `searches` — сюда складываются все `find` скрипта: их вывод может забрать внешняя команда.
+ * `stdin` — `find`, чей вывод приходит скрипту на вход: `find … | sh -c 'xargs rm'`.
+ */
 function classifyScript(script: string, ctx: WatchContext, start: string, searches: Search[] = [],
-  variables: Variables = new Map()): Category | null {
+  variables: Variables = new Map(), stdin: Search[] = []): Category | null {
   const found: (Category | null)[] = [];
   let dirs = [start];
   let list = dirs; // папки в начале списка `a && b`: в них вернёт `&`
@@ -1033,7 +1036,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     if (targets.some((target) => hitsTracked(target, ctx))) found.push("delete");
     if (program === "find" && findRuns(paths, REMOVERS) && findsTracked(paths, dir, ctx)) found.push("delete");
     // Перенаправление после `)` — ещё та же подоболочка.
-    if (!piped && !(previous?.close && !words.length)) feed = groups.at(-1)?.input ?? [];
+    if (!piped && !(previous?.close && !words.length)) feed = groups.at(-1)?.input ?? stdin;
     const input = feed;
     if (code.some((word) => posix.basename(word) === "xargs")) {
       // `find … | xargs rm`: найденное получает программа после `xargs`.
@@ -1056,11 +1059,14 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
 
     // Кавычки после разбора не различить: `$PWD` во вложенном скрипте — папка обёртки (`'…'`) или оболочки (`"…"`),
     // поэтому проверяем оба прочтения.
-    const runs = (scripts: string[]) => {
-      for (const inner of new Set([...scripts, ...expanded(scripts)])) found.push(classifyScript(inner, ctx, dir));
+    // Вход команды достаётся скрипту из `-c` и `eval`; в остальных случаях вход оболочки — сам скрипт.
+    const runs = (scripts: string[], stdin: Search[]) => {
+      for (const inner of new Set([...scripts, ...expanded(scripts)])) {
+        found.push(classifyScript(inner, ctx, dir, [], new Map(), stdin));
+      }
     };
-    if (SHELL.test(program)) runs(shellInput(args, heredocs, piped));
-    else if (program === "eval") runs([args.join(" ")]);
+    if (SHELL.test(program)) runs(shellInput(args, heredocs, piped), inlineScript(args) === null ? [] : input);
+    else if (program === "eval") runs([args.join(" ")], input);
     else if (/^(python[\d.]*|node|ruby|perl)$/.test(program) &&
         heredocs.some((body) => PROTECTED.some((pattern) => pattern.test(body)))) found.push("irreversible");
 
@@ -1072,7 +1078,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     for (const word of keywords(code)) {
       if (OPENERS.has(word)) {
         grouped = true;
-        const feeds = [...(piped ? input : []), ...(word === "for" || word === "select" ? fed : [])];
+        const feeds = [...(piped ? input : stdin), ...(word === "for" || word === "select" ? fed : [])];
         const closer = closers[opened++];
         for (const inner of closer?.substitutions ?? []) {
           found.push(classifyScript(inner, ctx, dir, feeds, new Map(variables)));
@@ -1090,7 +1096,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     // Найденное, попавшее в переменную не присваиванием: дальше оно идёт за `$имя`, и после цикла тоже.
     // `printf` со входа не читает: в переменную идёт только то, что есть в его словах.
     const taken = ["for", "select", "printf"].includes(program) ? fed
-      : [...fed, ...(piped ? input : []), ...compounds.flatMap((compound) => compound.feeds)];
+      : [...fed, ...(piped ? input : stdin), ...compounds.flatMap((compound) => compound.feeds)];
     // `mapfile -O` прежнее значение не стирает.
     const appends = (program === "mapfile" || program === "readarray") &&
       args.some((arg) => /^-[^dnOsuCc]*O/.test(arg));
