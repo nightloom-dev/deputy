@@ -547,6 +547,12 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "cd .claude && echo {} > settings.json", "cp x /etc/claude-code/managed-settings.json",
     "CLAUDE_CONFIG_DIR=/tmp/x claude -p hi", "claude config set -g theme dark", "claude mcp add x",
   ]);
+  expect("`\\/` внутри слова — тот же `/`", "irreversible", [
+    String.raw`node -e "require('fs').rmSync('\/opt\/deputy')"`, String.raw`node -e 'require("fs").rmSync("\/opt\/deputy")'`,
+    String.raw`perl -e "unlink qq{\/opt\/deputy\/x}"`, String.raw`node -e "require('fs').rmSync('\\\/opt\\\/deputy')"`,
+    String.raw`node -e "require('fs').rmSync('\/etc\/claude-code')"`, "python3 <<'EOF'\nopen('\\/opt\\/deputy\\/a','w')\nEOF",
+  ]);
+  expect("`\\/` в непохожем пути", null, [String.raw`node -e "require('fs').rmSync('\/opt\/deputy-old')"`]);
   expect("похожие пути — не защищённые", null, [
     "ls /opt/deputy-old", "cat CLAUDE.md", "ls my.claude", "ls /opt",
   ]);

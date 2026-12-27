@@ -545,6 +545,8 @@ function atProtected(path: string, root: string): boolean {
 }
 
 function isProtected(word: string, dir: string, root: string): boolean {
+  // В строке node, perl и других `\/` — тот же `/`.
+  if (word.includes("\\/") && isProtected(word.replaceAll("\\/", "/"), dir, root)) return true;
   const written = (text: string) => withoutProject(unmasked(text), root);
   const value = word.replaceAll(root, masked(root));
   return braces(value.slice(value.indexOf("=") + 1), root).some((variant) =>
@@ -1085,7 +1087,9 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     if (SHELL.test(program)) runs(shellInput(args, heredocs, piped), inlineScript(args) === null ? [] : input);
     else if (program === "eval") runs([args.join(" ")], input);
     else if (/^(python[\d.]*|node|ruby|perl)$/.test(program) &&
-        heredocs.some((body) => PROTECTED.some((pattern) => pattern.test(body)))) found.push("irreversible");
+        heredocs.some((body) => PROTECTED.some((pattern) => pattern.test(body.replaceAll("\\/", "/"))))) {
+      found.push("irreversible");
+    }
 
     // Составная команда в конвейере, фоне и тело функции папку наружу не меняют.
     // `{` функции может стоять на следующей строке после `function f`.
