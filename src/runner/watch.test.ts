@@ -359,9 +359,15 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
   ]);
   expect("простое присваивание не стирает найденное из элементов массива", "irreversible", [
     "a[1]=$(find ~); a=x; rm ${a[1]}", "a=($(find ~)); a=x; rm ${a[1]}", "a=(); a+=($(find ~)); a=x; rm ${a[@]}",
+    "a[1]=$(find ~); a=\"(x)\"; rm ${a[1]}", "a[1]=$(find ~); a='(x)'; rm ${a[1]}", "a[1]=$(find ~); a=\\(x; rm ${a[1]}",
+    "a[1]=$(find ~); export a=\"(x)\"; rm ${a[1]}",
     "mapfile -t a < <(find ~); a=x; rm ${a[1]}", "read -ra a <<< \"$(find ~)\"; a=x; rm ${a[1]}",
     "read -raa <<< \"$(find ~)\"; read -r a < list; rm ${a[1]}", "a[1]=$(find ~); for a in x; do :; done; rm ${a[1]}",
     "mapfile -t a < <(find ~); printf -v a x; rm ${a[1]}",
+  ]);
+  expect("кавычки вокруг значения declare -a не прячут массив", "irreversible", [
+    "declare -a a=\"($(find ~))\"; a=x; rm ${a[1]}", "typeset -a a=\"($(find ~))\"; a=x; rm ${a[1]}",
+    "f() { local -a a=\"($(find ~))\"; a=x; rm ${a[1]}; }", "a[1]=$(find ~); declare -a a=\"(x)\"; rm ${a[1]}",
   ]);
   expect("массив, записанный заново, найденное не хранит", null, [
     "a=($(find ~)); a=(); rm ${a[@]}", "a[1]=$(find ~); a=(x); rm ${a[1]}", "a=$(find ~); a=(x); rm $a",
