@@ -933,13 +933,15 @@ describe("sudo -D, --chdir и сокращения --chdir: пути счита�
     "sudo --chdir /opt touch deputy/x", "sudo --chdir=/opt touch deputy/x", "sudo --chd=/opt touch deputy/x",
     "sudo --chd /opt touch deputy/x", "sudo -D /opt env -C deputy touch x", "env --chd=/opt touch deputy/x",
     "env --c /opt touch deputy/x", "env --ch /opt -S 'touch deputy/x'",
+    "sudo FOO=1 -D /opt touch deputy/x", "sudo -E FOO=1 --chdir=/opt touch deputy/x",
+    "sudo FOO=1 --chd /opt BAR=2 touch deputy/x", "sudo -u root FOO=1 -D/opt touch deputy/x",
   ]);
   expect("delete: файл под git внутри указанной папки", "delete", [
-    "sudo -D src rm app.ts", "sudo --chdi=src rm app.ts",
+    "sudo -D src rm app.ts", "sudo --chdi=src rm app.ts", "sudo FOO=1 -u root rm README.md",
   ]);
   expect("не папка: значение другого флага, -D у самой команды, --ch у sudo неоднозначен", null, [
     "sudo -D /tmp rm README.md", "sudo -uD touch deputy/x", "sudo -u -D touch deputy/x",
     "sudo touch -D /opt deputy/x", "sudo --ch=/opt touch deputy/x", "env -aC touch deputy/x",
-    "sudo -D /opt ls; touch deputy/x",
+    "sudo -D /opt ls; touch deputy/x", "sudo FOO=1 touch -D /opt deputy/x", "env FOO=1 -C /opt touch deputy/x",
   ]);
 });
