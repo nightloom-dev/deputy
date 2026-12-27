@@ -165,11 +165,13 @@ test("AC-25: удачный повтор даёт ответ", async () => {
 
 test("ADR-0027: пакет для отвергнутого сервиса запрещён карточкой service", async () => {
   const redis = card("d-0009", { category: "service" });
-  const { judge } = fake(() =>
+  const { judge, sent } = fake(() =>
     reply(JSON.stringify({ ...answer, matches: [{ cardId: "d-0009", option: ACTION_OPTION, relation: "against" }] })),
   );
   const decide = makeDecide({ cards: () => [redis], judge, now: () => new Date("2026-12-27T00:00:00Z") });
   const { verdict, cardIds } = await decide(action);
+  // Поддельный клиент совпадает с d-0009 при любом запросе: без этой проверки фильтр по категории не заметен.
+  assert.deepEqual(data(sent[0]!.body).cards.map((c) => c.id), ["d-0009"]);
   assert.equal(verdict.kind, "deny");
   assert.deepEqual(cardIds, ["d-0009"]);
 });
