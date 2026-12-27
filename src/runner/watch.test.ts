@@ -466,11 +466,15 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "env --split='git push'", "env --s 'rm -rf /opt'", "env --split-str='git push'",
     "env -S 'rm ${HOME}/.claude/settings.json'", "cd /opt && env -S 'touch dep${X}uty/x'",
     "sh -c \"env -S 'git\\${X} push'\"",
+    "env \"-S\" 'git${X} push'", "env '-S' 'git${X} push'", "env '-Sgit${X} push'",
+    "env \"--split-string=git${X} push\"", "env \\-S 'git${X} push'", "env -S '-S git${X}\\_push'",
   ]);
   expect("env -S: переменная оболочки с найденным не теряется", "delete", [
     "find src | while read f; do env -S \"rm ${f}\"; done",
   ]);
-  expect("env -S: пустая переменная решения не добавляет", null, ["env -S 'git${X}status'", "env -S 'ls ${X}'"]);
+  expect("env -S: пустая переменная решения не добавляет", null, [
+    "env -S 'git${X}status'", "env -S 'ls ${X}'", "cat .env; ls -lS; rm -rf \"${TMPDIR}/\"",
+  ]);
   expect("env -S: `\\_` в кавычках, `\\t`, `\\c` и `#` слов не добавляют", null, [
     "env -S '\"git\\_push\"'", "env -S 'git\\tpush'", "env -S 'git\\c push'", "env -S 'git # push'",
     "env -S 'echo # rm -rf /opt'",

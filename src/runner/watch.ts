@@ -365,6 +365,12 @@ function envWords(value: string): string[] {
   return words;
 }
 
+/** `${X}` — кроме `HOME` и `PWD`: те остаются путями. */
+const FOREIGN_VARIABLE = /\$\{(?!(?:HOME|PWD)\})[A-Za-z_]\w*\}/g;
+
+/** Второе прочтение значения `env -S`: `seen` — в нём встретилась чужая переменная, `drop` — читаем без неё. */
+const envReading = { drop: false, seen: false };
+
 /** Флаг env, чьё значение — следующее слово (`-u`, `-iC`). */
 function envTakesNext(flag: string): boolean {
   return WRAPPERS.env!.includes(flag) || endsWithFlag(flag, WRAPPERS.env!, "");
@@ -383,7 +389,9 @@ function splitString(args: string[]): string[] | null {
       continue;
     }
     const value = found[1] || (args[i + 1] ?? "");
-    return [...args.slice(0, i), ...envWords(value), ...args.slice(i + (found[1] ? 1 : 2))];
+    const without = value.replace(FOREIGN_VARIABLE, "");
+    envReading.seen ||= without !== value;
+    return [...args.slice(0, i), ...envWords(envReading.drop ? without : value), ...args.slice(i + (found[1] ? 1 : 2))];
   }
   return null;
 }
@@ -1154,19 +1162,16 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
   return strictest(found);
 }
 
-/** `env` с флагом `-S` или `--split-string`, в том числе сокращённым. */
-const ENV_SPLIT = /\benv\b.*\s(-\w*S|--s)/s;
-
-/** `${X}` — кроме `HOME` и `PWD`: те остаются путями. */
-const FOREIGN_VARIABLE = /\\?\$\{(?!(?:HOME|PWD)\})[A-Za-z_]\w*\}/g;
-
 /**
  * `env -S 'git${X} push'`: env раскроет чужую переменную, возможно в пустоту. Проверяем оба прочтения — как
  * написано (переменная может нести найденное `find`) и без неё.
  */
 function classifyCommand(script: string, ctx: WatchContext): Category | null {
-  const read = ENV_SPLIT.test(script) ? [script, script.replace(FOREIGN_VARIABLE, "")] : [script];
-  return strictest(read.map((text) => classifyScript(text, ctx, ctx.cwd)));
+  Object.assign(envReading, { drop: false, seen: false });
+  const written = classifyScript(script, ctx, ctx.cwd);
+  if (!envReading.seen) return written;
+  envReading.drop = true;
+  return strictest([written, classifyScript(script, ctx, ctx.cwd)]);
 }
 
 // --- инструменты, кроме Bash
