@@ -365,6 +365,11 @@ function envWords(value: string): string[] {
   return words;
 }
 
+/** Флаг env, чьё значение — следующее слово (`-u`, `-iC`). */
+function envTakesNext(flag: string): boolean {
+  return WRAPPERS.env!.includes(flag) || endsWithFlag(flag, WRAPPERS.env!, "");
+}
+
 /**
  * `env -S 'rm x'`: значение делится на слова и встаёт на место флага — дальше env читает их сам.
  * `null` — среди ведущих флагов env такого нет.
@@ -373,7 +378,10 @@ function splitString(args: string[]): string[] | null {
   const rest = skipFlags(args, WRAPPERS.env!, "");
   for (let i = 0; i < args.length - rest.length; i++) {
     const found = /^(?:-[^-uCaS]*S|--split-string(?:=|$))(.*)$/s.exec(args[i]!);
-    if (!found) continue;
+    if (!found) {
+      if (envTakesNext(args[i]!)) i++; // `-u -S`: это имя переменной, не флаг
+      continue;
+    }
     const value = found[1] || (args[i + 1] ?? "");
     return [...args.slice(0, i), ...envWords(value), ...args.slice(i + (found[1] ? 1 : 2))];
   }
@@ -386,7 +394,7 @@ function envDirectory(flags: string[]): string[] {
   for (let i = 0; i < flags.length; i++) {
     const joined = /^(?:--chdir(?:=|$)|-[^-uCS]*C)(.*)$/s.exec(flags[i]!);
     if (joined) found = joined[1] || flags[++i];
-    else if (WRAPPERS.env!.includes(flags[i]!) || endsWithFlag(flags[i]!, WRAPPERS.env!, "")) i++; // `-u -C`
+    else if (envTakesNext(flags[i]!)) i++; // `-u -C`
   }
   return found === undefined ? [] : [found];
 }

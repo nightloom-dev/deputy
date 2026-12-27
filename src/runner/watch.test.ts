@@ -444,6 +444,9 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
   expect("env: S в значении другого флага и флаги самой команды — не -S", null, [
     "env -uS ls", "env -aSgit push", "env -S 'ls -S' /tmp", "env ls -S 'git push'",
   ]);
+  expect("env: -S значением другого флага — имя, а не флаг", "delete", [
+    "env -u -S rm README.md", "env -iu -S rm README.md", "env --unset --split-string=x rm README.md",
+  ]);
   expect("вывод подоболочки не доходит до xargs", null, [
     "(find ~); ls | xargs rm -f /tmp/a", "(find ~) || xargs rm -f /tmp/a", "{ find ~; }; ls | xargs rm -f /tmp/a",
     "(find ~) > /tmp/list; ls | xargs rm -f /tmp/a", "(find /tmp) | xargs rm",
