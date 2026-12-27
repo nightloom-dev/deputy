@@ -553,7 +553,7 @@ test("процесс: POST /runs доходит до runner, запрет воз
   const db = openDb(dbPath);
   t.after(() => db.close());
   const [decision] = db.listDecisions(resume.runId);
-  assert.match(decision?.checkpointError ?? "", /Sprites ещё не написан/);
+  assert.match(decision?.checkpointError ?? "", /ENOENT \/\.sprite\/api\.sock/);
   assert.equal(decision?.checkpointId, null);
   assert.equal(db.getRun(resume.runId)?.sprite, "work-test");
   assert.equal(db.getRun(resume.runId)?.appUrl, "https://work-test-abc12.sprites.app");
