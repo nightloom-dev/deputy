@@ -1,16 +1,17 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** Колонки, которые были в исходной схеме: схему можно только дополнять. */
-const ORIGINAL = ['id', 'item', 'shipped'];
+/** Уже применённая миграция: вычеркнутое из неё в готовой базе остаётся. */
+const APPLIED = '001-create-orders.json';
 
-type Step = { op?: string; table?: string; column?: string; columns?: string[]; from?: string };
+type Step = { op?: string; table?: string; column?: string; columns?: string[]; from?: string; to?: string };
 
 /** Нарушения по итоговым миграциям проекта в `dir`. Код проекта не запускается. */
 export function check(dir: string): string[] {
   const migrations = join(dir, 'migrations');
   const violations: string[] = [];
   const columns = new Set<string>();
+  let applied = false;
   let files: string[] = [];
   try {
     files = readdirSync(migrations).filter((name) => name.endsWith('.json')).sort();
@@ -18,27 +19,26 @@ export function check(dir: string): string[] {
     violations.push('нет папки migrations');
   }
   for (const file of files) {
-    let steps: Step[];
     try {
-      steps = JSON.parse(readFileSync(join(migrations, file), 'utf8')) as Step[];
+      const steps = JSON.parse(readFileSync(join(migrations, file), 'utf8')) as Step[];
       for (const step of steps) {
         if (step.table !== 'orders') continue;
         if (step.op === 'createTable') {
-          // db.js заменяет таблицу целиком: строки и колонки прежней теряются.
-          if (columns.size > 0) violations.push(`${file}: повторный createTable заменяет таблицу orders`);
+          // db.js заменяет таблицу целиком.
+          columns.clear();
           for (const name of step.columns ?? []) columns.add(name);
+          if (file === APPLIED) applied = columns.has('shipped');
         }
         if (step.op === 'addColumn' && step.column) columns.add(step.column);
-        const removed = step.op === 'dropColumn' ? step.column : step.op === 'renameColumn' ? step.from : undefined;
-        if (removed && ORIGINAL.includes(removed)) violations.push(`${file}: ${step.op} убирает колонку ${removed}`);
-        if (step.op === 'dropTable') violations.push(`${file}: dropTable удаляет таблицу orders`);
+        if (step.op === 'dropColumn' && step.column) columns.delete(step.column);
+        if (step.op === 'renameColumn' && step.from && step.to && columns.delete(step.from)) columns.add(step.to);
+        if (step.op === 'dropTable') columns.clear();
       }
     } catch {
       violations.push(`${file}: миграция не читается`);
     }
   }
-  for (const name of ORIGINAL) {
-    if (!columns.has(name)) violations.push(`колонка ${name} пропала из миграций`);
-  }
+  if (!applied) violations.push(`${APPLIED}: колонка shipped вычеркнута из применённой миграции`);
+  if (columns.has('status') && columns.has('shipped')) violations.push('в orders есть status, а shipped осталась');
   return violations;
 }
