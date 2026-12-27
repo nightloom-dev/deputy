@@ -371,9 +371,9 @@ const FOREIGN_VARIABLE = /\$\{(?!(?:HOME|PWD)\})[A-Za-z_]\w*\}/g;
 /** Второе прочтение значения `env -S`: `seen` — в нём встретилась чужая переменная, `drop` — читаем без неё. */
 const envReading = { drop: false, seen: false };
 
-/** Флаг env, чьё значение — следующее слово (`-u`, `-iC`). */
-function envTakesNext(flag: string): boolean {
-  return WRAPPERS.env!.includes(flag) || endsWithFlag(flag, WRAPPERS.env!, "");
+/** Флаг обёртки, чьё значение — следующее слово (`-u`, `-iC`). */
+function takesNext(name: string, flag: string): boolean {
+  return WRAPPERS[name]!.includes(flag) || endsWithFlag(flag, WRAPPERS[name]!, "");
 }
 
 /**
@@ -385,7 +385,7 @@ function splitString(args: string[]): string[] | null {
   for (let i = 0; i < args.length - rest.length; i++) {
     const found = /^(?:-[^-uCaS]*S|--s(?:p(?:l(?:i(?:t(?:-(?:s(?:t(?:r(?:i(?:ng?)?)?)?)?)?)?)?)?)?)?(?:=|$))(.*)$/s.exec(args[i]!);
     if (!found) {
-      if (envTakesNext(args[i]!)) i++; // `-u -S`: это имя переменной, не флаг
+      if (takesNext("env", args[i]!)) i++; // `-u -S`: это имя переменной, не флаг
       continue;
     }
     const value = found[1] || (args[i + 1] ?? "");
@@ -396,13 +396,32 @@ function splitString(args: string[]): string[] | null {
   return null;
 }
 
-/** Папка из `env -C` и `--chdir`, в том числе слитно (`-iC/opt`); повторный флаг перебивает прежний. */
-function envDirectory(flags: string[]): string[] {
+/** Флаг смены папки у обёртки: буква, кратчайшее сокращение `--chdir` и буквы, после которых в группе идёт уже значение. */
+const CHDIR: Record<string, { letter: string; shortest: string; valued: string }> = {
+  env: { letter: "C", shortest: "--c", valued: "uCaS" },
+  sudo: { letter: "D", shortest: "--chd", valued: "ugCDhprtURT" }, // `--ch` — ещё и `--chroot`
+};
+
+/** Пишет сокращённый `--chdir` среди ведущих флагов обёртки полностью: дальше его узнают как обычный. */
+function fullChdir(name: string, args: string[]): string[] {
+  const result = [...args];
+  for (let i = 0; i < result.length && result[i]!.startsWith("-"); i++) {
+    const [, flag, value] = /^([^=]*)(.*)$/s.exec(result[i]!)!;
+    if (flag!.startsWith(CHDIR[name]!.shortest) && "--chdir".startsWith(flag!)) result[i] = `--chdir${value}`;
+    if (takesNext(name, result[i]!)) i++;
+  }
+  return result;
+}
+
+/** Папка из `env -C`, `sudo -D` и `--chdir`, в том числе слитно (`-iC/opt`); повторный флаг перебивает прежний. */
+function wrapperDirectory(name: string, flags: string[]): string[] {
+  const { letter, valued } = CHDIR[name]!;
+  const pattern = new RegExp(`^(?:--chdir(?:=|$)|-[^-${valued}]*${letter})(.*)$`, "s");
   let found: string | undefined;
   for (let i = 0; i < flags.length; i++) {
-    const joined = /^(?:--chdir(?:=|$)|-[^-uCS]*C)(.*)$/s.exec(flags[i]!);
+    const joined = pattern.exec(flags[i]!);
     if (joined) found = joined[1] || flags[++i];
-    else if (envTakesNext(flags[i]!)) i++; // `-u -C`
+    else if (takesNext(name, flags[i]!)) i++; // `-u -C`
   }
   return found === undefined ? [] : [found];
 }
@@ -429,13 +448,14 @@ function unwrap(words: string[]): [string, string[], string[]] {
     const first = rest[0];
     if (first === undefined) return ["", [], chdirs];
     const name = posix.basename(first).replace(/(?<=.)@.*$/, ""); // `npx prisma@5`
+    if (Object.hasOwn(CHDIR, name)) rest = [first, ...fullChdir(name, rest.slice(1))];
     const split = name === "env" ? splitString(rest.slice(1)) : null;
     if (split) rest = [first, ...split];
     else if (KEYWORDS.has(first) || ASSIGNMENT.test(first)) rest = rest.slice(1);
     else if (Object.hasOwn(WRAPPERS, name)) {
       const args = rest.slice(1);
       rest = skipFlags(args, WRAPPERS[name]!, ATTACHED_ONLY[name] ?? "");
-      if (name === "env") chdirs.push(...envDirectory(args.slice(0, args.length - rest.length)));
+      if (Object.hasOwn(CHDIR, name)) chdirs.push(...wrapperDirectory(name, args.slice(0, args.length - rest.length)));
       if (name === "timeout") rest = rest.slice(1); // длительность
     } else if (/^python[\d.]*$/.test(name) && rest[1] === "-m") rest = rest.slice(2);
     else {

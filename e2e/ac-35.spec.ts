@@ -1,7 +1,7 @@
 // AC-35: «Переделать» на записанной ночи (tools/demo-server.ts, Sprites и runner — заглушки). Живой форк — стенд H-11.
 // Сервер свой у каждого теста: переделка меняет последнюю ночь, а её открывает AC-6; повтор в CI начинает с чистой.
 import type { AddressInfo } from 'node:net';
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import { startDemo } from '../tools/demo-server.ts';
 
 const test = base.extend<{ demo: Awaited<ReturnType<typeof startDemo>> }>({
@@ -20,6 +20,12 @@ const test = base.extend<{ demo: Awaited<ReturnType<typeof startDemo>> }>({
 
 const NIGHT = '/runs/run-night-1';
 const WARNING = 'Всё, что сделано после этого решения, будет построено заново.';
+
+/** Обязательное пустое поле: браузер не даст отправить форму. */
+async function expectValueMissing(field: Locator) {
+  await expect(field).toHaveJSProperty('required', true);
+  expect(await field.evaluate((el: HTMLInputElement | HTMLTextAreaElement) => el.validity.valueMissing)).toBe(true);
+}
 
 /** Раскрывает форму у запрета Redis. */
 async function openForm(page: Page) {
@@ -44,6 +50,7 @@ test('AC-35: предупреждение до нажатия, причина с
   await expect(page.getByRole('heading', { name: 'Две версии' })).toHaveCount(0);
 
   // Без причины форма не уходит.
+  await expectValueMissing(article.getByLabel('Причина'));
   await article.getByRole('button', { name: 'Переделать' }).click();
   await expect(page).toHaveURL(new RegExp(`${NIGHT}$`));
 
@@ -81,6 +88,7 @@ test('AC-35: прошлый форк удаляется только с подт
   await article.getByLabel('Причина').fill('Redis можно, но с паролем');
 
   // Без галочки браузер форму не отправляет.
+  await expectValueMissing(confirm);
   await article.getByRole('button', { name: 'Переделать' }).click();
   await expect(page).toHaveURL(new RegExp(`${NIGHT}$`));
 
