@@ -1039,8 +1039,13 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
       dir === shellDir ? list : list.map((word) => word.replace(/\$\{?PWD\}?/g, () => masked(shellDir)));
     const paths = expanded(args);
     const substituted: Search[] = [];
+    // Перенаправление после `)` — ещё та же подоболочка.
+    if (!piped && !(previous?.close && !words.length)) feed = groups.at(-1)?.input ?? stdin;
+    const input = feed;
+    // Подстановка наследует вход команды и может отдать его своими словами: `rm $(cat)`, `echo $(xargs rm)`.
     for (const inner of substitutions) {
-      found.push(classifyScript(inner, ctx, shellDir, substituted, new Map(variables)));
+      found.push(classifyScript(inner, ctx, shellDir, substituted, new Map(variables), input));
+      substituted.push(...input);
     }
     const fed = [...substituted, ...referenced([...words, ...redirects, ...heredocs], variables)];
     searches.push(...fed); // `$(echo $(find …))`: найденное уходит и дальше наружу
@@ -1054,9 +1059,6 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     const targets = removed(program, paths, dir, ctx.cwd);
     if (targets.some((target) => hitsTracked(target, ctx))) found.push("delete");
     if (program === "find" && findRuns(paths, REMOVERS) && findsTracked(paths, dir, ctx)) found.push("delete");
-    // Перенаправление после `)` — ещё та же подоболочка.
-    if (!piped && !(previous?.close && !words.length)) feed = groups.at(-1)?.input ?? stdin;
-    const input = feed;
     if (code.some((word) => posix.basename(word) === "xargs")) {
       // `find … | xargs rm`: найденное получает программа после `xargs`.
       for (const search of feed) found.push(consumed(applied(code), search, ctx));

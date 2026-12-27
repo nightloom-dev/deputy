@@ -291,6 +291,16 @@ describe("флаги со значением и остальные формы (A
     "find src | { sh -c 'xargs rm'; }", "find src | sh -c 'while read f; do rm \"$f\"; done'",
     "find src | sh -c 'read f; rm \"$f\"'",
   ]);
+  expect("delete: $( … ) получает вход своей команды", "delete", [
+    "find src | sh -c 'rm $(cat)'", "find src | sh -c 'echo $(xargs rm)'", "find src | sh -c 'rm `cat`'",
+    'find src | sh -c \'rm "$(cat)"\'', 'find src | sh -c "rm $(cat)"', "find src | sh -c 'x=$(cat); rm $x'",
+    "find src | sh -c 'rm $(echo $(cat))'", "find src | eval 'rm $(cat)'", "find src | rm $(cat)",
+    "find src | echo $(xargs rm)", "(find src) | sh -c '{ rm $(cat); }'",
+  ]);
+  expect("$( … ) без найденного на входе или без удаления", null, [
+    "find . -name '*.pyc' | sh -c 'rm $(cat)'", "find src | sh -c 'echo $(xargs wc -l)'", "find src; sh -c 'rm $(cat)'",
+    "find src | wc -l; echo $(xargs rm)", "find src | sh -c 'wc -l $(cat)'",
+  ]);
   expect("конвейер не доходит до скрипта из sh -c или удалять нечего", null, [
     "find . -name '*.pyc' | sh -c 'xargs rm'", "find src | sh -c 'xargs wc -l'", "find src; sh -c 'xargs rm'",
     "find src | sh -c 'rm /tmp/a'", "find src | bash <<< 'xargs rm'",
@@ -338,6 +348,7 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "find ~ | xargs rm", "cd /opt && find | xargs rm",
   ]);
   expect("найденное над защищённым меняет sh -c, цикл или $( … )", "irreversible", [
+    "find ~ | sh -c 'rm $(cat)'", "find ~ | sh -c 'echo $(xargs rm)'",
     "(find ~) | while read f; do rm \"$f\"; done",
     "find ~ | xargs sh -c 'rm \"$@\"' _", "find ~ -exec sh -c 'rm \"$1\"' _ {} \\;",
     "find ~ | while read f; do rm \"$f\"; done", "rm $(find ~)", "find /opt | { read f; mv \"$f\" /tmp; }",
