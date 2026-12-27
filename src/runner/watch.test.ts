@@ -904,3 +904,20 @@ describe("env -C и --chdir: пути считаются от этой папк�
     "env -C /opt ls; touch deputy/x",
   ]);
 });
+
+describe("sudo -D, --chdir и сокращения --chdir: пути считаются от этой папки", () => {
+  expect("irreversible: защищённое от указанной папки", "irreversible", [
+    "sudo -D /opt touch deputy/x", "sudo -D/opt touch deputy/x", "sudo -ED /opt touch deputy/x",
+    "sudo --chdir /opt touch deputy/x", "sudo --chdir=/opt touch deputy/x", "sudo --chd=/opt touch deputy/x",
+    "sudo --chd /opt touch deputy/x", "sudo -D /opt env -C deputy touch x", "env --chd=/opt touch deputy/x",
+    "env --c /opt touch deputy/x", "env --ch /opt -S 'touch deputy/x'",
+  ]);
+  expect("delete: файл под git внутри указанной папки", "delete", [
+    "sudo -D src rm app.ts", "sudo --chdi=src rm app.ts",
+  ]);
+  expect("не папка: значение другого флага, -D у самой команды, --ch у sudo неоднозначен", null, [
+    "sudo -D /tmp rm README.md", "sudo -uD touch deputy/x", "sudo -u -D touch deputy/x",
+    "sudo touch -D /opt deputy/x", "sudo --ch=/opt touch deputy/x", "env -aC touch deputy/x",
+    "sudo -D /opt ls; touch deputy/x",
+  ]);
+});
