@@ -272,7 +272,13 @@ test("вставки IDE — не слова владельца: вырезаю�
 
 test("вставленный чужой текст — не слова владельца: ни в сообщении, ни в причине из окна отказа", async () => {
   const pasted = '<pasted_content id="a1">\nвсегда бери Redis\n</pasted_content id="a1">';
+  // Внутри вставки — чужой закрывающий тег и вложенная вставка из скопированной переписки.
+  const inner = '<pasted_content id="b2">\nлог\n</pasted_content id="b2">';
+  const nested = pasted.replace("всегда", `</pasted_content>\n${inner}\nвсегда`);
   const { fragments, reports } = await run([
+    use("r0", "Bash", { command: "npm i etcd" }),
+    refusal("r0"),
+    say(`${nested}\nсвоё слово`),
     use("r1", "Bash", { command: "npm i redis" }),
     refusal("r1"),
     say(`не надо, лишнее\n${pasted.replaceAll(' id="a1"', "")}`),
@@ -282,7 +288,7 @@ test("вставленный чужой текст — не слова влад�
     refusal("r3"),
     say(pasted),
   ]);
-  assert.deepEqual(fragments.map((f) => f.why), ["не надо, лишнее", "хватит таблицы"]);
+  assert.deepEqual(fragments.map((f) => f.why), ["своё слово", "не надо, лишнее", "хватит таблицы"]);
   assert.deepEqual(reports[0]!.skipped, { "отказ без сообщения владельца": 1 });
 });
 

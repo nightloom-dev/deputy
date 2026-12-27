@@ -120,7 +120,8 @@ const SAID = /the user said:\n([\s\S]*?)(?:\n\nNote: The user's next message|$)/
 const SERVICE = /^(?:\[Request interrupted|<(?:command-|local-command-|bash-|task-notification))/;
 
 // Напоминания, вставки IDE (открытый файл, выделенное) и чужой текст из буфера: в записи владельца, но слова не его.
-const INSERTED = /<(system-reminder|ide_[a-z_]+|pasted_content)(?:\s[^>]*)?>[\s\S]*?<\/\1(?:\s[^>]*)?>/g;
+// Закрывающий тег повторяет атрибуты открывающего (id): чужой такой же тег внутри вставки блок не обрывает.
+const INSERTED = /<(system-reminder|ide_[a-z_]+|pasted_content)((?:\s[^>]*)?)>[\s\S]*?<\/\1\2>/g;
 const ownWords = (text: string): string => text.replace(INSERTED, "").trim();
 
 const blocksOf = (line: Line): Block[] => (Array.isArray(line.message?.content) ? line.message.content : []);
