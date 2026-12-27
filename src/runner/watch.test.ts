@@ -968,3 +968,19 @@ describe("env и sudo принимают присваивание с любым 
     "a.b=1 rm README.md", "a-b=1 rm README.md",
   ]);
 });
+
+describe("кавычки $'…': одна строка до первого неэкранированного апострофа", () => {
+  expect("irreversible: команда после такой строки и скрипт внутри неё", "irreversible", [
+    String.raw`git commit -m $'fix\n\nit\'s ok' && git push`, String.raw`bash -c $'cd app\ngit push'`,
+    "bash -c $'git push'", "$'git' push", String.raw`echo $(echo $'it\'s)') && git push`,
+    String.raw`x=($'it\'s)') ; git push`, String.raw`echo $$'a\' ; git push`,
+    String.raw`echo $(echo $$'a\') ; git push`, String.raw`bash -c $'echo \"x\"\ngit\tpu\\sh'`,
+  ]);
+  expect("delete: rm после такой строки и с путём в ней", "delete", [
+    String.raw`git commit -m $'it\'s' ; rm README.md`, "rm $'README.md'",
+  ]);
+  expect("текст внутри строки и $' в двойных кавычках — не команды", null, [
+    String.raw`git commit -m $'git push\n&& rm README.md'`, `echo "$'"`, String.raw`echo "$'a\'" x`,
+    String.raw`echo $'\x67it push'`,
+  ]);
+});
