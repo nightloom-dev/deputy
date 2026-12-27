@@ -394,10 +394,18 @@ const CHDIR: Record<string, { letter: string; shortest: string; valued: string }
   sudo: { letter: "D", shortest: "--chd", valued: "ugCDhprtURT" }, // `--ch` — ещё и `--chroot`
 };
 
-/** Пишет сокращённый `--chdir` среди ведущих флагов обёртки полностью: дальше его узнают как обычный. */
+/**
+ * Пишет сокращённый `--chdir` среди ведущих флагов обёртки полностью: дальше его узнают как обычный.
+ * Присваивания между флагами sudo убирает: после `VAR=value` он читает флаги дальше, а env — нет.
+ */
 function fullChdir(name: string, args: string[]): string[] {
   const result = [...args];
-  for (let i = 0; i < result.length && result[i]!.startsWith("-"); i++) {
+  for (let i = 0; i < result.length; i++) {
+    if (name === "sudo" && ASSIGNMENT.test(result[i]!)) {
+      result.splice(i--, 1);
+      continue;
+    }
+    if (!result[i]!.startsWith("-")) break;
     const [, flag, value] = /^([^=]*)(.*)$/s.exec(result[i]!)!;
     if (flag!.startsWith(CHDIR[name]!.shortest) && "--chdir".startsWith(flag!)) result[i] = `--chdir${value}`;
     if (takesNext(name, result[i]!)) i++;
