@@ -885,9 +885,14 @@ function scriptCall(program: string, args: string[]): { name: string; extra: str
     const flag = FOLDER_FLAG.exec(args[i]!);
     if (flag) folder = flag[1] ?? args[++i];
   }
-  // npm отдаёт скрипту только то, что после `--`, остальные — всё после имени.
-  let extra = program === "npm" ? (dash < 0 ? [] : args.slice(dash)) : args.slice(args.indexOf(name) + 1);
-  if (extra[0] === "--") extra = extra.slice(1);
+  // npm забирает себе только флаги: скрипту идут позиционные после имени и всё после `--`. Остальные отдают всё после имени.
+  let extra = args.slice(args.indexOf(name) + 1);
+  if (program === "npm") {
+    const before = positional(dash < 0 ? args : args.slice(0, dash), NODE_FLAGS.npm)
+      .filter((arg) => arg !== "true" && arg !== "false");
+    const after = dash < 0 ? [] : args.slice(dash + 1);
+    extra = [...before, ...after].slice(sub === "run" || sub === "run-script" ? 2 : 1);
+  } else if (extra[0] === "--") extra = extra.slice(1);
   return { name, extra, folder };
 }
 

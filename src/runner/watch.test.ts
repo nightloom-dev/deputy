@@ -1115,8 +1115,12 @@ describe("npm run X: тело скрипта из package.json (A-66)", () => {
   check("вложенный скрипт и повторный вызов", "irreversible", ["npm run outer", "npm run twice"]);
   check("цикл не зависает и не теряет категорию", "delete", ["npm run loop", "yarn loop2"]);
   check("цикл с растущими аргументами", null, ["npm run grow"]);
-  check("аргументы скрипту", "irreversible", ["npm run fly -- deploy", "yarn fly deploy"]);
-  check("путь из аргументов", "delete", ["npm run clean -- README.md", "pnpm clean README.md"]);
+  check("аргументы скрипту", "irreversible", [
+    "npm run fly -- deploy", "yarn fly deploy", "npm run fly deploy", "npm run fly apps -- destroy web",
+  ]);
+  check("путь из аргументов", "delete", [
+    "npm run clean -- README.md", "pnpm clean README.md", "npm run clean README.md", "npm run clean -f -- README.md",
+  ]);
   check("защищённое внутри скрипта", "irreversible", ["npm run secrets"]);
   check("правило по имени складывается с телом", "irreversible", ["npm run migrate:all"]);
   check("правило по имени без необратимого тела", "schema", ["npm run db:migrate"]);
