@@ -1,5 +1,5 @@
 // AC-6: утренний отчёт на ширине телефона, ночь из fixtures/night.jsonl (tools/demo-server.ts).
-// Блок «две версии рядом» появится вместе с переделкой, его проверяет e2e AC-35.
+// Блок «две версии рядом» бывает только после переделки, его проверяет ac-35.spec.ts.
 import { devices, expect, test } from '@playwright/test';
 
 test.use({ ...devices['Pixel 7'] });
