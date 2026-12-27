@@ -301,6 +301,17 @@ describe("флаги со значением и остальные формы (A
     "find . -name '*.pyc' | sh -c 'rm $(cat)'", "find src | sh -c 'echo $(xargs wc -l)'", "find src; sh -c 'rm $(cat)'",
     "find src | wc -l; echo $(xargs rm)", "find src | sh -c 'wc -l $(cat)'",
   ]);
+  expect("delete: $( … ) читает вход не напрямую или незнакомой программой", "delete", [
+    "find src | rm $(cat -)", "find src | rm $(cat /dev/stdin)", "find src | rm $(</dev/stdin)",
+    "find src | rm $(head -n 5)", "find src | rm $(cat | sort)", "find src | rm $(date; cat)",
+    "find src | rm $(grep ts)", "find src | rm $(timeout 1 cat)", "find src | rm \"$(echo \"$(cat)\")\"",
+  ]);
+  expect("$( … ), не читающая stdin, его не отдаёт", null, [
+    "find src | sh -c 'rm /tmp/a-$(date +%s)'", "find src | rm $(cat /tmp/list)", "find src | rm $(< /tmp/list)",
+    "find src | rm $(head -n 5 /tmp/list)", "find src | rm $(cat /tmp/list | sort)",
+    "find src | rm /tmp/a-$(git rev-parse HEAD)",
+  ]);
+  expect("$( … ) без stdin не делает удаление необратимым", null, ["find ~ | sh -c 'rm /tmp/lock-$(id -u)'"]);
   expect("конвейер не доходит до скрипта из sh -c или удалять нечего", null, [
     "find . -name '*.pyc' | sh -c 'xargs rm'", "find src | sh -c 'xargs wc -l'", "find src; sh -c 'xargs rm'",
     "find src | sh -c 'rm /tmp/a'", "find src | bash <<< 'xargs rm'",

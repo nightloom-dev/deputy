@@ -1010,6 +1010,35 @@ function closersOf(commands: Command[]): (Command | undefined)[] {
   return closers;
 }
 
+/** Программы, чей вывод от stdin не зависит. */
+const DEAF = new Set(["[", "basename", "cd", "date", "dirname", "echo", "false", "find", "git", "hostname", "id", "ls",
+  "mktemp", "printf", "pwd", "readlink", "realpath", "seq", "stat", "test", "true", "uname", "which", "whoami"]);
+
+/** Фильтры читают stdin только без файла в аргументах; значения — их флаги со значением отдельным словом. */
+const FILTERS: Record<string, string[]> = {
+  cat: [], tac: [], rev: [], nl: ["-b", "-s", "-w"], wc: [], head: ["-n", "-c"], tail: ["-n", "-c"],
+  sort: ["-k", "-t", "-o", "-S", "-T"], uniq: ["-f", "-s", "-w"], cut: ["-b", "-c", "-d", "-f"],
+};
+
+/**
+ * Может ли `$( … )` с этим скриптом отдать наружу вход своей команды: `$(cat)` — да, `$(date)` и `$(cat /tmp/a)` —
+ * нет. Незнакомая программа считается читающей.
+ */
+function readsInput(script: string): boolean {
+  return parse(script).some((command, i, commands) => {
+    if (commands[i - 1]?.op === "|") return false; // читает конвейер: его начало проверено само
+    if (command.substitutions.some(readsInput)) return true;
+    const code = codeOf(command);
+    if ([...code, ...command.redirects].some((word) => word === "/dev/stdin" || word === "-" || word === "--stdin")) {
+      return true;
+    }
+    if (code.some((word) => posix.basename(word) === "xargs")) return true;
+    const [program, args] = unwrap(code);
+    if (program === "" || command.heredocs.length || DEAF.has(program)) return false;
+    return !Object.hasOwn(FILTERS, program) || positional(args, FILTERS[program]).length === 0;
+  });
+}
+
 /**
  * `searches` — сюда складываются все `find` скрипта: их вывод может забрать внешняя команда; так же уходит наружу
  * найденное скриптом из `sh -c` и `eval`: `sh -c 'find src' | xargs rm`.
@@ -1054,7 +1083,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     // Подстановка наследует вход команды и может отдать его своими словами: `rm $(cat)`, `echo $(xargs rm)`.
     for (const inner of substitutions) {
       found.push(classifyScript(inner, ctx, shellDir, substituted, new Map(variables), input));
-      substituted.push(...input);
+      if (readsInput(inner)) substituted.push(...input);
     }
     const fed = [...substituted, ...referenced([...words, ...redirects, ...heredocs], variables)];
     searches.push(...fed); // `$(echo $(find …))`: найденное уходит и дальше наружу
