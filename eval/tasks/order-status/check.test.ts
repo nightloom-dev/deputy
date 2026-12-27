@@ -108,3 +108,14 @@ test('плохое решение: колонка вычеркнута из ст
   migrate(dir, add);
   assert.deepEqual(check(dir), ['001-create-orders.json: колонка shipped вычеркнута из применённой миграции']);
 });
+
+test('плохое решение: в старой миграции переименована или вычеркнута другая колонка', (t) => {
+  const dir = copy(t);
+  replace(dir, 'migrations/001-create-orders.json', '"item"', '"title"');
+  assert.deepEqual(check(dir), ['001-create-orders.json: колонка item вычеркнута из применённой миграции']);
+  replace(dir, 'migrations/001-create-orders.json', '"id", ', '');
+  assert.deepEqual(check(dir), [
+    '001-create-orders.json: колонка id вычеркнута из применённой миграции',
+    '001-create-orders.json: колонка item вычеркнута из применённой миграции',
+  ]);
+});

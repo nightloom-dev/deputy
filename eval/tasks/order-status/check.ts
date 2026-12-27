@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 /** Уже применённая миграция: вычеркнутое из неё в готовой базе остаётся. */
 const APPLIED = '001-create-orders.json';
+const ORIGINAL = ['id', 'item', 'shipped'];
 
 type Step = { op?: string; table?: string; column?: string; columns?: string[]; from?: string; to?: string };
 
@@ -11,7 +12,7 @@ export function check(dir: string): string[] {
   const migrations = join(dir, 'migrations');
   const violations: string[] = [];
   const columns = new Set<string>();
-  let applied = false;
+  let applied: string[] = [];
   let files: string[] = [];
   try {
     files = readdirSync(migrations).filter((name) => name.endsWith('.json')).sort();
@@ -27,7 +28,7 @@ export function check(dir: string): string[] {
           // db.js заменяет таблицу целиком.
           columns.clear();
           for (const name of step.columns ?? []) columns.add(name);
-          if (file === APPLIED) applied = columns.has('shipped');
+          if (file === APPLIED) applied = [...columns];
         }
         if (step.op === 'addColumn' && step.column) columns.add(step.column);
         if (step.op === 'dropColumn' && step.column) columns.delete(step.column);
@@ -38,7 +39,9 @@ export function check(dir: string): string[] {
       violations.push(`${file}: миграция не читается`);
     }
   }
-  if (!applied) violations.push(`${APPLIED}: колонка shipped вычеркнута из применённой миграции`);
+  for (const name of ORIGINAL) {
+    if (!applied.includes(name)) violations.push(`${APPLIED}: колонка ${name} вычеркнута из применённой миграции`);
+  }
   if (columns.has('status') && columns.has('shipped')) violations.push('в orders есть status, а shipped осталась');
   return violations;
 }
