@@ -3,7 +3,7 @@
 - Владелец: naezo (см. OWNERS)
 - Пути: `tools/import-cards.ts`, `tools/import-cards.test.ts`, `src/redact.ts`, `src/redact.test.ts`
 - Контракты: `contracts/cards.md`
-- Связанные ADR: ADR-0012, ADR-0020
+- Связанные ADR: ADR-0012, ADR-0020, ADR-0028
 - Для карточки: `read: docs/spec/SPEC.md#9. Карточки, docs/architecture/contracts/web.md#Закрытый сервис, docs/spec/ACCEPTANCE.md#AC-30, docs/spec/ACCEPTANCE.md#AC-31`
 
 ## Назначение

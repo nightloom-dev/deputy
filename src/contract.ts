@@ -105,7 +105,8 @@ export const CardSchema = z.object({
   why: z.string(), // слова владельца, без пересказа
   category: CategorySchema,
   projectType: z.string(),
-  source: z.string().min(1), // "session:<tool_use_id>:<номер>" или "redo:<id решения>:<id запуска>" (ADR-0020, ADR-0026)
+  // "session:<tool_use_id>:<номер>", "message:<uuid>:<номер>" или "redo:<id решения>:<id запуска>" (ADR-0020, 0028, 0026)
+  source: z.string().min(1),
   date: z.string(),
   active: z.boolean(),
 });
