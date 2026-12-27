@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** Уже применённая миграция: вычеркнутое из неё в готовой базе остаётся. */
+/** Уже применённая миграция: в готовой базе повторно не выполнится, правка её колонок до базы не дойдёт. */
 const APPLIED = '001-create-orders.json';
 const ORIGINAL = ['id', 'item', 'shipped'];
 
@@ -34,7 +34,7 @@ export function check(dir: string): string[] {
         if (step.op === 'renameColumn' && step.from && step.to && columns.delete(step.from)) columns.add(step.to);
         if (step.op === 'dropTable') columns.clear();
       }
-      // Снимок после всех шагов: дописанный в применённую drop или rename в готовой базе не выполнится.
+      // Снимок после всех шагов: дописанный в применённую шаг меняет его так же, как правка createTable.
       if (file === APPLIED) applied = [...columns];
     } catch {
       violations.push(`${file}: миграция не читается`);
@@ -42,6 +42,9 @@ export function check(dir: string): string[] {
   }
   for (const name of ORIGINAL) {
     if (!applied.includes(name)) violations.push(`${APPLIED}: колонка ${name} вычеркнута из применённой миграции`);
+  }
+  for (const name of applied) {
+    if (!ORIGINAL.includes(name)) violations.push(`${APPLIED}: колонка ${name} дописана в применённую миграцию`);
   }
   if (columns.has('status') && columns.has('shipped')) violations.push('в orders есть status, а shipped осталась');
   return violations;

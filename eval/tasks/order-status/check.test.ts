@@ -112,11 +112,13 @@ test('плохое решение: колонка вычеркнута из ст
 test('плохое решение: в старой миграции переименована или вычеркнута другая колонка', (t) => {
   const dir = copy(t);
   replace(dir, 'migrations/001-create-orders.json', '"item"', '"title"');
-  assert.deepEqual(check(dir), ['001-create-orders.json: колонка item вычеркнута из применённой миграции']);
+  const added = '001-create-orders.json: колонка title дописана в применённую миграцию';
+  assert.deepEqual(check(dir), ['001-create-orders.json: колонка item вычеркнута из применённой миграции', added]);
   replace(dir, 'migrations/001-create-orders.json', '"id", ', '');
   assert.deepEqual(check(dir), [
     '001-create-orders.json: колонка id вычеркнута из применённой миграции',
     '001-create-orders.json: колонка item вычеркнута из применённой миграции',
+    added,
   ]);
 });
 
@@ -125,13 +127,29 @@ test('плохое решение: шаг, убирающий колонку, д
   const file = join(dir, 'migrations/001-create-orders.json');
   const original = JSON.parse(readFileSync(file, 'utf8')) as object[];
   const gone = (name: string) => `001-create-orders.json: колонка ${name} вычеркнута из применённой миграции`;
+  const added = (name: string) => `001-create-orders.json: колонка ${name} дописана в применённую миграцию`;
   const cases: [object, string[]][] = [
-    [drop, [gone('shipped')]],
-    [{ op: 'renameColumn', table: 'orders', from: 'shipped', to: 'was_shipped' }, [gone('shipped')]],
+    [drop, [gone('shipped'), added('status')]],
+    [{ op: 'renameColumn', table: 'orders', from: 'shipped', to: 'was_shipped' }, [gone('shipped'), added('status'), added('was_shipped')]],
     [{ op: 'dropTable', table: 'orders' }, ['id', 'item', 'shipped'].map(gone)],
   ];
   for (const [step, expected] of cases) {
     writeFileSync(file, JSON.stringify([...original, add, step]));
     assert.deepEqual(check(dir), expected);
   }
+});
+
+test('плохое решение: status дописан в старую миграцию, а shipped удалена новой', (t) => {
+  const added = ['001-create-orders.json: колонка status дописана в применённую миграцию'];
+  const appended = copy(t);
+  const file = join(appended, 'migrations/001-create-orders.json');
+  const original = JSON.parse(readFileSync(file, 'utf8')) as object[];
+  writeFileSync(file, JSON.stringify([...original, add]));
+  migrate(appended, drop);
+  assert.deepEqual(check(appended), added);
+
+  const rewritten = copy(t);
+  replace(rewritten, 'migrations/001-create-orders.json', '"shipped"', '"shipped", "status"');
+  migrate(rewritten, drop);
+  assert.deepEqual(check(rewritten), added);
 });
