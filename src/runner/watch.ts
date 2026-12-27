@@ -377,7 +377,7 @@ function envTakesNext(flag: string): boolean {
 function splitString(args: string[]): string[] | null {
   const rest = skipFlags(args, WRAPPERS.env!, "");
   for (let i = 0; i < args.length - rest.length; i++) {
-    const found = /^(?:-[^-uCaS]*S|--split-string(?:=|$))(.*)$/s.exec(args[i]!);
+    const found = /^(?:-[^-uCaS]*S|--s(?:p(?:l(?:i(?:t(?:-(?:s(?:t(?:r(?:i(?:ng?)?)?)?)?)?)?)?)?)?)?(?:=|$))(.*)$/s.exec(args[i]!);
     if (!found) {
       if (envTakesNext(args[i]!)) i++; // `-u -S`: это имя переменной, не флаг
       continue;
@@ -1154,6 +1154,21 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
   return strictest(found);
 }
 
+/** `env` с флагом `-S` или `--split-string`, в том числе сокращённым. */
+const ENV_SPLIT = /\benv\b.*\s(-\w*S|--s)/s;
+
+/** `${X}` — кроме `HOME` и `PWD`: те остаются путями. */
+const FOREIGN_VARIABLE = /\\?\$\{(?!(?:HOME|PWD)\})[A-Za-z_]\w*\}/g;
+
+/**
+ * `env -S 'git${X} push'`: env раскроет чужую переменную, возможно в пустоту. Проверяем оба прочтения — как
+ * написано (переменная может нести найденное `find`) и без неё.
+ */
+function classifyCommand(script: string, ctx: WatchContext): Category | null {
+  const read = ENV_SPLIT.test(script) ? [script, script.replace(FOREIGN_VARIABLE, "")] : [script];
+  return strictest(read.map((text) => classifyScript(text, ctx, ctx.cwd)));
+}
+
 // --- инструменты, кроме Bash
 
 /** Поля `package.json`, которые меняют набор или версии зависимостей. */
@@ -1265,7 +1280,7 @@ function toolPaths(tool: string, input: Record<string, unknown>, cwd: string): s
 export const classify: Classify = ({ tool, input }, ctx) => {
   const fields = Object(input) as Record<string, unknown>;
   if (tool === "Bash") {
-    return typeof fields.command === "string" ? classifyScript(fields.command, ctx, ctx.cwd) : null;
+    return typeof fields.command === "string" ? classifyCommand(fields.command, ctx) : null;
   }
   if (tool === "AskUserQuestion") return "question";
   const hitsProtected = toolPaths(tool, fields, ctx.cwd).some((path) =>
