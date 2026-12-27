@@ -318,6 +318,10 @@ export const listen = (deps: Deps, ports = { admin: 8081, http: 8080 }): { admin
   http: service(publicRoutes(deps), ports.http),
 });
 
+/** Адрес приложения на Sprite по шаблону DEPUTY_APP_URL (A-63); без `{sprite}` адреса нет. */
+export const appUrlFrom = (template = ""): ((sprite: string) => string) | undefined =>
+  template.includes("{sprite}") ? (sprite) => template.replace("{sprite}", sprite) : undefined;
+
 /** Сборка машины deputy. Всё, что зависит от стенда, — из окружения; по умолчанию — как его ставит provision.sh. */
 function main(env: NodeJS.ProcessEnv): void {
   const dbPath = env.DEPUTY_DB || fileURLToPath(new URL("../../data/deputy.db", import.meta.url));
@@ -330,7 +334,9 @@ function main(env: NodeJS.ProcessEnv): void {
   const toRunner: typeof fetch = (url, init) =>
     fetch(runnerUrl ? String(url).replace(workUrl, runnerUrl) : url, init);
   const decide = makeDecide({ cards: db.activeCards, judge: makeJudge(), now: () => new Date() });
+  const appUrl = appUrlFrom(env.DEPUTY_APP_URL);
   const night = makeNight({
+    ...(appUrl && { appUrl }),
     db,
     decide,
     // Настоящий вызов платформы ещё не написан (A-3): чекпоинта нет, причина — в решении, ночь идёт дальше.

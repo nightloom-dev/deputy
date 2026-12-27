@@ -25,7 +25,7 @@ const change = () => state.changes.push(line);
 const [, group, verb] = args;
 if (args[0] === "version") console.log("fly v0.5.34 linux/amd64");
 else if (group === "list") console.log(Object.keys(state.sprites).join("\\n"));
-else if (group === "create") { change(); state.sprites[args[4]] = { labels: [after("--label")], services: {} }; }
+else if (group === "create") { change(); state.sprites[args[4]] = { labels: [after("--label")], services: {}, url: process.env.FAKE_URL ?? "https://" + args[4] + "-abc12.sprites.app" }; }
 else if (group === "api") {
   const [kind, ...rest] = args[4].split("/").slice(2);
   const found = kind === "sprites" ? state.sprites[rest[0]] : state.grants[rest.join("/")];
@@ -186,6 +186,25 @@ test("на work заводится git-репо проекта от deputyd, run
   const web = changes.find((line) => line.includes("register -o test-org deputy http"));
   assert.doesNotMatch(web ?? "", /DEPUTY_PROJECT_DIR/);
 });
+
+test("deputy получает шаблон адреса приложения из url work", async () => {
+  const { changes } = (await (await stand())()).state;
+  const web = changes.find((line) => line.includes("register -o test-org deputy http"));
+  assert.match(web ?? "", / DEPUTY_APP_URL=https:\/\/\{sprite\}-abc12\.sprites\.app \/usr\/bin\/node /);
+  const runner = changes.find((line) => line.includes("register -o test-org work runner"));
+  assert.doesNotMatch(runner ?? "", /DEPUTY_APP_URL/);
+});
+
+for (const url of ["", "https://other-abc12.sprites.app"]) {
+  test(`адрес work «${url}»: предупреждение, переменной нет, стенд собирается`, async () => {
+    const result = await (await stand())({ FAKE_URL: url });
+    assert.equal(result.code, 0, result.output);
+    assert.match(result.output, /DEPUTY_APP_URL не задаю/);
+    const web = result.state.changes.find((line) => line.includes("register -o test-org deputy http"));
+    assert.ok(web);
+    assert.doesNotMatch(web, /DEPUTY_APP_URL/);
+  });
+}
 
 test("открытый адрес runner и admin закрывается повторным запуском", async () => {
   const run = await stand();

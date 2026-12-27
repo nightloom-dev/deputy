@@ -23,6 +23,7 @@ APP=/opt/deputy
 RUN_AS=deputyd # не root: иначе Claude Code может отказать в bypassPermissions (A-9)
 # Данные публичной страницы из корня репо: едут с кодом, если есть (ADR-0018, ADR-0021).
 PAGE_DATA=(results.json translations.json)
+APP_TEMPLATE= # адрес приложения с {sprite} вместо имени (A-63)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -167,6 +168,7 @@ ensure_service() {
     command=(-- sudo -u "$RUN_AS" env "HOME=/home/$RUN_AS" "ANTHROPIC_BASE_URL=$BASE_URL"
       ANTHROPIC_API_KEY=sprites)
     if [[ $service == runner ]]; then command+=("DEPUTY_PROJECT_DIR=/home/$RUN_AS/project"); fi
+    if [[ $service == http && -n $APP_TEMPLATE ]]; then command+=("DEPUTY_APP_URL=$APP_TEMPLATE"); fi
     command+=(/usr/bin/node "$APP/$server")
     [[ -f $ROOT/$server ]] || echo "!! $server ещё не написан: сервис $service не поднимется до его появления"
   fi
@@ -239,6 +241,14 @@ ensure_runtime deputy no
 
 setup_code work runner 8090 src/runner/server.ts
 ensure_private work runner
+
+# Короткий адрес Sprite — https://<имя>-<код организации>: из адреса work получается шаблон для любого имени.
+work_url=$(sprite work | field url)
+if [[ $work_url == https://work-* ]]; then
+  APP_TEMPLATE="https://{sprite}${work_url#https://work}"
+else
+  echo "!! у work нет адреса вида https://work-…: DEPUTY_APP_URL не задаю, в отчёте не будет ссылок на приложение" >&2
+fi
 
 setup_code deputy http 8080 src/deputy/server.ts
 ensure_service deputy admin 8081

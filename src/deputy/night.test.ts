@@ -1010,7 +1010,9 @@ test("клиент runner: signal обрывает открытый GET /events"
 });
 
 /** Законченная ночь с одним решением и поддельные Sprites; runner форка помнит события исходной ночи. */
-async function redoStand(options: { decide?: Decide; events?: RunnerEvent[]; sprites?: Partial<Sprites> } = {}) {
+async function redoStand(
+  options: { decide?: Decide; events?: RunnerEvent[]; sprites?: Partial<Sprites>; appUrl?: NightDeps["appUrl"] } = {},
+) {
   const night1 = options.events ?? [...seq(1, 3), ...done];
   const forkLog: RunnerEvent[] = night1.filter((e) => e.seq <= 3);
   const platform: string[] = [];
@@ -1020,6 +1022,7 @@ async function redoStand(options: { decide?: Decide; events?: RunnerEvent[]; spr
   const own = (request: RunRequest): RunnerEvent =>
     ({ ...done[0]!, seq: 4, runId: request.runId, ts: "2026-12-27T07:00:00Z" });
   const stood: ReturnType<typeof stand> = stand([], {
+    ...(options.appUrl && { appUrl: options.appUrl }),
     decide: async (input) => {
       judged++;
       return (options.decide ?? decide)(input);
@@ -1084,6 +1087,17 @@ test("AC-7: переделка — форк с чекпоинта, та же с�
     [card?.source, card?.why, card?.chosen, card?.rejected, card?.projectType],
     [`redo:d1:${runId}`, "Redis не берём", null, ["сделать"], "хакатон"],
   );
+});
+
+test("A-63: start и redo пишут app_url каждый для своего Sprite; без appUrl поле пустое", async () => {
+  const { db, redo } = await redoStand({ appUrl: (sprite) => `https://${sprite}-abc12.sprites.app` });
+  const runId = await redo();
+  assert.equal(db.getRun("run-night-1")?.appUrl, "https://work-abc12.sprites.app");
+  assert.equal(db.getRun(runId)?.appUrl, `https://redo-${runId}-abc12.sprites.app`);
+
+  const bare = await redoStand();
+  const bareId = await bare.redo();
+  assert.deepEqual([bare.db.getRun("run-night-1")?.appUrl, bare.db.getRun(bareId)?.appUrl], [null, null]);
 });
 
 test("AC-7: запрещённое переделывается в разрешённое, причина — только слова владельца", async () => {
