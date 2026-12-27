@@ -1082,7 +1082,7 @@ test("AC-7: переделка — форк с чекпоинта, та же с�
   const [card] = db.activeCards();
   assert.deepEqual(
     [card?.source, card?.why, card?.chosen, card?.rejected, card?.projectType],
-    ["redo:d1", "Redis не берём", null, ["сделать"], "хакатон"],
+    [`redo:d1:${runId}`, "Redis не берём", null, ["сделать"], "хакатон"],
   );
 });
 
@@ -1095,20 +1095,26 @@ test("AC-7: запрещённое переделывается в разреш�
   assert.equal(db.activeCards()[0]?.chosen, "сделать");
 });
 
-test("AC-7: вопрос переделывается выбранным вариантом; без него — отказ до форка", async () => {
-  const question = "Где хранить очередь?";
+const question = "Где хранить очередь?";
+
+/** Ночь, где решение — ответ на вопрос: выбран Redis. */
+function questionStand() {
   const events = [...seq(1), RunnerEventSchema.parse({
     ...recorded[2]!, tool: "AskUserQuestion", category: "question",
     input: { questions: [{ question, options: [{ label: "Redis (Recommended)" }, { label: "Postgres" }] }] },
   }), ...done];
   events.splice(1, 0, ...seq(2));
-  const { db, redo, onFork, platform } = await redoStand({
+  return redoStand({
     events,
     decide: async (input) => ({
       ...(await decide(input)),
       verdict: { kind: "answer", reason: "рекомендация", answers: { [question]: "Redis (Recommended)" } },
     }),
   });
+}
+
+test("AC-7: вопрос переделывается выбранным вариантом; без него — отказ до форка", async () => {
+  const { db, redo, onFork, platform } = await questionStand();
 
   await assert.rejects(redo(), /вариант/);
   await assert.rejects(redo({ answers: { "другое?": "Postgres" } }), /вариант/);
@@ -1151,13 +1157,43 @@ test("AC-7: сбой форка не трогает исходную ночь и
       },
     },
   });
-  const snapshot = () => [db.listRuns(), db.listDecisions("run-night-1"), db.listCards()];
+  const snapshot = () => [db.listRuns(), db.listDecisions("run-night-1"), db.listCards(), db.getDecision("d1")];
   const before = snapshot();
 
   await assert.rejects(redo(), /форк не создан: 409 fork_source_busy/);
   assert.deepEqual(snapshot(), before);
   assert.deepEqual(onFork(), []);
   assert.match(platform.join(), /^destroy redo-/, "недоделанный форк убран");
+});
+
+test("вторая переделка решения: включена только её карточка, прежняя и чужая не переписаны", async () => {
+  const { db, redo } = await questionStand();
+  const first = await redo({ answers: { [question]: "Postgres" } });
+  const [old] = db.activeCards();
+  // id d10 начинается с d1: чужую карточку отличает только двоеточие после id решения
+  const other = { ...old!, id: "redo-d10-x", source: "redo:d10:x" };
+  db.addCards([other]);
+  const second = await redo({ reason: "SQLite хватит", answers: { [question]: "SQLite" }, replaceFork: true });
+
+  const cards = new Map(db.listCards().map((card) => [card.id, card]));
+  assert.equal(cards.size, 3);
+  assert.deepEqual(cards.get(old!.id), { ...old, active: false });
+  assert.deepEqual(cards.get(other.id), other);
+  const fresh = cards.get(`redo-d1-${second}`);
+  assert.deepEqual(
+    [fresh?.source, fresh?.why, fresh?.chosen, fresh?.rejected, fresh?.active],
+    [`redo:d1:${second}`, "SQLite хватит", "SQLite", ["Redis (Recommended)", "Postgres"], true],
+  );
+  assert.deepEqual(db.listDecisions(first)[0]?.cardIds, [old!.id]);
+});
+
+test("прежнюю карточку переделки выключил владелец — новая переделка всё равно даёт включённую", async () => {
+  const { db, redo } = await redoStand();
+  const first = await redo();
+  db.disableCard(`redo-d1-${first}`);
+  const second = await redo({ replaceFork: true });
+
+  assert.deepEqual(db.activeCards().map((card) => card.id), [`redo-d1-${second}`]);
 });
 
 test("прошлый форк удаляется только с согласия владельца; решение самого форка не переделывается", async () => {

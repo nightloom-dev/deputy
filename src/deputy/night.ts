@@ -162,7 +162,7 @@ function ownerVerdict(decision: DecisionRecord, previous: Verdict, reason: strin
   return { kind: "answer", reason, answers: { ...previous.answers, ...answers } };
 }
 
-/** Что именно владелец выбрал или отверг — поля карточки redo:<id> (contracts/cards.md). */
+/** Что именно владелец выбрал или отверг — поля карточки redo:<id решения>:<id запуска> (contracts/cards.md). */
 function redoChoice(decision: DecisionRecord, verdict: Verdict, answers: Verdict["answers"]) {
   if (verdict.kind !== "answer") {
     const allowed = verdict.kind === "allow";
@@ -574,23 +574,27 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     // карточка собирается до форка: после него отказать нечем, строки runs ещё нет
     const card: Card = {
       ...redoChoice(decision, verdict, answers),
-      id: `redo-${decision.id}`,
+      id: `redo-${decision.id}-${runId}`,
       why: words,
       category: decision.category,
       projectType: parent.rules.projectType,
-      source: `redo:${decision.id}`,
+      source: `redo:${decision.id}:${runId}`,
       date: now().toISOString(),
       active: true,
     };
     const seq = await makeFork(decision.checkpointId, parent.sprite, sprite, replaceFork);
-    db.addCards([card]);
-    db.setOwnerVerdict(decision.id, "redo", words);
     const { task, rules, limits } = parent;
     db.createRun({ id: runId, sprite, task, rules, limits, parentRunId: parent.id, redoDecisionId: decision.id });
     // ответ владельца записан решением новой ночи: после перезапуска deputy отправит его же
     db.handleEvent(runId, seq, () => {
       const id = newId();
       const { category, tool, input, summary } = decision;
+      // в одной транзакции с решением: после сбоя не останутся две включённые карточки (ADR-0026)
+      for (const old of db.activeCards()) {
+        if (old.source.startsWith(`redo:${decision.id}:`)) db.disableCard(old.id);
+      }
+      db.addCards([card]);
+      db.setOwnerVerdict(decision.id, "redo", words);
       db.updateRun(runId, { sessionId });
       db.createDecision({ id, runId, toolUseId, category, tool, input });
       db.recordResult(id, {
