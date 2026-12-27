@@ -572,10 +572,12 @@ const PLACEHOLDER = /\{\}|\$(?!\{?(HOME|PWD)\b)/;
 /** Вызов `find` и папка, откуда он запущен. */
 type Search = { args: string[]; dir: string };
 
-/** Текст после `-c` у оболочки. */
+/** Текст после `-c` у оболочки; `--` и `-` перед ним только закрывают флаги. */
 function inlineScript(args: string[]): string | null {
   const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
-  return flag < 0 ? null : (args[flag + 1] ?? "");
+  if (flag < 0) return null;
+  const at = args[flag + 1] === "--" || args[flag + 1] === "-" ? flag + 2 : flag + 1;
+  return args[at] ?? "";
 }
 
 /** Кому команда отдаёт найденное: сама или те, что внутри `sh -c` берут его из параметров. */

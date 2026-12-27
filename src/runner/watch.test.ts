@@ -315,6 +315,14 @@ describe("флаги со значением и остальные формы (A
     "sh -c 'find src'; xargs rm", "sh -c 'find src' && xargs rm", "sh -c 'find src' | xargs wc -l",
     "sh -c \"find . -name '*.pyc'\" | xargs rm",
   ]);
+  expect("delete: `--` и `-` после -c — не сам скрипт", "delete", [
+    "find src | bash -c -- 'xargs rm'", "find src | sh -c - 'xargs rm'", "find src -exec sh -c -- 'rm \"$1\"' _ {} \\;",
+    "find src | xargs sh -c -- 'rm \"$@\"' _",
+  ]);
+  expect("irreversible: `--` и `-` после -c — не сам скрипт", "irreversible", [
+    "bash -c -- 'git push'", "sh -c - 'git push'", "sudo bash -ec -- 'git push'",
+  ]);
+  expect("после `-c --` выполнять нечего", null, ["bash -c --", "bash -c -- 'echo ok'"]);
   expect("по конвейеру удаляется не из git", null, [
     "find . -name '*.pyc' | xargs rm", "find /tmp -print0 | xargs -0 rm", "find src | xargs wc -l",
   ]);
