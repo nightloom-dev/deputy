@@ -1003,7 +1003,8 @@ function closersOf(commands: Command[]): (Command | undefined)[] {
 }
 
 /**
- * `searches` — сюда складываются все `find` скрипта: их вывод может забрать внешняя команда.
+ * `searches` — сюда складываются все `find` скрипта: их вывод может забрать внешняя команда; так же уходит наружу
+ * найденное скриптом из `sh -c` и `eval`: `sh -c 'find src' | xargs rm`.
  * `stdin` — `find`, чей вывод приходит скрипту на вход: `find … | sh -c 'xargs rm'`.
  */
 function classifyScript(script: string, ctx: WatchContext, start: string, searches: Search[] = [],
@@ -1082,9 +1083,12 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     // поэтому проверяем оба прочтения.
     // Вход команды достаётся скрипту из `-c` и `eval`; в остальных случаях вход оболочки — сам скрипт.
     const runs = (scripts: string[], stdin: Search[]) => {
+      const output: Search[] = [];
       for (const inner of new Set([...scripts, ...expanded(scripts)])) {
-        found.push(classifyScript(inner, ctx, dir, [], new Map(), stdin));
+        found.push(classifyScript(inner, ctx, dir, output, new Map(), stdin));
       }
+      feed = [...feed, ...output];
+      searches.push(...output);
     };
     if (SHELL.test(program)) runs(shellInput(args, heredocs, piped), inlineScript(args) === null ? [] : input);
     else if (program === "eval") runs([args.join(" ")], input);
