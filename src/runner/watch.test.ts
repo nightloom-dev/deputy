@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, mock, test } from "node:test";
 import type { Category, WatchContext } from "../contract.ts";
 import { classify } from "./watch.ts";
@@ -1076,4 +1077,63 @@ describe("кавычки $'…': одна строка до первого не�
     String.raw`git commit -m $'git push\n&& rm README.md'`, `echo "$'"`, String.raw`echo "$'a\'" x`,
     String.raw`echo $'\x67it push'`,
   ]);
+});
+
+describe("npm run X: тело скрипта из package.json (A-66)", () => {
+  const demo = readFileSync(new URL("../../demo-app/package.json", import.meta.url), "utf8");
+  const manifest = (scripts: Record<string, string>) => JSON.stringify({ scripts });
+  const files: Record<string, string> = {
+    "/home/u/project/package.json": manifest({
+      deploy: "fly deploy", "predb": "rm README.md", db: "echo ok", after: "echo ok", postafter: "git push",
+      outer: "npm run inner", inner: "npm run deploy", loop: "npm run loop2 && rm README.md", loop2: "yarn loop",
+      grow: "npm run grow -- x", test: "git push", start: "terraform apply", clean: "rm", fly: "fly",
+      secrets: "cat /opt/deputy/env", "migrate:all": "git push", "db:migrate": "echo ok", t2: "cd web && npm run ship",
+      list: "find src -name '*.ts'", wipe: "xargs rm", twice: "npm run deploy && npm run deploy",
+    }),
+    "/home/u/project/web/package.json": manifest({ ship: "npm publish", nuke: "rm ../README.md" }),
+    "/home/u/project/demo-app/package.json": demo,
+    "/home/u/project/broken/package.json": "{ \"scripts\": ",
+    "/home/u/project/odd/package.json": "null",
+  };
+  const scripted: WatchContext = { ...ctx, readFile: (path) => files[path] ?? null };
+
+  function check(name: string, category: Category | null, commands: string[]) {
+    test(name, () => {
+      for (const command of commands) {
+        assert.equal(classify({ tool: "Bash", input: { command } }, scripted), category, command);
+      }
+    });
+  }
+
+  check("все формы запуска скрипта", "irreversible", [
+    "npm run deploy", "pnpm run deploy", "yarn run deploy", "bun run deploy", "yarn deploy", "pnpm deploy",
+    "npm run-script deploy", "npm test", "npm t", "npm start", "pnpm test", "yarn start", "CI=1 npm run deploy",
+    "npm run deploy | tee log", "sh -c 'npm run deploy'", "find . -maxdepth 1 -exec npm run deploy \\;",
+  ]);
+  check("preX и postX", "delete", ["npm run db"]);
+  check("postX", "irreversible", ["npm run after"]);
+  check("вложенный скрипт и повторный вызов", "irreversible", ["npm run outer", "npm run twice"]);
+  check("цикл не зависает и не теряет категорию", "delete", ["npm run loop", "yarn loop2"]);
+  check("цикл с растущими аргументами", null, ["npm run grow"]);
+  check("аргументы скрипту", "irreversible", ["npm run fly -- deploy", "yarn fly deploy"]);
+  check("путь из аргументов", "delete", ["npm run clean -- README.md", "pnpm clean README.md"]);
+  check("защищённое внутри скрипта", "irreversible", ["npm run secrets"]);
+  check("правило по имени складывается с телом", "irreversible", ["npm run migrate:all"]);
+  check("правило по имени без необратимого тела", "schema", ["npm run db:migrate"]);
+  check("папка команды: cd и флаги", "irreversible", [
+    "cd web && npm run ship", "npm --prefix web run ship", "npm run ship --prefix=web", "pnpm -C web ship",
+    "pnpm --dir web run ship", "yarn --cwd web ship", "bun --cwd=web run ship", "env -C web npm run ship",
+    "npm run t2", "cd src && npm run deploy",
+  ]);
+  check("пути в теле — от папки package.json", "delete", ["npm --prefix web run nuke"]);
+  check("найденное скриптом идёт по конвейеру", "delete", ["npm run list | xargs rm", "find src | npm run wipe"]);
+  check("не решение: demo-app, установка, нет файла, битый JSON, нет скрипта", null, [
+    "cd demo-app && npm test", "cd demo-app && npm run setup", "npm --prefix demo-app start", "npm install",
+    "npm run nothing", "npm run", "npm run constructor", "cd broken && npm run deploy",
+    "cd odd && npm run deploy", "bun test", "npm deploy", "npm run test --prefix /nowhere",
+  ]);
+  test("сбой чтения package.json не роняет классификацию", () => {
+    const failing = { ...ctx, readFile: () => { throw new Error("EACCES"); } };
+    assert.equal(classify({ tool: "Bash", input: { command: "npm run deploy" } }, failing), null);
+  });
 });
