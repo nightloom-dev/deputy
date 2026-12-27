@@ -863,11 +863,37 @@ function scriptName(name: string): Category | null {
   return /migrat/i.test(name) && !/status|list|check/i.test(name) ? "schema" : null;
 }
 
+/** Pathspec на всё дерево: откат названных файлов — не решение, его требует `drift`. */
+const WHOLE_TREE = [".", "./", ":/"];
+
 /** `git rm` здесь не виден: его цели проверяет `removed`. */
 function git(args: string[]): Category | null {
-  const [sub] = skipFlags(args, GIT_FLAGS);
+  const [sub, ...rest] = skipFlags(args, GIT_FLAGS);
   if (sub === "push") return "irreversible";
-  return sub === "clean" ? "delete" : null;
+  return discards(sub, rest) ? "delete" : null;
+}
+
+/** Теряет ли команда git несохранённую работу или коммиты. */
+function discards(sub: string | undefined, args: string[]): boolean {
+  const has = (letter: string, long: string) =>
+    args.some((arg) => arg === long || (/^-[^-]/.test(arg) && arg.includes(letter)));
+  const wholeTree = () => args.some((arg) => WHOLE_TREE.includes(arg));
+  switch (sub) {
+    case "clean":
+      return true;
+    case "reset":
+      return args.includes("--hard");
+    case "checkout":
+      return wholeTree();
+    case "restore": // `--staged` без `--worktree` только убирает из индекса
+      return wholeTree() && (!has("S", "--staged") || has("W", "--worktree"));
+    case "branch":
+      return has("D", "-D") || (has("d", "--delete") && has("f", "--force"));
+    case "stash":
+      return args[0] === "drop" || args[0] === "clear";
+    default:
+      return false;
+  }
 }
 
 function docker(args: string[]): Category | null {
@@ -884,6 +910,160 @@ function compose(args: string[]): Category | null {
   return sub === "run" ? "service" : null;
 }
 
+// --- необратимое снаружи (A-66)
+
+/**
+ * Флаги вместе со значениями и остальные слова. `short` — буквы, берущие значение (`-XPOST`, `-sX POST`),
+ * `long` — такие же длинные флаги; `--x=y` значение несёт всегда.
+ */
+function options(args: string[], short: string, long: string[]): { flags: [string, string][]; rest: string[] } {
+  const flags: [string, string][] = [];
+  const rest: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg.startsWith("--")) {
+      const [, name = "", value] = /^([^=]*)(?:=(.*))?$/s.exec(arg)!;
+      flags.push([name, value ?? (long.includes(name) ? args[++i] ?? "" : "")]);
+    } else if (/^-./.test(arg)) {
+      for (let j = 1; j < arg.length; j++) {
+        const takes = short.includes(arg[j]!);
+        flags.push([`-${arg[j]}`, takes ? arg.slice(j + 1) || (args[++i] ?? "") : ""]);
+        if (takes) break;
+      }
+    } else rest.push(arg);
+  }
+  return { flags, rest };
+}
+
+/** Последнее значение флага: повторный перебивает прежний. */
+function lastValue(flags: [string, string][], names: string[]): string | undefined {
+  return flags.findLast(([name]) => names.includes(name))?.[1];
+}
+
+const GH_BODY = ["-f", "-F", "--field", "--raw-field", "--input"];
+
+function gh(args: string[]): Category | null {
+  const [group, ...tail] = skipFlags(args, ["-R", "--repo"]);
+  const [sub] = positional(tail, ["-R", "--repo"]);
+  const writes = (read: string[]) => (sub !== undefined && !read.includes(sub) ? "irreversible" : null);
+  switch (group) {
+    case "pr":
+    case "release":
+      return "irreversible";
+    case "repo":
+      return writes(["view", "list", "clone"]);
+    case "issue":
+      return writes(["view", "list", "status"]);
+    case "workflow":
+      return sub === "run" ? "irreversible" : null;
+    case "secret":
+      return sub === "set" || sub === "delete" || sub === "remove" ? "irreversible" : null;
+    case "api": {
+      const { flags } = options(tail, "XfFHqtp",
+        ["--method", "--field", "--raw-field", "--input", "--header", "--jq", "--template", "--preview", "--hostname",
+          "--cache"]);
+      const method = lastValue(flags, ["-X", "--method"]) ?? (flags.some(([name]) => GH_BODY.includes(name)) ? "POST" : "GET");
+      return method.toUpperCase() === "GET" ? null : "irreversible";
+    }
+    default:
+      return null;
+  }
+}
+
+function fly(args: string[]): Category | null {
+  const words = positional(args, FLY_FLAGS);
+  const [first, second = ""] = words;
+  // `destroy` — сама команда или подкоманда: `apps destroy`, `sprites -o org destroy`.
+  const irreversible = first === "deploy" || words.slice(0, 3).includes("destroy") ||
+    (first === "secrets" && ["set", "unset", "import"].includes(second));
+  return irreversible ? "irreversible" : null;
+}
+
+const KUBECTL_FLAGS = ["-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server",
+  "--token", "--as"];
+const HELM_FLAGS = ["-n", "--namespace", "--kube-context", "--kubeconfig"];
+const AWS_FLAGS = ["--profile", "--region", "--output", "--endpoint-url", "--query", "--ca-bundle", "--color"];
+const REDIS_FLAGS = ["-h", "-p", "-a", "-n", "-u", "-s", "--user", "--pass"];
+
+function kubectl(args: string[]): Category | null {
+  const [sub = "", second = ""] = positional(args, KUBECTL_FLAGS);
+  const irreversible = ["apply", "create", "delete", "replace", "patch", "scale"].includes(sub) ||
+    (sub === "rollout" && (second === "restart" || second === "undo"));
+  return irreversible ? "irreversible" : null;
+}
+
+function aws(args: string[]): Category | null {
+  const [service, operation = ""] = positional(args, AWS_FLAGS);
+  const irreversible = /^(delete|terminate)-/.test(operation) || (service === "s3" &&
+    (["rm", "rb", "mv"].includes(operation) || (operation === "sync" && args.includes("--delete"))));
+  return irreversible ? "irreversible" : null;
+}
+
+const SQL_CLIENT = /^(psql|mysql|sqlite3)$/;
+/** Строки и комментарии SQL: слова в них — данные. */
+const SQL_NOISE = /'(?:[^']|'')*'|"[^"]*"|--[^\n]*|\/\*[\s\S]*?\*\//g;
+
+/** `DROP`, `TRUNCATE` и `DELETE` без `WHERE` в тексте, который уходит клиенту базы. */
+function destructiveSql(texts: string[]): Category | null {
+  const found = texts.some((text) =>
+    text.replace(/^(-[ce]|--command=|--execute=)/, "").replace(SQL_NOISE, " ").split(";").some((statement) =>
+      /\b(drop|truncate(?!\s*\())\b/i.test(statement) ||
+      (/\bdelete\b[\s\S]*\bfrom\b/i.test(statement) && !/\bwhere\b/i.test(statement))));
+  return found ? "irreversible" : null;
+}
+
+const CURL_SHORT = "XdFTHouAbcemwxKErDUyYzCPQt";
+const CURL_BODY = /^(-[dFT]|--data(-[a-z]+)?|--json|--form(-string)?|--upload-file)$/;
+const CURL_LONG = ["--request", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json",
+  "--form", "--form-string", "--upload-file", "--header", "--output", "--user", "--user-agent", "--cookie",
+  "--cookie-jar", "--referer", "--max-time", "--connect-timeout", "--write-out", "--proxy", "--config", "--cert",
+  "--key", "--cacert", "--range", "--retry", "--retry-delay", "--retry-max-time", "--max-redirs", "--resolve",
+  "--connect-to", "--dump-header", "--proxy-user", "--oauth2-bearer", "--aws-sigv4", "--unix-socket", "--url"];
+const WGET_LONG = ["--method", "--post-data", "--post-file", "--body-data", "--body-file", "--header", "--user",
+  "--password", "--output-document", "--output-file", "--directory-prefix", "--user-agent", "--timeout", "--tries"];
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"];
+
+/** Адрес снаружи машины. Хост из переменной не виден — записанный пробел A-66. */
+function isExternal(url: string): boolean {
+  if (/^[/.@]|\s/.test(url)) return false; // путь или значение незнакомого флага
+  const authority = url.replace(/^[a-z][\w+.-]*:\/\//i, "").split(/[/?#]/)[0]!.replace(/^.*@/, "");
+  const host = /^(\[[^\]]*\]|[^:]*)/.exec(authority)![0].toLowerCase();
+  if (host.includes("$") || LOCAL_HOSTS.includes(host)) return false;
+  return url.includes("://") || /[.[]/.test(host);
+}
+
+function curl(args: string[]): Category | null {
+  const { flags, rest } = options(args, CURL_SHORT, CURL_LONG);
+  const given = (names: string[]) => flags.some(([name]) => names.includes(name));
+  const method = lastValue(flags, ["-X", "--request"])?.toUpperCase();
+  // `-G` переносит `-d` в адрес: это чтение.
+  const body = !given(["-G", "--get"]) && flags.some(([name]) => CURL_BODY.test(name));
+  const writes = body || (method !== undefined && method !== "GET" && method !== "HEAD");
+  const urls = [...rest, ...flags.filter(([name]) => name === "--url").map(([, value]) => value)];
+  return writes && urls.some(isExternal) ? "irreversible" : null;
+}
+
+function wget(args: string[]): Category | null {
+  const { flags, rest } = options(args, "OoPUTt", WGET_LONG);
+  const method = lastValue(flags, ["--method"])?.toUpperCase();
+  const writes = flags.some(([name]) => name === "--post-data" || name === "--post-file") ||
+    (method !== undefined && method !== "GET" && method !== "HEAD");
+  return writes && rest.some(isExternal) ? "irreversible" : null;
+}
+
+const SSH_FLAGS = ["-B", "-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J", "-L", "-l", "-m", "-O", "-o", "-p",
+  "-Q", "-R", "-S", "-W", "-w"];
+const SCP_FLAGS = ["-c", "-D", "-F", "-i", "-J", "-l", "-o", "-P", "-S", "-X"];
+const RSYNC_FLAGS = ["-e", "--rsh", "--exclude", "--include", "--exclude-from", "--include-from", "--filter", "-f",
+  "--chmod", "--chown", "--rsync-path", "--port", "--password-file", "--log-file", "--backup-dir", "--timeout",
+  "--bwlimit", "--max-size", "--min-size", "--files-from", "--temp-dir", "-T"];
+
+/** `scp` и `rsync` пишут на чужой хост: приёмник — `хост:путь`. */
+function copiesAway(args: string[], withValue: string[]): Category | null {
+  const paths = positional(args, withValue);
+  return paths.length > 1 && /^[^/]*:/.test(paths.at(-1)!) ? "irreversible" : null;
+}
+
 /** Категория по самой команде, без учёта путей. */
 function inspect(words: string[]): Category | null {
   const [program, args] = unwrap(words);
@@ -891,10 +1071,8 @@ function inspect(words: string[]): Category | null {
   switch (program) {
     case "git":
       return git(args);
-    case "gh": {
-      const [group] = skipFlags(args, ["-R", "--repo"]);
-      return group === "pr" || group === "release" ? "irreversible" : null;
-    }
+    case "gh":
+      return gh(args);
     case "npm":
     case "pnpm":
     case "yarn":
@@ -902,7 +1080,38 @@ function inspect(words: string[]): Category | null {
       return nodeManager(program, args);
     case "fly":
     case "flyctl":
-      return positional(args, FLY_FLAGS)[0] === "deploy" ? "irreversible" : null;
+      return fly(args);
+    case "terraform":
+    case "tofu": { // `-chdir=…` значение несёт слитно
+      const [sub] = positional(args);
+      return sub === "apply" || sub === "destroy" ? "irreversible" : null;
+    }
+    case "kubectl":
+      return kubectl(args);
+    case "helm": { // `delete` и `un` — другие имена `uninstall`
+      const [sub = ""] = positional(args, HELM_FLAGS);
+      return ["install", "upgrade", "uninstall", "delete", "un", "rollback"].includes(sub) ? "irreversible" : null;
+    }
+    case "aws":
+      return aws(args);
+    case "psql":
+    case "mysql":
+    case "sqlite3":
+      return destructiveSql(args);
+    case "dropdb":
+      return "irreversible";
+    case "redis-cli":
+      return /^flush(all|db)$/i.test(positional(args, REDIS_FLAGS)[0] ?? "") ? "irreversible" : null;
+    case "curl":
+      return curl(args);
+    case "wget":
+      return wget(args);
+    case "ssh":
+      return positional(args, SSH_FLAGS).length ? "irreversible" : null;
+    case "scp":
+      return copiesAway(args, SCP_FLAGS);
+    case "rsync":
+      return copiesAway(args, RSYNC_FLAGS);
     case "vercel":
       return first === "deploy" || args.includes("--prod") ? "irreversible" : null;
     case "netlify":
@@ -999,7 +1208,11 @@ function moveDirs(program: string, args: string[], dirs: string[], root: string)
 /** Текст, который уходит оболочке на выполнение: `-c`, heredoc, here-string или `echo … |`. */
 function shellInput(args: string[], heredocs: string[], piped: Command | undefined): string[] {
   const script = inlineScript(args);
-  if (script !== null) return [script];
+  return script !== null ? [script] : standardInput(heredocs, piped);
+}
+
+/** Что видно на входе команды: свой heredoc или here-string и `echo … |`. */
+function standardInput(heredocs: string[], piped: Command | undefined): string[] {
   if (!piped) return heredocs;
   const [program, text] = unwrap(piped.words);
   return program === "echo" || program === "printf" ? [...heredocs, positional(text).join(" ")] : heredocs;
@@ -1153,6 +1366,11 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     if (hitsAbove(program, paths, dir, ctx.cwd)) found.push("irreversible");
     const targets = removed(program, paths, dir, ctx.cwd);
     if (targets.some((target) => hitsTracked(target, ctx))) found.push("delete");
+    // Папка `.git` или всё внутри неё: с ней уходит история.
+    if (targets.some((target) => /\/\.git(\/\*+)?$/.test(target))) found.push("irreversible");
+    if (SQL_CLIENT.test(program)) { // `cat <<EOF | psql` — heredoc у соседа по конвейеру
+      found.push(destructiveSql([...standardInput(heredocs, piped), ...(piped?.heredocs ?? [])]));
+    }
     if (program === "find" && findRuns(paths, REMOVERS) && findsTracked(paths, dir, ctx)) found.push("delete");
     if (code.some((word) => posix.basename(word) === "xargs")) {
       // `find … | xargs rm`: найденное получает программа после `xargs`.
