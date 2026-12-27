@@ -6,7 +6,7 @@ import { z } from "zod";
 import { ACTION_OPTION, JudgementSchema } from "../contract.ts";
 import type { Card, DecisionInput, Judge, Judgement } from "../contract.ts";
 
-const ATTEMPTS = 3; // первый запрос и две повторные (SPEC §7)
+const PAUSES_MS = [0, 1_000, 4_000]; // перед первым запросом и двумя повторными (SPEC §7): короткий сбой шлюза успевает пройти
 // Заглушка вместо ключа на спрайте: tools/provision.sh ставит ANTHROPIC_API_KEY=sprites (ADR-0011).
 const KEY_PLACEHOLDER = "sprites";
 
@@ -41,9 +41,10 @@ function describe({ tool, input, category }: DecisionInput) {
   return { tool, input: args, options: [ACTION_OPTION] };
 }
 
-const relevant = (input: DecisionInput, cards: Card[]) =>
+// Карточки всех категорий (ADR-0027): `npm install ioredis` — dependency, а отказ от Redis — service.
+const relevant = (cards: Card[]) =>
   cards
-    .filter((c) => c.active && (input.category === "question" || c.category === input.category))
+    .filter((c) => c.active)
     .map((c) => ({
       id: c.id,
       category: c.category,
@@ -54,7 +55,9 @@ const relevant = (input: DecisionInput, cards: Card[]) =>
       why: unmarked(c.why),
     }));
 
-export function makeJudge(client: Anthropic = new Anthropic()): Judge {
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export function makeJudge(client: Anthropic = new Anthropic(), pause: (ms: number) => Promise<void> = wait): Judge {
   return async (input: DecisionInput, cards: Card[]): Promise<Judgement | null> => {
     const decision = describe(input);
     if (decision === null) return null;
@@ -62,7 +65,7 @@ export function makeJudge(client: Anthropic = new Anthropic()): Judge {
       model: process.env.DEPUTY_MODEL || "claude-opus-5-6",
       max_tokens: 16000,
       system: SYSTEM,
-      messages: [{ role: "user" as const, content: JSON.stringify({ decision, cards: relevant(input, cards) }) }],
+      messages: [{ role: "user" as const, content: JSON.stringify({ decision, cards: relevant(cards) }) }],
       output_config: { effort: "medium" as const, format: zodOutputFormat(JudgementSchema) },
     };
     const options = {
@@ -71,7 +74,8 @@ export function makeJudge(client: Anthropic = new Anthropic()): Judge {
       // Ключ подставляет шлюз коннектора: заглушку не отправляем (A-18). Настоящий ключ SDK шлёт сам.
       headers: client.apiKey === KEY_PLACEHOLDER ? { "x-api-key": null, authorization: null } : {},
     };
-    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    for (const ms of PAUSES_MS) {
+      if (ms > 0) await pause(ms);
       try {
         const message = await client.messages.parse(params, options);
         // refusal, max_tokens и прочее — не ответ, даже если текст разобрался.

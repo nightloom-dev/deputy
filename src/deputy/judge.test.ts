@@ -3,6 +3,7 @@ import { test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
 import { ACTION_OPTION } from "../contract.ts";
 import type { Card, DecisionInput, Judgement } from "../contract.ts";
+import { makeDecide } from "./decide.ts";
 import { makeJudge } from "./judge.ts";
 
 const answer: Judgement = {
@@ -35,7 +36,8 @@ function fake(respond: () => Response = () => reply(JSON.stringify(answer)), api
       return respond();
     },
   });
-  return { judge: makeJudge(client), sent };
+  const pauses: number[] = [];
+  return { judge: makeJudge(client, async (ms) => void pauses.push(ms)), sent, pauses };
 }
 
 const card = (id: string, extra: Partial<Card> = {}): Card => ({
@@ -86,13 +88,13 @@ type Data = { decision: Record<string, unknown>; cards: { id: string }[] };
 const data = (body: Record<string, unknown>): Data =>
   JSON.parse((body.messages as { content: string }[])[0]!.content);
 
-test("AC-13: действие уходит без description, с активными карточками своей категории", async () => {
+test("AC-13: действие уходит без description, с активными карточками всех категорий (ADR-0027)", async () => {
   const { judge, sent } = fake();
   assert.deepEqual(await judge(action, cards), answer);
   assert.equal(sent.length, 1);
   const { decision, cards: given } = data(sent[0]!.body);
   assert.deepEqual(decision, { tool: "Bash", input: { command: "npm i ioredis" }, options: [ACTION_OPTION] });
-  assert.deepEqual(given.map((c) => c.id), ["d-0001"]);
+  assert.deepEqual(given.map((c) => c.id), ["d-0001", "d-0002"]);
   assert.doesNotMatch(sent[0]!.raw, /лучший клиент|recommended/i);
 });
 
@@ -146,10 +148,11 @@ const failures: [string, () => Response][] = [
 ];
 
 for (const [name, respond] of failures) {
-  test(`AC-25, INV-16: ${name} — три попытки, потом null`, async () => {
-    const { judge, sent } = fake(respond);
+  test(`AC-25, INV-16: ${name} — три попытки с паузами, потом null`, async () => {
+    const { judge, sent, pauses } = fake(respond);
     assert.equal(await judge(action, cards), null);
     assert.equal(sent.length, 3);
+    assert.deepEqual(pauses, [1_000, 4_000]);
   });
 }
 
@@ -158,6 +161,17 @@ test("AC-25: удачный повтор даёт ответ", async () => {
   const { judge, sent } = fake(() => reply(++calls < 3 ? "мусор" : JSON.stringify(answer)));
   assert.deepEqual(await judge(action, cards), answer);
   assert.equal(sent.length, 3);
+});
+
+test("ADR-0027: пакет для отвергнутого сервиса запрещён карточкой service", async () => {
+  const redis = card("d-0009", { category: "service" });
+  const { judge } = fake(() =>
+    reply(JSON.stringify({ ...answer, matches: [{ cardId: "d-0009", option: ACTION_OPTION, relation: "against" }] })),
+  );
+  const decide = makeDecide({ cards: () => [redis], judge, now: () => new Date("2026-12-27T00:00:00Z") });
+  const { verdict, cardIds } = await decide(action);
+  assert.equal(verdict.kind, "deny");
+  assert.deepEqual(cardIds, ["d-0009"]);
 });
 
 test("вопрос не той формы — null без запроса", async () => {
