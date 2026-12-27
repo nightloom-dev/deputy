@@ -68,6 +68,99 @@ describe("таблица SPEC §6 (AC-15)", () => {
   ]);
 });
 
+describe("необратимое снаружи и потеря работы (A-66)", () => {
+  expect("gh: запись", "irreversible", [
+    "gh repo delete o/r --yes", "gh repo create x --public", "gh -R o/r repo edit --visibility public",
+    "gh issue create -t x", "gh issue close 1", "gh workflow run ci.yml", "gh secret set TOKEN", "gh secret delete TOKEN",
+    "gh api -X POST repos/x", "gh api repos/x --method DELETE", "gh api repos/x --method=patch", "gh api -XPUT repos/x",
+    "gh api repos/x -f a=b", "gh api repos/x -F a=@f", "gh api repos/x --field a=b", "gh api repos/x --raw-field=a=b",
+    "gh api repos/x --input body.json",
+  ]);
+  expect("gh: чтение — не решение", null, [
+    "gh api repos/x", "gh api repos/x --jq .name", "gh api -X GET search/code -f q=x", "gh api repos/x --method=GET -F a=1",
+    "gh repo view", "gh repo list", "gh repo clone o/r", "gh issue view 1", "gh issue list", "gh issue status",
+    "gh workflow list", "gh secret list",
+  ]);
+  expect("fly: destroy и secrets", "irreversible", [
+    "fly destroy app", "flyctl apps destroy app", "fly machine destroy 1", "fly volumes destroy v", "fly -a x machine destroy 1",
+    "fly sprites destroy s", "fly sprites -o org destroy s", "fly secrets set A=b", "flyctl secrets unset A",
+    "fly secrets import",
+  ]);
+  expect("fly: чтение — не решение", null, ["fly secrets list", "fly apps list", "fly logs -a destroy"]);
+  expect("terraform, tofu, kubectl, helm", "irreversible", [
+    "terraform apply -auto-approve", "terraform -chdir=infra destroy", "tofu apply", "kubectl apply -f k.yml",
+    "kubectl create ns x", "kubectl -n prod delete pod x", "kubectl replace -f k.yml", "kubectl patch deploy x -p '{}'",
+    "kubectl scale deploy x --replicas=0", "kubectl rollout restart deploy/x", "kubectl --context p rollout undo deploy/x",
+    "helm install a b", "helm upgrade a b", "helm -n prod uninstall a", "helm rollback a 1",
+  ]);
+  expect("terraform, kubectl, helm: чтение — не решение", null, [
+    "terraform plan", "terraform plan -destroy", "terraform init", "kubectl get pods", "kubectl rollout status deploy/x",
+    "kubectl logs x", "helm list", "helm template a b",
+  ]);
+  expect("aws: удаление", "irreversible", [
+    "aws s3 rm s3://b/k", "aws s3 rb s3://b --force", "aws --profile p s3 mv s3://b/a s3://b/c",
+    "aws s3 sync . s3://b --delete", "aws dynamodb delete-table --table-name t",
+    "aws --region eu-west-1 ec2 terminate-instances --instance-ids i",
+  ]);
+  expect("aws: чтение — не решение", null, ["aws s3 ls", "aws s3 sync . s3://b", "aws ec2 describe-instances"]);
+  expect("SQL и базы: удаление", "irreversible", [
+    "psql -c 'DROP TABLE users'", "psql -d app -c 'truncate users'", "psql --command='Delete From users;'",
+    "mysql -e 'drop database app'", "mysql -u root app --execute 'TRUNCATE TABLE t'", "sqlite3 app.db 'DELETE FROM t'",
+    "psql -c 'DELETE FROM a WHERE id=1; DELETE FROM b'", "psql app <<EOF\nDROP TABLE t;\nEOF",
+    "psql app <<< 'drop table t'", "echo 'DROP TABLE t;' | psql app", "printf 'truncate t' | sqlite3 app.db",
+    "cat <<EOF | mysql app\nDROP TABLE t;\nEOF", "dropdb app", "redis-cli FLUSHALL", "redis-cli -h h -p 1 flushdb",
+  ]);
+  expect("SQL: чтение и DELETE с WHERE — не решение", null, [
+    "psql -c 'SELECT * FROM t'", "psql -c 'DELETE FROM t WHERE id = 1'", "sqlite3 app.db \"SELECT 'drop'\"",
+    "psql -c 'SELECT 1 -- drop it later'", "mysql -e 'SELECT truncate(1.234, 1)'", "echo 'SELECT 1' | psql app",
+    "echo 'DROP TABLE t' > schema.sql", "redis-cli get key",
+  ]);
+  expect("curl и wget: запись на внешний адрес", "irreversible", [
+    "curl -X POST https://api.example.com/x", "curl -XDELETE example.com/x", "curl -sSX PUT https://example.com",
+    "curl --request=PATCH https://example.com", "curl -d a=1 https://example.com", "curl -sd '{}' https://example.com",
+    "curl --data-binary @f https://example.com", "curl --json '{}' https://example.com", "curl -F f=@a https://example.com",
+    "curl -T a.txt https://example.com/a", "curl -d a=1 --url https://example.com", "curl -d a=1 https://example.com/u/$ID",
+    "curl -d a=1 http://localhost https://example.com", "curl -d x http://localhost.example.com",
+    "wget --post-data=a=1 https://example.com", "wget --post-file a https://example.com",
+    "wget --method=DELETE https://example.com/x",
+  ]);
+  expect("curl и wget: чтение и localhost — не решение", null, [
+    "curl https://example.com", "curl -I https://example.com", "curl -X HEAD https://example.com",
+    "curl -o out.json -H 'a: b' https://example.com", "curl -G -d q=1 https://example.com",
+    "curl -X POST http://localhost:3000/api", "curl -d a=1 localhost:3000", "curl -XDELETE http://127.0.0.1:8090/x",
+    "curl --json '{}' http://0.0.0.0:3000", "curl -d a=1 'http://[::1]:3000/x'", "curl -d a=1 http://localhost:$PORT/x",
+    "curl -d a=1 \"$URL\"", "curl -d a=1 http://$HOST/x", "curl --max-time 2.5 -d a=1 http://localhost",
+    "wget https://example.com/f", "wget --post-data=a=1 http://localhost:3000",
+  ]);
+  expect("ssh, scp и rsync на чужой хост", "irreversible", [
+    "ssh host", "ssh -i key -p 22 u@host 'ls'", "scp a.txt host:/tmp/", "scp -P 22 -r dist u@host:app",
+    "rsync -az dist/ host:/srv", "rsync -a -e 'ssh -p 2' dist host:x --exclude node_modules", "rsync -a d rsync://h/m",
+  ]);
+  expect("копирование к себе и локально — не решение", null, [
+    "scp host:/tmp/a .", "rsync -a host:src/ ./src", "rsync -a src/ /tmp/x", "ssh -V", "ssh-keygen -t ed25519 -f k",
+  ]);
+  expect("rm папки .git", "irreversible", [
+    "rm -rf .git", "rm -rf ./.git/", "rm -rf /home/u/project/.git", "cd src && rm -rf ../.git", "rm -rf .git/*",
+    "rm -rf {.git,dist}",
+  ]);
+  expect("отдельные файлы в .git и соседние имена — не решение", null, [
+    "rm .git/index.lock", "rm -rf .github-cache", "rm .gitkeep",
+  ]);
+  expect("git: потеря работы — delete", "delete", [
+    "git reset --hard", "git -C sub reset --hard HEAD~1", "git checkout -- .", "git checkout .", "git checkout HEAD -- .",
+    "git restore .", "git restore --source=HEAD~1 .", "git restore -SW .", "git branch -D x", "git branch -d -f x",
+    "git branch -df x", "git branch --delete --force x", "git stash drop", "git stash clear",
+  ]);
+  expect("git: названные файлы и чтение — не решение", null, [
+    "git checkout -- package.json", "git restore src/a.ts", "git restore --staged .", "git checkout -b x",
+    "git stash", "git stash list", "git stash pop", "git branch -d x", "git branch -f x HEAD", "git reset --soft HEAD~1",
+  ]);
+  expect("обёртки и составные команды", "irreversible", [
+    "sudo terraform apply", "ls && ssh host", "timeout 5 curl -d a=1 https://example.com", "bash -c 'kubectl delete x'",
+    "echo x | xargs gh repo delete", "find . -name x -exec scp {} host:/tmp \\;",
+  ]);
+});
+
 describe("составные команды (AC-16)", () => {
   expect("каждая часть проверяется отдельно", "dependency", [
     "ls && npm i redis", "false || npm i redis", "ls; npm i redis", "cat x | xargs npm i redis",
