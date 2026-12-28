@@ -23,7 +23,7 @@ export const ruDate = (iso: string): string => iso.slice(0, 10).split("-").rever
 const STYLE = `:root{color-scheme:light dark;--bg:#fff;--card:#f5f6f8;--line:#d5d9e0;--text:#1b1d21;--muted:#545a66;--link:#0b53b5;--deny:#a40e26;--hold:#7a4b00;--slipped:#6d28a8;--allow:#14652b}
 @media (prefers-color-scheme:dark){:root{--bg:#121316;--card:#1c1e23;--line:#3a3e47;--text:#e8e9ec;--muted:#b0b6c2;--link:#8ab8ff;--deny:#ff9191;--hold:#f2bd4b;--slipped:#d3a6ff;--allow:#7fdb95}}
 body{max-width:44rem;margin:0 auto;padding:1rem;background:var(--bg);color:var(--text);font:1rem/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
-h1,h2,h3{line-height:1.25}h1{font-size:1.6rem}h2{font-size:1.25rem;margin-top:2rem}h3{font-size:1.05rem;margin-top:0}
+h1,h2,h3{line-height:1.25}h1{font-size:1.6rem}h2{font-size:1.25rem;margin-top:2rem}h3{font-size:1.05rem}article h2,article h3{margin-top:0}
 a{color:var(--link)}
 article{margin:1rem 0;padding:1rem;background:var(--card);border:1px solid var(--line);border-radius:8px}
 blockquote{margin:1rem 0;padding:0 0 0 .75rem;border-left:4px solid var(--line);color:var(--muted)}
