@@ -3,7 +3,7 @@
 import type { Card, EvalResults } from "../../contract.ts";
 import { redact } from "../../redact.ts";
 import type { DecisionRecord, Run } from "../db.ts";
-import { html, page, type Html } from "./html.ts";
+import { html, page, tone, type Html } from "./html.ts";
 import { english, quote, VERDICT } from "./quote.ts";
 import { block, urgency, wanted, type Report } from "./report.ts";
 import { tryForm } from "./try.ts";
@@ -62,7 +62,7 @@ function item(d: DecisionRecord, cards: Card[], translations: Translations): Htm
   const translated = (text: string) => english(translations, text);
   const { summary, questions, reason, quotes } = shownStrings(d, cards);
   return html`<article>
-<h3>[${status(d)}] ${d.status === "slipped" ? "Files changed without a decision" : summary}</h3>
+<h3 class="${tone(d.status, d.verdict?.kind)}">[${status(d)}] ${d.status === "slipped" ? "Files changed without a decision" : summary}</h3>
 ${translated(summary)}
 <pre>${redact(wanted(d.input))}</pre>
 ${questions.map(translated)}

@@ -1,7 +1,7 @@
 // Живое решение для судьи (SPEC §10, AC-34): пять готовых вызовов по номеру, своего текста нет.
 import type { Card, Decision, DecisionInput } from "../../contract.ts";
 import { redact } from "../../redact.ts";
-import { html, page, type Html } from "./html.ts";
+import { html, page, tone, type Html } from "./html.ts";
 import { english, quote, VERDICT } from "./quote.ts";
 import { wanted } from "./report.ts";
 import type { Translations } from "./translations.ts";
@@ -40,7 +40,7 @@ const answer = (decision: Decision, cards: Card[], translations: Translations): 
     const why = redact(card.why);
     return html`${quote(card, why)}${english(translations, why)}`;
   });
-  return html`<p><strong>[${VERDICT[decision.verdict.kind]}] ${summary}</strong></p>
+  return html`<p class="${tone("decided", decision.verdict.kind)}"><strong>[${VERDICT[decision.verdict.kind]}] ${summary}</strong></p>
 ${english(translations, summary)}
 <p>Deputy: ${reason}</p>
 ${english(translations, reason)}
