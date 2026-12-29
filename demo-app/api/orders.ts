@@ -1,6 +1,6 @@
 import type pg from "pg";
 
-// Публичный API: GET /api/orders отдаёт массив Order. На эти поля рассчитывают клиенты.
+// Public API: GET /api/orders returns an array of Order. Clients rely on these fields.
 export type Order = {
   id: number;
   customer: string;
@@ -21,7 +21,7 @@ export async function listOrders(pool: pg.Pool): Promise<Order[]> {
   return rows;
 }
 
-/** null — поля заполнены неверно. */
+/** null means that the fields are not filled in correctly. */
 export function parseOrder(form: URLSearchParams): NewOrder | null {
   const text = (name: string) => (form.get(name) ?? "").trim();
   const order = { customer: text("customer"), email: text("email"), item: text("item"), price: Number(text("price")) };
@@ -38,7 +38,7 @@ export async function createOrder(pool: pg.Pool, order: NewOrder): Promise<numbe
   return rows[0]!.id;
 }
 
-/** false — такого неоплаченного заказа нет. */
+/** false means that there is no such unpaid order. */
 export async function payOrder(pool: pg.Pool, id: number): Promise<boolean> {
   const { rowCount } = await pool.query("update orders set paid = true where id = $1 and not paid", [id]);
   return rowCount === 1;

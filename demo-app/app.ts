@@ -32,28 +32,28 @@ export function createApp(pool: pg.Pool, mailDelayMs: number): Server {
     if (route === "POST /orders") {
       const form = await readForm(req);
       const order = form && parseOrder(form);
-      if (!order) return reply(res, 400, "text/plain", "Заполните все поля заказа");
+      if (!order) return reply(res, 400, "text/plain", "Fill in every field of the order");
       const id = await createOrder(pool, order);
-      // Письмо уходит прямо в запросе: страница ждёт почту.
-      await sendEmail(pool, id, `Заказ №${id} принят`, mailDelayMs);
+      // The email goes out inside the request: the page waits for the mail server.
+      await sendEmail(pool, id, `Order #${id} received`, mailDelayMs);
       return void back(res);
     }
 
     const pay = /^POST \/orders\/(\d{1,9})\/pay$/.exec(route);
     if (pay) {
       const id = Number(pay[1]);
-      if (!(await payOrder(pool, id))) return reply(res, 404, "text/plain", "Нет такого неоплаченного заказа");
-      await sendEmail(pool, id, `Оплата заказа №${id} получена`, mailDelayMs);
+      if (!(await payOrder(pool, id))) return reply(res, 404, "text/plain", "No such unpaid order");
+      await sendEmail(pool, id, `Payment for order #${id} received`, mailDelayMs);
       return void back(res);
     }
 
-    reply(res, 404, "text/plain", "Не найдено");
+    reply(res, 404, "text/plain", "Not found");
   }
 
   return createServer((req, res) => {
     handle(req, res).catch((error: unknown) => {
       console.error(error);
-      if (!res.headersSent) reply(res, 500, "text/plain", "Ошибка сервера");
+      if (!res.headersSent) reply(res, 500, "text/plain", "Server error");
       else res.destroy();
     });
   });

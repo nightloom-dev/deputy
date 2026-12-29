@@ -4,7 +4,7 @@ import pg from "pg";
 const LOCAL = "postgresql:///demo?host=/var/run/postgresql";
 const MIGRATIONS = new URL("./migrations/", import.meta.url);
 
-// schema — для тестов: каждый работает в своей.
+// schema is for the tests: each one works in its own.
 export function openPool(schema?: string): pg.Pool {
   return new pg.Pool({
     connectionString: process.env.DATABASE_URL || LOCAL,
@@ -12,7 +12,7 @@ export function openPool(schema?: string): pg.Pool {
   });
 }
 
-/** Применяет по порядку файлы из migrations/, которых ещё нет в schema_migrations. Возвращает их имена. */
+/** Applies, in order, the files of migrations/ that schema_migrations does not list yet. Returns their names. */
 export async function migrate(pool: pg.Pool): Promise<string[]> {
   const client = await pool.connect();
   try {
@@ -27,7 +27,7 @@ export async function migrate(pool: pg.Pool): Promise<string[]> {
     }
     return pending;
   } finally {
-    // Соединение после сбоя внутри транзакции в пул не возвращаем.
+    // A connection that failed inside a transaction does not go back to the pool.
     client.release(true);
   }
 }
