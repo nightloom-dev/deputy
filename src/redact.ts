@@ -121,7 +121,7 @@ const CODE = [
   /^<[\p{L}_-]*>?$/u, // заполнитель `<ваш токен>`
   /^(?:await|new)$/,
   /^\\{1,2}[sSdDwW][*+?](?:\\{1,2}[sSdDwWb]|[*+?()[\]^|.])*(?:\/[a-z]*)?$/, // регулярка `\s*(\w+)`
-  /^(?:process\.env|import\.meta\.env|os\.environ|req(?:uest)?\.(?:headers|body|query|params|cookies)|this|self)(?:\??\.[A-Za-z_]\w*|\[\w*\]?)*$/,
+  /^(?:process\.env|import\.meta\.env|os\.environ|req(?:uest)?\.(?:headers|body|query|params|cookies)|this|self)(?:\??\.[A-Za-z_]\w*|\[(?!secret\])\w*\]?)*$/, // `[secret]` — метка на месте ключа, не индекс
 ];
 const CLOSED_CALL = /^[A-Za-z_]\w*(?:\??\.[A-Za-z_]\w*)*\([^\\]*\)/; // слэш в скобках — уже не вызов: `abc1(\f(a)`
 const CALL_BEFORE_QUOTE = /^(?:\$\{)?[A-Za-z_][\w.?]*[([]$/; // `os.getenv("X")`, `${f("X")`

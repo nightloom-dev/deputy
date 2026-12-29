@@ -677,3 +677,11 @@ test('значение с экранированной кавычкой выре
     }
   }
 });
+
+test('метка после this и self не делает значение кодом', () => {
+  const key = ['ghp', 'a1B2'.repeat(9)].join('_');
+  for (const word of ['this', 'self']) {
+    assert.equal(redact(`password=${word}${key}.hunter2`), 'password=[secret]');
+    assert.equal(redact(`Authorization: Bearer ${word}${key}.hunter2`), 'Authorization: Bearer [secret]');
+  }
+});
