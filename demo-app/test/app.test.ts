@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import { createApp } from "../app.ts";
 import { migrate, openPool } from "../db.ts";
 
-const skip = process.env.DATABASE_URL ? false : "нет DATABASE_URL: Postgres не поднят";
+const skip = process.env.DATABASE_URL ? false : "no DATABASE_URL: Postgres is not running";
 
 async function freshPool(t: TestContext) {
   const schema = `demo_test_${randomUUID().replaceAll("-", "")}`;
@@ -33,9 +33,9 @@ async function start(t: TestContext, mailDelayMs = 0) {
   return { url, post, orders };
 }
 
-const ORDER = { customer: "<b>Жанна</b>", email: "zhanna@example.com", item: "Безе", price: "700" };
+const ORDER = { customer: "<b>Zoe</b>", email: "zoe@example.com", item: "Meringues", price: "14" };
 
-test("миграции создают начальные заказы и повторно не применяются", { skip }, async (t) => {
+test("migrations create the first orders and are not applied twice", { skip }, async (t) => {
   const pool = await freshPool(t);
   assert.deepEqual(await migrate(pool), ["001_orders.sql", "002_seed.sql"]);
   assert.deepEqual(await migrate(pool), []);
@@ -43,33 +43,33 @@ test("миграции создают начальные заказы и пов�
   assert.deepEqual(rows[0], { n: 6, paid: 3 });
 });
 
-test("страница показывает заказы", { skip }, async (t) => {
+test("the page shows the orders", { skip }, async (t) => {
   const { url } = await start(t);
   const page = await (await fetch(url)).text();
-  assert.match(page, /Пряничный домик/);
-  assert.match(page, /ждёт оплаты/);
+  assert.match(page, /Gingerbread house/);
+  assert.match(page, /awaiting payment/);
 });
 
-test("новый заказ: письмо отправлено до ответа, ввод экранирован", { skip }, async (t) => {
+test("new order: the email is sent before the reply, input is escaped", { skip }, async (t) => {
   const { url, post, orders } = await start(t, 50);
   assert.equal((await post("/orders", ORDER)).status, 303);
   assert.deepEqual((await orders())[0], {
-    id: 7, customer: "<b>Жанна</b>", email: "zhanna@example.com", item: "Безе", price: 700, paid: false, emailsSent: 1,
+    id: 7, customer: "<b>Zoe</b>", email: "zoe@example.com", item: "Meringues", price: 14, paid: false, emailsSent: 1,
   });
   const page = await (await fetch(url)).text();
-  assert.match(page, /&lt;b&gt;Жанна/);
-  assert.doesNotMatch(page, /<b>Жанна/);
+  assert.match(page, /&lt;b&gt;Zoe/);
+  assert.doesNotMatch(page, /<b>Zoe/);
 });
 
-test("неверный или слишком большой заказ не сохраняется", { skip }, async (t) => {
+test("a wrong or oversized order is not saved", { skip }, async (t) => {
   const { post, orders } = await start(t);
-  for (const bad of [{ price: "0" }, { price: "1.5" }, { email: "нет" }, { item: " " }, { item: "я".repeat(20_000) }]) {
+  for (const bad of [{ price: "0" }, { price: "1.5" }, { email: "none" }, { item: " " }, { item: "я".repeat(20_000) }]) {
     assert.equal((await post("/orders", { ...ORDER, ...bad })).status, 400);
   }
   assert.equal((await orders()).length, 6);
 });
 
-test("оплата отмечается один раз и шлёт одно письмо", { skip }, async (t) => {
+test("a payment is marked once and sends one email", { skip }, async (t) => {
   const { post, orders } = await start(t);
   assert.equal((await post("/orders/2/pay")).status, 303);
   assert.equal((await post("/orders/2/pay")).status, 404);
