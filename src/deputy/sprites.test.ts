@@ -54,7 +54,7 @@ for (const [status, code] of busy) {
   test(`AC-24: ${status} ${code} после пяти повторов — отказ с причиной`, async () => {
     const { sprites, calls, pauses } = fake(...times(6, status, code));
     await assert.rejects(sprites.checkpoint("work", "d1"), {
-      message: `checkpoint work: ${status} ${code}, не помогли 5 повторов`,
+      message: `checkpoint work: ${status} ${code}, 5 retries did not help`,
     });
     assert.equal(calls.length, 6);
     assert.equal(pauses.length, 5);
@@ -108,7 +108,7 @@ test("«такой ID уже есть» на форке — ошибка", async
 test("destroy отвергает work и deputy, не вызывая платформу", async () => {
   const { sprites, calls } = fake();
   for (const name of ["work", "deputy"]) {
-    await assert.rejects(sprites.destroy(name), /только форки/);
+    await assert.rejects(sprites.destroy(name), /only forks/);
   }
   assert.deepEqual(calls, []);
 });
@@ -178,7 +178,7 @@ for (const [name, status, answer, code, message] of [
   ["404", 404, refusal("checkpoint_not_found"), "checkpoint_not_found", "404 checkpoint_not_found"],
   [
     "402", 402, refusal("free_plan_limit"), "free_plan_limit",
-    "на бесплатном тарифе не больше трёх Sprite: удалите лишний или повторите через минуту",
+    "the free plan allows at most three Sprites: delete one or retry in a minute",
   ],
   ["не JSON", 502, "<html>acme-secret</html>", "unknown", "502 unknown"],
   ["без кода", 500, { error: { message: "org acme-secret" } }, "unknown", "500 unknown"],
@@ -208,5 +208,5 @@ test("сокет: без ответа запрос обрывается чере
   assert.equal(failure, undefined);
   t.mock.timers.tick(1);
   await call;
-  assert.match(String(failure), /не ответила за 60 с/);
+  assert.match(String(failure), /did not answer in 60 s/);
 });

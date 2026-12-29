@@ -9,7 +9,7 @@ export type PlatformAction =
   | { action: "fork"; sprite: string; checkpointId: string; name: string }
   | { action: "destroy"; sprite: string };
 
-const FREE_PLAN_LIMIT = "на бесплатном тарифе не больше трёх Sprite: удалите лишний или повторите через минуту";
+const FREE_PLAN_LIMIT = "the free plan allows at most three Sprites: delete one or retry in a minute";
 
 /** Отказ платформы. Её message и details в текст не идут: там бывает имя организации. */
 export class PlatformError extends Error {
@@ -50,7 +50,7 @@ export const platformCall = (socketPath = SOCKET_PATH): PlatformCall => async (a
     ...(body && { headers: { "content-type": "application/json" } }),
   });
   const timer = setTimeout(
-    () => req.destroy(new Error(`${action.action} ${action.sprite}: платформа не ответила за ${TIMEOUT_MS / 1000} с`)),
+    () => req.destroy(new Error(`${action.action} ${action.sprite}: the platform did not answer in ${TIMEOUT_MS / 1000} s`)),
     TIMEOUT_MS,
   );
   try {
@@ -84,7 +84,7 @@ export function makeSprites(call: PlatformCall, sleep: (ms: number) => Promise<v
         if (action.action === "checkpoint" && error.code === "checkpoint_already_exists") return;
         if (!busy(error)) throw error;
         if (retry === RETRIES) {
-          throw new Error(`${action.action} ${action.sprite}: ${error.message}, не помогли ${RETRIES} повторов`, {
+          throw new Error(`${action.action} ${action.sprite}: ${error.message}, ${RETRIES} retries did not help`, {
             cause: error,
           });
         }
@@ -97,7 +97,7 @@ export function makeSprites(call: PlatformCall, sleep: (ms: number) => Promise<v
     checkpoint: (sprite, id) => run({ action: "checkpoint", sprite, id }),
     fork: (sprite, checkpointId, name) => run({ action: "fork", sprite, checkpointId, name }),
     destroy: async (sprite) => {
-      if (KEPT.includes(sprite)) throw new Error(`destroy ${sprite}: удалять можно только форки`);
+      if (KEPT.includes(sprite)) throw new Error(`destroy ${sprite}: only forks can be deleted`);
       await run({ action: "destroy", sprite });
     },
   };

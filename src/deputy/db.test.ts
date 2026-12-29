@@ -93,9 +93,9 @@ test("AC-33, INV-14: в API нет удаления, а база не даёт �
   db.recordResult("d1", result);
   assert.deepEqual(Object.keys(db).filter((name) => /delete|remove|drop|clear/i.test(name)), []);
   const raw = new DatabaseSync(path);
-  assert.throws(() => raw.exec("DELETE FROM decisions"), /не удаляются/);
-  assert.throws(() => raw.exec("UPDATE decisions SET summary = 'x'"), /уже записан/);
-  assert.throws(() => raw.exec("UPDATE decisions SET input_json = '{}'"), /уже записан/);
+  assert.throws(() => raw.exec("DELETE FROM decisions"), /never deleted/);
+  assert.throws(() => raw.exec("UPDATE decisions SET summary = 'x'"), /already recorded/);
+  assert.throws(() => raw.exec("UPDATE decisions SET input_json = '{}'"), /already recorded/);
   raw.close();
   db.close();
   const reopened = openDb(path);
@@ -199,12 +199,12 @@ test("переделка — новый запуск со ссылкой на и
 
 test("неизвестный id — ошибка", () => {
   const db = openDb(":memory:");
-  assert.throws(() => db.updateRun("нет", { status: "done" }), /нет такой/);
-  assert.throws(() => db.handleEvent("нет", 1, () => {}), /нет такой/);
-  assert.throws(() => db.recordResult("нет", result), /нет такой/);
-  assert.throws(() => db.setDecisionStatus("нет", "held"), /нет такой/);
-  assert.throws(() => db.setOwnerVerdict("нет", "agree"), /нет такой/);
-  assert.throws(() => db.disableCard("нет"), /нет такой/);
+  assert.throws(() => db.updateRun("нет", { status: "done" }), /no such record/);
+  assert.throws(() => db.handleEvent("нет", 1, () => {}), /no such record/);
+  assert.throws(() => db.recordResult("нет", result), /no such record/);
+  assert.throws(() => db.setDecisionStatus("нет", "held"), /no such record/);
+  assert.throws(() => db.setOwnerVerdict("нет", "agree"), /no such record/);
+  assert.throws(() => db.disableCard("нет"), /no such record/);
 });
 
 test("импорт дважды — без дублей, выключенная карточка не включается", () => {
