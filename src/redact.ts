@@ -141,7 +141,7 @@ function isCode(value: string, bare: string, spaced: boolean, next: string, rest
   if (braced && /^(?:[;,.)}\]]|\/?>)*$/.test(bare.slice(braced.length))) return true;
   if (CODE.some((code) => code.test(value)) || CLOSED_CALL.test(bare)) return true;
   if (CALL_BEFORE_QUOTE.test(bare) && /["'`]/.test(next)) return true;
-  return spaced && SPACED_CODE.test(value);
+  return spaced && SPACED_CODE.test(value) && !value.includes(SECRET);
 }
 
 function redactPair(match: string, ...groups: (string | number | undefined)[]): string {
