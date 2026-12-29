@@ -1,7 +1,7 @@
 // Переводы для публичной страницы (ADR-0021): «оригинал → английский». Ключ — строка, как она видна на странице.
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import type { Card } from "../../contract.ts";
+import type { Card, Decision } from "../../contract.ts";
 import { redact } from "../../redact.ts";
 import type { DecisionRecord } from "../db.ts";
 
@@ -28,12 +28,17 @@ const questions = (input: unknown): string[] => {
   });
 };
 
+/** Причина и слова владельца из процитированных карточек: общее у решения ночи и ответа /try. */
+export const verdictStrings = (d: { verdict: Decision["verdict"] | null; cardIds: string[] | null }, cards: Card[]) => ({
+  reason: d.verdict ? redact(d.verdict.reason) : undefined,
+  quotes: cards.filter((c) => d.cardIds?.includes(c.id)).map((card) => ({ card, why: redact(card.why) })),
+});
+
 /** Чужие строки одного решения так, как их показывает публичная страница: уже после redact. */
 export const shownStrings = (d: DecisionRecord, cards: Card[]) => ({
   summary: redact(d.summary ?? d.tool),
   questions: questions(d.input),
-  reason: d.verdict ? redact(d.verdict.reason) : undefined,
-  quotes: cards.filter((c) => d.cardIds?.includes(c.id)).map((card) => ({ card, why: redact(card.why) })),
+  ...verdictStrings(d, cards),
 });
 
 const CYRILLIC = /\p{Script=Cyrillic}/u;
@@ -42,11 +47,17 @@ const CYRILLIC = /\p{Script=Cyrillic}/u;
 export const translationOf = (translations: Translations, text: string): string | undefined =>
   CYRILLIC.test(text) ? translations[text] || undefined : undefined;
 
-/** Все переводимые строки ночи, без повторов. */
-export function translatable(decisions: DecisionRecord[], cards: Card[]): string[] {
-  const all = decisions.flatMap((d) => {
-    const { summary, questions, reason, quotes } = shownStrings(d, cards);
-    return [summary, ...questions, reason ?? "", ...quotes.map((q) => q.why)];
-  });
+/** Все переводимые строки ночи и последних ответов /try (ADR-0029), без повторов. */
+export function translatable(decisions: DecisionRecord[], cards: Card[], tries: Decision[] = []): string[] {
+  const all = [
+    ...decisions.flatMap((d) => {
+      const { summary, questions } = shownStrings(d, cards);
+      return [summary, ...questions];
+    }),
+    ...[...decisions, ...tries].flatMap((d) => {
+      const { reason, quotes } = verdictStrings(d, cards);
+      return [reason ?? "", ...quotes.map((q) => q.why)];
+    }),
+  ];
   return [...new Set(all.filter((text) => CYRILLIC.test(text)))];
 }

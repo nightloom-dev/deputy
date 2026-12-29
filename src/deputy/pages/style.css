@@ -1,0 +1,228 @@
+/* Дизайн-система Deputy (Naezo, 29.12): табло расписания. Цвет — факт: жёлтый ждёт владельца, зелёный — его слова,
+   красный — прошло мимо. Светлая, когда ночь закончена, тёмная, пока идёт: <html data-hour>. */
+@font-face{font-family:Barlow;font-weight:400;font-display:swap;src:url(/fonts/barlow-400.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:500;font-display:swap;src:url(/fonts/barlow-500.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:600;font-display:swap;src:url(/fonts/barlow-600.woff2) format("woff2")}
+@font-face{font-family:Barlow;font-weight:700;font-display:swap;src:url(/fonts/barlow-700.woff2) format("woff2")}
+@font-face{font-family:"Overpass Mono";font-weight:400;font-display:swap;src:url(/fonts/overpass-mono-400.woff2) format("woff2")}
+
+:root{
+  --ink:#12201b;--snow:#fcfdfc;--lamp:#ffc62e;
+  --font:Barlow,"Helvetica Neue",Arial,sans-serif;--mono:"Overpass Mono",ui-monospace,Menlo,Consolas,monospace;
+  --title:600 2.5rem/2.75rem var(--font);--heading:600 1.75rem/2rem var(--font);--large:600 1.375rem/1.75rem var(--font);
+  --row:600 1.125rem/1.5rem var(--font);--label:600 1rem/1.5rem var(--font);--body:400 1rem/1.5rem var(--font);
+  --caption:400 .875rem/1.25rem var(--font);--code:400 .875rem/1.5rem var(--mono);
+  --when:6rem;--plate:7.5rem;--side:21rem;--gap:1.5rem;--page:74rem;--gutter:3rem;--measure:38rem;--radius:3px;--bar:4rem;
+}
+:root,[data-hour=day]{
+  color-scheme:light;--bg:#fcfdfc;--bg-soft:#edf2f0;--fg:#12201b;--fg-soft:#4b5d55;--line:#cdd8d4;--field:#ffffff;
+  --action:#12201b;--on-action:#fcfdfc;--wait:#ffc62e;--on-wait:#12201b;--on-wait-soft:#3b3212;--wait-line:#12201b;
+  --wait-field:#fff6dc;--wait-action:#12201b;--on-wait-action:#fcfdfc;--said:#c3dfcc;--said-strong:#86bd9a;
+  --on-said:#13241c;--on-said-soft:#3d5a4b;--wrong:#c0301d;--on-wrong:#ffffff;--wrong-text:#a92615;
+}
+[data-hour=night]{
+  color-scheme:dark;--bg:#0c1512;--bg-soft:#17241f;--fg:#f3f7f3;--fg-soft:#a9bab1;--line:#2d3f37;--field:#111d18;
+  --action:#f3f7f3;--on-action:#0c1512;--wait:#29220a;--on-wait:#ffd662;--on-wait-soft:#dccb91;--wait-line:#7d671e;
+  --wait-field:#1c1705;--wait-action:#ffc62e;--on-wait-action:#12201b;--said:#1d3a2c;--said-strong:#5f9675;
+  --on-said:#ddeee3;--on-said-soft:#a3c5b0;--wrong-text:#ff9c88;
+}
+[data-surface=wait]{
+  --bg:var(--wait);--bg-soft:color-mix(in srgb,var(--wait) 92%,var(--on-wait));--fg:var(--on-wait);--fg-soft:var(--on-wait-soft);
+  --line:var(--wait-line);--field:var(--wait-field);--action:var(--wait-action);--on-action:var(--on-wait-action);
+  --wrong-text:var(--on-wait);background:var(--bg);color:var(--fg);
+}
+
+*,::before,::after{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%;scroll-padding-top:1.5rem}
+body{display:flex;flex-direction:column;margin:0;background:var(--bg);color:var(--fg);font:var(--body);-webkit-font-smoothing:antialiased;overflow-x:clip}
+h1,h2,h3,p,ol,dl,dd,blockquote,fieldset,legend,pre{margin:0;padding:0;font:inherit}
+fieldset{border:0}ol{list-style:none}p{text-wrap:pretty}svg{display:block}
+a{color:inherit;text-underline-offset:.2em;text-decoration-thickness:1px}a:hover{text-decoration-thickness:2px}
+time{font-variant-numeric:tabular-nums}
+:focus-visible{outline:3px solid var(--fg);outline-offset:2px;border-radius:1px}
+.away{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.soft{color:var(--fg-soft)}
+
+/* Кнопка по умолчанию — главная */
+button,.button{display:inline-flex;align-items:center;justify-content:center;min-height:2.75rem;padding:0 1rem;border:0;
+  border-radius:var(--radius);background:var(--action);color:var(--on-action);font:var(--label);white-space:nowrap;
+  text-decoration:none;cursor:pointer}
+button:hover,.button:hover{background:color-mix(in oklab,var(--action) 84%,var(--bg))}
+button:active{transform:translateY(1px)}
+button:disabled{opacity:.55;cursor:not-allowed;transform:none}
+.quiet,.quiet:hover,button:disabled{background:none;color:var(--fg);box-shadow:inset 0 0 0 2px var(--fg)}
+button.quiet:hover{background:var(--bg-soft)}
+.plain,.plain:hover{padding:0;background:none;color:var(--fg);font-weight:500;text-decoration:underline;
+  text-decoration-thickness:1px;text-underline-offset:.2em}
+
+/* Каркас */
+header{order:-1} /* в разметке шапка после отчёта: Tab сразу попадает на первую кнопку (AC-6) */
+.bar,main{width:100%;max-width:calc(var(--page) + 2*var(--gutter));margin-inline:auto;padding-inline:var(--gutter)}
+.bar{display:flex;align-items:center;gap:var(--gap);height:var(--bar)}
+.name{flex:0 0 var(--when);font:var(--large);font-weight:700;letter-spacing:-.02em;text-decoration:none}
+header nav{display:flex;gap:1.5rem}
+header nav a{display:flex;align-items:center;min-height:2.75rem;font-weight:500;text-decoration:none;white-space:nowrap}
+header nav a:hover{box-shadow:inset 0 -2px var(--line)}
+header nav a[aria-current]{box-shadow:inset 0 -3px var(--fg);font-weight:600}
+.lamp{display:flex;align-items:center;gap:.5rem;margin-left:auto;text-decoration:none;white-space:nowrap}
+.lamp::before{content:"";width:.75rem;height:.75rem;border-radius:50%;background:var(--lamp);box-shadow:0 0 0 4px var(--wait)}
+.lamp time{font-weight:600}
+main{padding-block:2rem 4rem;outline:none}
+.head{display:grid;grid-template-columns:var(--when) minmax(0,1fr) var(--side);gap:1.5rem var(--gap);align-items:start;margin-bottom:2rem}
+.head .when{padding-top:.75rem;font:var(--row)}
+.head .when small{display:block;color:var(--fg-soft);font:var(--caption)}
+.head .what{grid-column:2}.head .what:first-child{grid-column:1/3}
+h1{font:var(--title);letter-spacing:-.015em;text-wrap:balance}
+.lead{max-width:var(--measure);margin-top:.5rem;color:var(--fg-soft);font:var(--row);font-weight:400}
+.total{max-width:var(--measure);margin-top:.5rem}
+.head .button{margin-top:1.5rem}
+.head>.aside{grid-column:3;padding-top:.5rem}
+.facts{display:grid;gap:.5rem}
+.facts>div{display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:.25rem 1rem}
+.facts dt{color:var(--fg-soft)}.facts dd{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.meter{grid-column:1/-1;display:block;height:3px;background:var(--line)}
+.meter>span{display:block;height:100%;background:var(--fg)}
+
+/* Лист и строка: когда, что, чем кончилось, почему */
+.sheet{container:sheet/inline-size;scroll-margin-top:1rem}
+.sheet+.sheet,.notice+.sheet,.sheet+.notice{margin-top:2rem}
+.sheet[data-surface=wait]{margin-inline:-1.5rem;padding:1rem 1.5rem .5rem}
+.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem 1.5rem;padding-bottom:.75rem}
+h2{font:var(--heading);letter-spacing:-.01em}
+.top p{color:var(--fg-soft)}
+.rows{border-top:3px solid var(--fg);border-bottom:1px solid var(--line)}
+[data-surface=wait] .rows{border-bottom:0}
+.rows>*+*{border-top:1px solid var(--line)}
+.after{padding-top:.75rem;color:var(--fg-soft)}
+.row{position:relative;isolation:isolate;display:grid;grid-template-columns:var(--when) minmax(0,1fr) var(--plate) var(--side);
+  column-gap:var(--gap);align-items:center;min-height:3.5rem;padding-block:.5rem;scroll-margin-top:1rem}
+.row .when{font:var(--row);font-variant-numeric:tabular-nums}
+.row .title{grid-column:2;grid-row:1;font:var(--row);text-wrap:balance;overflow-wrap:anywhere}
+.row .title a{text-decoration:none}
+.row .title a::after,.row .title button::after{content:"";position:absolute;z-index:1;inset:0 -.75rem}
+.row .title button{min-height:0;padding:0;background:none;color:var(--fg);font:inherit;text-align:left;white-space:normal}
+.row .title svg{display:inline-block;margin-left:.5rem;vertical-align:-.2em;color:var(--fg-soft);transition:transform .12s}
+.row .how{grid-column:3;grid-row:1;justify-self:start}
+.row .note{grid-column:2;display:grid;gap:.75rem;max-width:var(--measure);margin-top:.25rem;color:var(--fg-soft)}
+.row .aside{grid-column:4;grid-row:1;display:grid;gap:.5rem;color:var(--fg-soft)}
+.row .actions{grid-column:4;z-index:2;display:flex;flex-wrap:wrap;gap:.5rem;pointer-events:none}
+.row .actions>form{pointer-events:auto}
+.large{align-items:start;padding-block:1rem}
+.large .when,.large .title{font:var(--large)}
+.large .actions,.large .aside{grid-row:1/span 2}.title .go{transform:rotate(-90deg)}
+.row .wide{grid-column:3/-1;color:var(--fg-soft)}code.wide{font:var(--code);overflow-wrap:anywhere}
+.card .aside{grid-template-columns:minmax(0,1fr) auto;gap:.5rem 1rem;align-items:center}.card h2{font:var(--body)}
+.card .aside p{font:var(--caption)}
+.row .when small{display:block;color:var(--fg-soft);font:var(--caption)}
+.row:target .when{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:.3em}
+.row details{grid-column:2/-1}
+.row summary{position:absolute;z-index:1;inset:0 -.75rem;cursor:pointer;list-style:none}
+.row summary::-webkit-details-marker{display:none}
+.row summary:focus-visible{outline-offset:-3px}
+.row:has(summary,.title a,.title button)::before{content:"";position:absolute;z-index:-1;inset:0 -.75rem;background:var(--bg-soft);opacity:0;transition:opacity .12s}
+.row:has(summary:hover):not(:has([open]))::before,.row:has(.title a:hover,.title button:hover)::before{opacity:1}
+.row:has([open]) .title svg{transform:rotate(180deg)}
+.row:has([open]) .actions .button{visibility:hidden}
+.more{position:relative;z-index:2;display:grid;gap:1rem;max-width:calc(var(--measure)*1.35);padding-block:.75rem 1rem;cursor:auto}
+pre{max-width:100%;padding:.5rem .75rem;border-radius:var(--radius);background:var(--bg-soft);font:var(--code);white-space:pre-wrap;overflow-wrap:anywhere}
+.redo{display:grid;gap:1rem;justify-items:start;padding-top:1rem;border-top:1px solid var(--line)}
+.redo>*{width:100%}.redo>button{width:auto}
+@container sheet (width<=62rem){
+  .row{grid-template-columns:var(--when) minmax(0,1fr) auto;row-gap:.5rem}
+  .row .aside,.row .actions,.row details,.row .note,.row .wide{grid-column:2/-1}
+  .row .aside,.large .actions,.large .aside{grid-row:auto}
+}
+@container sheet (width<=40rem){
+  .row{grid-template-columns:auto minmax(0,1fr);column-gap:.75rem;row-gap:.25rem;padding-block:1rem}
+  .row .how{grid-area:1/2}.row .title{grid-column:1/-1;grid-row:2}
+  .row .aside,.row .actions,.row details,.row .note,.row .wide{grid-column:1/-1}
+  .row .actions{margin-top:.5rem}
+}
+
+.plate{display:inline-block;padding:.25rem .5rem;border-radius:var(--radius);font:var(--caption);font-weight:600;white-space:nowrap}
+.plate::first-letter{text-transform:uppercase}
+.through{box-shadow:inset 0 0 0 2px var(--fg);color:var(--fg)}
+.no{background:var(--fg);color:var(--bg)}
+.held{background:var(--lamp);color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+.yours{background:var(--said);color:var(--on-said);box-shadow:inset 0 0 0 2px currentColor}
+.past{background:var(--wrong);color:var(--on-wrong)}
+
+/* Слова владельца: буква в букву, с датой; дырка — карточка сработала */
+.slip{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 .75rem;width:100%;padding:.25rem .75rem .375rem;background:var(--said);color:var(--on-said)}
+.slip .words{order:1;grid-column:1/-1;text-wrap:balance;overflow-wrap:anywhere}
+.slip .from{order:2;color:var(--on-said-soft);font:var(--caption)}
+.slip svg{order:3;align-self:center;fill:var(--bg)}
+.slip>.words:first-child{grid-column:1}.slip>.words:first-child+svg{order:1;margin-block:.25rem}
+.slip.big{max-width:var(--measure);padding:1rem 1.5rem;gap:.75rem}
+.slip.big .words{font:var(--large);font-weight:500}
+.title .slip{padding-block:.5rem;font-weight:500}
+[lang=en]:not(html){color:var(--fg-soft)}
+.title+[lang=en],.title [lang=en]{display:block;font:var(--body)}
+
+.field{display:grid;gap:.5rem;align-content:start;font:var(--label)}
+.field small{color:var(--fg-soft);font:var(--caption)}
+input:not([type=radio],[type=checkbox]),textarea{width:100%;min-height:2.75rem;padding:.5rem .75rem;border:2px solid var(--fg);
+  border-radius:var(--radius);background:var(--field);color:var(--fg);font:var(--body);font-variant-numeric:tabular-nums}
+textarea{display:block;resize:vertical;field-sizing:content}
+input:focus-visible,textarea:focus-visible{outline:3px solid var(--fg);outline-offset:2px}
+textarea.board{min-height:5rem;padding:1rem 1.5rem;border-width:3px;box-shadow:inset 0 0 0 3px var(--field),inset 0 0 0 4px var(--fg);font:var(--heading);resize:none}
+.pick{display:flex;align-items:start;gap:.75rem;min-height:2.75rem;padding-block:.5rem;cursor:pointer}
+.pick input{flex:none;width:1.25rem;height:1.25rem;margin:.125rem 0 0;accent-color:var(--action)}
+legend{margin-bottom:.25rem;font:var(--label)}
+.form{display:grid;grid-template-columns:minmax(0,1fr) var(--side);gap:2rem 4rem;align-items:start;padding-top:1.5rem;border-top:3px solid var(--fg)}
+.fields{display:grid;gap:1.5rem;justify-items:start}.fields>*{width:100%}.fields>button{width:auto}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}
+.rules{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1rem;align-items:start}
+
+.search{display:flex;gap:.5rem;width:min(100%,24rem)}
+.options{display:inline-flex;max-width:100%;border:2px solid var(--fg);border-radius:var(--radius)}
+.options a{display:flex;align-items:center;gap:.5rem;min-height:2.5rem;padding-inline:1rem;font-weight:500;text-decoration:none;white-space:nowrap}
+.options a+a{border-left:2px solid var(--fg)}
+.options a:hover{background:var(--bg-soft)}
+.options a[aria-current]{background:var(--fg);color:var(--bg);font-weight:600}
+.options span{font-weight:400;font-variant-numeric:tabular-nums}
+
+.notice{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem 1.5rem;margin-bottom:2rem;padding:1rem 1.5rem;border:2px solid var(--fg);border-radius:var(--radius)}
+.notice b{font:var(--row)}
+.notice p+p{color:var(--fg-soft)}
+.notice.bad{border-color:var(--wrong-text)}.notice.bad b{color:var(--wrong-text)}
+.empty{padding-block:2rem;font:var(--row)}
+
+.scroll{overflow-x:auto;border-top:3px solid var(--fg)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:1rem 0 1rem 1.5rem;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child{padding-left:0;text-align:left}
+thead th{padding-block:.75rem;color:var(--fg-soft);font:var(--caption)}
+tbody th{font:var(--row);font-weight:500}
+tbody tr:last-child :is(th,td){font-weight:600}
+
+/* Две версии: стрелка, на которой ночи расходятся */
+.track{width:100%;height:5rem;fill:none;stroke-width:4}
+.track .ran{stroke:var(--fg)}.track .mine{stroke:var(--said-strong)}
+.versions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2rem var(--gap);padding-block:.5rem 1.5rem}.rows>.versions{border-top:0}
+.versions>div{display:grid;gap:.5rem;align-content:start;justify-items:start}
+.versions h3{font:var(--large)}
+.versions pre{width:100%}
+
+@media (max-width:60rem){
+  :root{--gutter:2rem}
+  .head{grid-template-columns:var(--when) minmax(0,1fr)}
+  .head .what:first-child,.head>.aside{grid-column:1/-1}.head>.aside{padding-top:0}
+  .form{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:40rem){
+  :root{--gutter:1rem;--bar:3.5rem;--title:600 2rem/2.25rem var(--font);--heading:600 1.5rem/1.75rem var(--font)}
+  .bar{gap:1rem}.name{flex-basis:auto}header nav{flex:1;justify-content:flex-end;gap:1rem}
+  .lamp{position:fixed;z-index:10;inset:auto 0 0;padding:.75rem var(--gutter);background:var(--bg-soft)}
+  main{padding-top:1rem}
+  .head{display:block;margin-bottom:1.5rem}
+  .head .when{margin-bottom:.25rem;padding-top:0;color:var(--fg-soft);font:var(--body)}
+  .head .when small{display:inline;margin-left:.5rem}
+  .head>.aside{margin-top:1rem}
+  .sheet[data-surface=wait]{margin-inline:calc(-1*var(--gutter));padding-inline:var(--gutter)}
+  .three,.versions{grid-template-columns:minmax(0,1fr)}.track{display:none}.versions{padding-top:1rem}
+  .options{display:flex;width:100%}.options a{flex:auto;justify-content:center;gap:.25rem;padding-inline:.25rem;font-size:.875rem}
+  .search{width:100%}
+  th,td{padding-left:1rem}
+}
+@media (prefers-reduced-motion:reduce){*,::before,::after{transition-duration:.01ms!important}}
