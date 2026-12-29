@@ -4,7 +4,7 @@ import type { Card, Category, Decision, DecisionInput, Judge, Judgement } from "
 
 const DAY_MS = 86_400_000;
 const EXPENSIVE: ReadonlySet<Category> = new Set(["service", "schema", "public_api", "delete"]);
-const CHECK_FIRST = "проверь первым";
+const CHECK_FIRST = "check this first";
 
 type Question = { question: string; options: { label: string }[] };
 /** Совпадение, прошедшее отбор: card есть, включена и с фразой владельца. */
@@ -84,11 +84,11 @@ function choose(options: string[], matches: Match[], sums: number[], recommended
 function refusal(matches: Match[]): { text: string; cardIds: string[] } {
   const cards = [...new Set(matches.filter((m) => m.relation === "against").map((m) => m.card))];
   const quotes = cards.map((card) => {
-    const date = readable(card.date) ? card.date.slice(0, 10).split("-").reverse().join(".") : "дата неизвестна";
+    const date = readable(card.date) ? card.date.slice(0, 10) : "date unknown";
     return `${card.id} (${date}) “${card.why}”`;
   });
   return {
-    text: quotes.length > 0 ? `Владелец уже отказывался от этого: ${quotes.join(", ")}` : "",
+    text: quotes.length > 0 ? `The owner already said no to this: ${quotes.join(", ")}` : "",
     cardIds: cards.map((card) => card.id),
   };
 }
@@ -111,11 +111,11 @@ export function applyRules(input: DecisionInput, cards: Card[], judged: Judgemen
   const summary = judged?.summary ?? ownSummary(input);
   const category = isAsk ? judged?.category : input.category;
   if (category === "irreversible") {
-    return hold(summary, "none", "Действие необратимо: отложено до владельца. Продолжай без него");
+    return hold(summary, "none", "This cannot be undone: held for the owner. Go on without it");
   }
   const [question, ...extra] = isAsk ? questionsOf(input.input) : [];
   if (judged === null || (isAsk && (extra.length > 0 || !isQuestion(question)))) {
-    return hold(summary, "error", "Решение не получено: отложено до владельца. Продолжай без этого шага");
+    return hold(summary, "error", "No decision received: held for the owner. Go on without this step");
   }
 
   const asked = isAsk ? (question as Question) : null;
@@ -134,8 +134,8 @@ export function applyRules(input: DecisionInput, cards: Card[], judged: Judgemen
     const checkFirst = category !== undefined && EXPENSIVE.has(category);
     const note = checkFirst ? `, ${CHECK_FIRST}` : "";
     const verdict = asked
-      ? answer(recommended, `Похожих решений владельца нет, берём рекомендацию${note}`)
-      : { kind: "allow" as const, reason: `Похожих решений владельца нет: делай${note}` };
+      ? answer(recommended, `No similar decision by the owner, taking the recommended option${note}`)
+      : { kind: "allow" as const, reason: `No similar decision by the owner: go ahead${note}` };
     return { verdict, summary, basis: "none", cardIds: [], needsOwner: checkFirst };
   }
 
@@ -150,8 +150,8 @@ export function applyRules(input: DecisionInput, cards: Card[], judged: Judgemen
   if (asked) {
     const refused = refusal(matches).text;
     const source = sums.every((sum) => sum < 0)
-      ? "Владелец отказывался от всех вариантов, берём наименее отвергнутый"
-      : "Ответ по решениям владельца";
+      ? "The owner said no to every option, taking the least rejected one"
+      : "Answer from the owner's decisions";
     const lead = `${refused ? `${refused}. ` : ""}${source}`;
     const verdict = answer(choice.option, choice.checkFirst ? `${lead}, ${CHECK_FIRST}` : lead);
     return { verdict, summary, basis: "cards", cardIds, needsOwner: choice.checkFirst };
@@ -159,10 +159,10 @@ export function applyRules(input: DecisionInput, cards: Card[], judged: Judgemen
   // у действия вариант один: отвергнут суммой или, при нуле, самой свежей карточкой (тогда choose берёт запасной)
   if (sums[0]! < 0 || choice.checkFirst) {
     const { text, cardIds: refusedIds } = refusal(matches);
-    const verdict = { kind: "deny" as const, reason: `${text}. Выбери другой путь` };
+    const verdict = { kind: "deny" as const, reason: `${text}. Pick another way` };
     return { verdict, summary, basis: "cards", cardIds: refusedIds, needsOwner: false };
   }
-  const verdict = { kind: "allow" as const, reason: "Владелец это уже выбирал: делай" };
+  const verdict = { kind: "allow" as const, reason: "The owner has chosen this before: go ahead" };
   return { verdict, summary, basis: "cards", cardIds, needsOwner: false };
 }
 
