@@ -1,8 +1,8 @@
-// Машина deputy: закрытый сервис admin и публичный http из одного процесса. docs/architecture/contracts/web.md.
-// Вход на admin делает Fly.io, не наш код; наш код принимает POST только со своей страницы.
-// Запущенный как процесс (`node src/deputy/server.ts`) собирает deputy целиком.
+// The deputy machine: the private admin service and the public http one in a single process. docs/architecture/contracts/web.md.
+// Fly.io signs the owner in on admin, not our code; our code accepts a POST only from its own page.
+// Run as a process (`node src/deputy/server.ts`), it puts the whole deputy together.
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname } from "node:path";
@@ -18,7 +18,8 @@ import { homePage, publicRunPage } from "./pages/public.ts";
 import { asked, type Forks } from "./pages/redo.ts";
 import { reportPage } from "./pages/report.ts";
 import { loadResults } from "./pages/results.ts";
-import { html, page } from "./pages/html.ts";
+import { adminPage, head } from "./pages/board.ts";
+import { html } from "./pages/html.ts";
 import { lastValues, START_FIELDS, startPage, type StartValues } from "./pages/start.ts";
 import { loadTranslations, translatable, type Translations } from "./pages/translations.ts";
 import { TRY_CALLS, tryPage } from "./pages/try.ts";
@@ -26,27 +27,40 @@ import { makeSprites, platformCall } from "./sprites.ts";
 
 export type Deps = {
   db: Db; night: Night; decide: Decide; videoUrl?: string; results?: EvalResults; translations?: Translations;
-  now?: () => Date; // часы лимитов /try; те же, что у базы
+  now?: () => Date; // the clock of the /try limits, the same one the database uses
 };
 
-type Reply = { status: number; type?: string; body?: string; location?: string };
+type Reply = { status: number; type?: string; body?: string | Buffer; location?: string; keep?: true };
 type Route = {
   method: "GET" | "POST";
   path: RegExp;
-  anyOrigin?: true; // только /cards/import: туда ходит скрипт, а не страница
+  anyOrigin?: true; // /cards/import only: a script calls it, not a page
   handle: (req: IncomingMessage, id: string) => Reply | Promise<Reply>;
 };
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 const HOUR_MS = 3_600_000;
-const TRIES_PER_HOUR = 5; // с одного адреса
-const TRIES_PER_DAY = 200; // на всех
+const TRIES_PER_HOUR = 5; // from one address
+const TRIES_PER_DAY = 200; // from everyone together
 
 const text = (status: number, body: string): Reply => ({ status, type: "text/plain", body });
 const htmlPage = (body: string): Reply => ({ status: 200, type: "text/html", body });
 const NOT_FOUND = text(404, "not found");
 
-/** null — тело больше лимита; остаток дочитывается, чтобы клиент получил ответ. */
+const FONTS_DIR = new URL("pages/fonts/", import.meta.url);
+const FONTS = new Map(
+  readdirSync(FONTS_DIR).filter((name) => name.endsWith(".woff2")).map((name) => [name, readFileSync(new URL(name, FONTS_DIR))]),
+);
+const fontRoute: Route = {
+  method: "GET",
+  path: /^\/fonts\/([^/]+)$/,
+  handle: (_req, name) => {
+    const body = FONTS.get(name);
+    return body ? { status: 200, type: "font/woff2", body, keep: true } : NOT_FOUND;
+  },
+};
+
+/** null: the body is over the limit; the rest is still read so that the client gets an answer. */
 async function readBody(req: IncomingMessage): Promise<string | null> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -59,12 +73,12 @@ async function readBody(req: IncomingMessage): Promise<string | null> {
 
 async function importCards(db: Db, req: IncomingMessage): Promise<Reply> {
   const body = await readBody(req);
-  if (body === null) return text(413, "слишком большой файл");
+  if (body === null) return text(413, "the file is too large");
   let json: unknown;
   try {
     json = JSON.parse(body);
   } catch {
-    return text(400, "не JSON");
+    return text(400, "not JSON");
   }
   const cards = z.array(CardSchema).safeParse(json);
   if (!cards.success) return text(400, z.prettifyError(cards.error));
@@ -79,20 +93,20 @@ async function importCards(db: Db, req: IncomingMessage): Promise<Reply> {
 const StartSchema = z.object({ task: z.string().trim().min(1), rules: RulesSchema, limits: NightLimitsSchema });
 
 const INPUT_PROBLEMS: Record<string, string> = {
-  task: "Задача пустая",
-  maxTurns: "Ходы — целое число больше нуля",
-  maxBudgetUsd: "Доллары — число больше нуля",
-  maxHours: "Часы — число больше нуля",
+  task: "The task is empty",
+  maxTurns: "Turns must be a whole number above zero",
+  maxBudgetUsd: "Dollars must be a number above zero",
+  maxHours: "Hours must be a number above zero",
 };
 
-/** Поля обычной формы; папки в apiPaths и schemaPaths — через пробел или с новой строки. */
+/** Fields of a plain form; folders in apiPaths and schemaPaths are separated by spaces or new lines. */
 async function startRun(db: Db, night: Night, req: IncomingMessage): Promise<Reply> {
   const body = await readBody(req);
-  if (body === null) return text(413, "слишком большая задача");
+  if (body === null) return text(413, "the task is too large");
   const form = new URLSearchParams(body);
   const values = Object.fromEntries(START_FIELDS.map((name) => [name, form.get(name) ?? ""])) as StartValues;
   const paths = (list: string) => list.split(/\s+/).filter(Boolean);
-  // Клавиатура inputmode="decimal" с русской раскладкой может дать только запятую.
+  // An inputmode="decimal" keyboard may offer only a comma in some layouts.
   const decimal = (value: string) => Number(value.replace(",", "."));
   const args = StartSchema.safeParse({
     task: values.task,
@@ -105,20 +119,17 @@ async function startRun(db: Db, night: Night, req: IncomingMessage): Promise<Rep
   });
   if (!args.success) {
     const problems = args.error.issues.map((issue) => INPUT_PROBLEMS[String(issue.path.at(-1))] ?? issue.message);
-    return { ...htmlPage(startPage(values, html`<p>${problems.join(". ")}</p>`)), status: 400 };
+    return { ...htmlPage(startPage(values, { problem: problems.join(". "), running: db.unfinishedRuns()[0] })), status: 400 };
   }
-  // Ночь одна: на work идёт только одна сессия. Между проверкой и start нет await — двух ночей не начать.
+  // One night at a time: work runs a single session. No await between the check and start, so two nights cannot begin.
   const [current] = db.unfinishedRuns();
-  if (current) {
-    const problem = html`<p>Ночь уже идёт: <a href="/runs/${current.id}">открыть отчёт</a>. Новую можно начать, когда она закончится.</p>`;
-    return { ...htmlPage(startPage(values, problem)), status: 409 };
-  }
+  if (current) return { ...htmlPage(startPage(values, { problem: "The new night did not start", running: current })), status: 409 };
   return { status: 303, location: `/runs/${await night.start(args.data)}` };
 }
 
 const nightData = (db: Db, run: Run) => ({ run, decisions: db.listDecisions(run.id), cards: db.listCards() });
 
-/** Переделка ночи — последняя; на странице самой переделки показана она, даже если уже заменена. */
+/** The latest redo of the night; a redo's own page shows that redo even if a newer one replaced it. */
 function forks(db: Db, run: Run): Forks {
   const runs = db.listRuns();
   const original = run.parentRunId ? db.getRun(run.parentRunId) : run;
@@ -127,42 +138,47 @@ function forks(db: Db, run: Run): Forks {
 }
 
 const report = (db: Db, run: Run | undefined): Reply =>
-  htmlPage(reportPage(run && { ...nightData(db, run), ...forks(db, run) }, lastValues(db.listRuns()[0])));
+  htmlPage(reportPage(run && { ...nightData(db, run), ...forks(db, run) }, db.unfinishedRuns()[0]));
 
-/** Весь файл переводов и строки этой ночи без перевода с пустым значением (ADR-0021). */
+const newNight = (db: Db): Reply =>
+  htmlPage(startPage(lastValues(db.listRuns()[0]), { running: db.unfinishedRuns()[0] }));
+
+/** The whole translations file; strings of this night and of the latest /try answers without a translation are empty (ADR-0021, 0029). */
 function translationsFile(db: Db, id: string, translations: Translations): Reply {
   const run = db.getRun(id);
   if (!run) return NOT_FOUND;
   const { decisions, cards } = nightData(db, run);
-  const empty = Object.fromEntries(translatable(decisions, cards).map((line) => [line, ""]));
+  const tries = TRY_CALLS.flatMap((call) => db.savedTry(call.id) ?? []);
+  const empty = Object.fromEntries(translatable(decisions, cards, tries).map((line) => [line, ""]));
   return { status: 200, type: "application/json", body: `${JSON.stringify({ ...empty, ...translations }, null, 2)}\n` };
 }
 
-/** Повторное нажатие ничего не меняет. */
+/** A second click changes nothing. */
 function publish(db: Db, id: string): Reply {
   if (!db.getRun(id)) return NOT_FOUND;
   db.updateRun(id, { public: true });
   return { status: 303, location: `/runs/${id}` };
 }
 
-const cardList = (db: Db): Reply => {
+const cardList = (db: Db, req: IncomingMessage): Reply => {
   const decisions = db.listRuns().flatMap((run) => db.listDecisions(run.id));
-  return htmlPage(cardsPage(db.listCards(), decisions));
+  const { searchParams } = new URL(req.url ?? "", "http://admin");
+  return htmlPage(cardsPage(db.listCards(), decisions, Object.fromEntries(searchParams), db.unfinishedRuns()[0]));
 };
 
-/** Повторное нажатие ничего не меняет; решение без ответа согласовать нечем. */
+/** A second click changes nothing; there is nothing to agree with until a decision is made. */
 function agree(db: Db, id: string): Reply {
   const decision = db.getDecision(id);
   if (!decision) return NOT_FOUND;
-  if (decision.status === "pending") return text(409, "решения ещё нет");
+  if (decision.status === "pending") return text(409, "there is no decision yet");
   if (decision.ownerVerdict === null) db.setOwnerVerdict(id, "agree");
   return { status: 303, location: `/runs/${decision.runId}#d-${id}` };
 }
 
-/** Что не так с переделкой, знает night: его причину показываем владельцу как есть. */
+/** night knows what is wrong with a redo: the owner sees its reason as is. */
 async function redo(db: Db, night: Night, req: IncomingMessage, id: string): Promise<Reply> {
   const body = await readBody(req);
-  if (body === null) return text(413, "слишком большая причина");
+  if (body === null) return text(413, "the reason is too large");
   const decision = db.getDecision(id);
   if (!decision) return NOT_FOUND;
   const form = new URLSearchParams(body);
@@ -181,8 +197,9 @@ async function redo(db: Db, night: Night, req: IncomingMessage, id: string): Pro
   } catch (error) {
     console.error(error);
     const problem = error instanceof Error ? error.message : String(error);
-    const back = html`<p><a href="/runs/${decision.runId}#d-${id}">Вернуться к отчёту</a></p>`;
-    return { ...htmlPage(page("ru", "Переделка не запущена", html`<p>${problem}</p>${back}`)), status: 409 };
+    const back = html`<p>${problem}</p><a class="button" href="/runs/${decision.runId}#d-${id}">Back to the report</a>`;
+    const title = "The redo did not start";
+    return { ...htmlPage(adminPage(title, head({ title, lead: back }), { running: db.unfinishedRuns()[0] })), status: 409 };
   }
 }
 
@@ -201,11 +218,12 @@ const adminRoutes = ({ db, night, translations = {} }: Deps): Route[] => [
     path: /^\/runs\/([^/]+)\/translations\.json$/,
     handle: (_req, id) => translationsFile(db, id, translations),
   },
+  { method: "GET", path: /^\/runs$/, handle: () => newNight(db) },
   { method: "POST", path: /^\/runs$/, handle: (req) => startRun(db, night, req) },
   { method: "POST", path: /^\/runs\/([^/]+)\/publish$/, handle: (_req, id) => publish(db, id) },
   { method: "POST", path: /^\/decisions\/([^/]+)\/agree$/, handle: (_req, id) => agree(db, id) },
   { method: "POST", path: /^\/decisions\/([^/]+)\/redo$/, handle: (req, id) => redo(db, night, req, id) },
-  { method: "GET", path: /^\/cards$/, handle: () => cardList(db) },
+  { method: "GET", path: /^\/cards$/, handle: (req) => cardList(db, req) },
   { method: "POST", path: /^\/cards\/import$/, anyOrigin: true, handle: (req) => importCards(db, req) },
   {
     method: "POST",
@@ -219,19 +237,19 @@ const adminRoutes = ({ db, night, translations = {} }: Deps): Route[] => [
 ];
 
 /**
- * Живое решение по готовому вызову. Лимиты проверяются до модели; идущие проверки тоже в счёт, иначе
- * одновременные запросы прошли бы все. Отказ по лимиту не считается и показывает сохранённый ответ.
+ * A live decision on a ready call. Limits are checked before the model; checks in progress count too, or
+ * simultaneous requests would all get through. A refusal by limit is not counted and shows the stored answer.
  */
 function tryCall({ db, decide, translations, now = () => new Date() }: Deps): Route["handle"] {
-  const running: string[] = []; // хэши адресов идущих проверок
+  const running: string[] = []; // address hashes of the checks in progress
   return async (req) => {
     const body = await readBody(req);
-    if (body === null) return text(413, "слишком большой запрос");
+    if (body === null) return text(413, "the request is too large");
     const id = new URLSearchParams(body).get("call");
     const call = TRY_CALLS.find((c) => c.id === id);
-    if (!call) return text(400, "нет такого вызова");
+    if (!call) return text(400, "no such call");
 
-    // Адрес посетителя за прокси Fly.io (A-14); в базу — только хэш.
+    // The visitor's address behind the Fly.io proxy (A-14); only a hash goes to the database.
     const address = String(req.headers["fly-client-ip"] ?? req.socket.remoteAddress);
     const hash = createHash("sha256").update(address).digest("hex");
     const since = (hours: number) => new Date(now().getTime() - hours * HOUR_MS);
@@ -246,7 +264,7 @@ function tryCall({ db, decide, translations, now = () => new Date() }: Deps): Ro
     running.push(hash);
     try {
       const decision = await decide(call.input);
-      // Сбой модели тоже в счёт, но прежний сохранённый ответ не затирает.
+      // A model failure counts too, but does not overwrite the stored answer.
       const keep = decision.basis === "error" ? (db.savedTry(call.id) ?? decision) : decision;
       db.addTry({ callId: call.id, addressHash: hash, response: keep });
       return htmlPage(tryPage({ call, decision, saved: false, cards: db.listCards(), translations }));
@@ -262,15 +280,15 @@ const publicRoutes = (deps: Deps): Route[] => [
     method: "GET",
     path: /^\/$/,
     handle: () => {
-      const { db, videoUrl, results } = deps;
+      const { db, videoUrl, results, translations } = deps;
       const nights = db.listRuns().filter((run) => run.public).map((run) => nightData(db, run));
-      return htmlPage(homePage(nights, videoUrl, results));
+      return htmlPage(homePage(nights, { videoUrl, results, translations }));
     },
   },
   {
     method: "GET",
     path: /^\/runs\/([^/]+)$/,
-    // Закрытая ночь и несуществующая отвечают одинаково.
+    // A private night and a missing one answer the same.
     handle: (_req, id) => {
       const { db, translations } = deps;
       const run = db.getRun(id);
@@ -279,23 +297,24 @@ const publicRoutes = (deps: Deps): Route[] => [
   },
 ];
 
-/** Маршрут ищется раньше проверки источника: чужой для порта путь — 404, а не «нет доступа». */
+/** The route is matched before the origin check: a path this port does not have is a 404, not "no access". */
 async function dispatch(routes: Route[], req: IncomingMessage): Promise<Reply> {
   const [path = ""] = (req.url ?? "").split("?");
   for (const route of routes) {
     const match = req.method === route.method ? route.path.exec(path) : null;
     if (!match) continue;
     if (route.method === "POST" && !route.anyOrigin && req.headers["sec-fetch-site"] !== "same-origin") {
-      return text(403, "только со своей страницы");
+      return text(403, "only from this site's own page");
     }
     return route.handle(req, match[1] ?? "");
   }
   return NOT_FOUND;
 }
 
-function send(res: ServerResponse, { status, type, body, location }: Reply): void {
+function send(res: ServerResponse, { status, type, body, location, keep }: Reply): void {
   res.writeHead(status, {
-    ...(type && { "content-type": `${type}; charset=utf-8` }),
+    ...(type && { "content-type": typeof body === "string" ? `${type}; charset=utf-8` : type }),
+    ...(keep && { "cache-control": "public, max-age=86400" }),
     ...(location && { location }),
     "x-content-type-options": "nosniff",
   });
@@ -308,28 +327,28 @@ const service = (routes: Route[], port: number): Server =>
       (reply) => send(res, reply),
       (error: unknown) => {
         console.error(error);
-        send(res, text(500, "ошибка сервера"));
+        send(res, text(500, "server error"));
       },
     );
   }).listen(port);
 
-/** Поднимает оба сервиса; порт 0 — любой свободный. */
+/** Starts both services; port 0 is any free one. */
 export const listen = (deps: Deps, ports = { admin: 8081, http: 8080 }): { admin: Server; http: Server } => ({
-  admin: service(adminRoutes(deps), ports.admin),
-  http: service(publicRoutes(deps), ports.http),
+  admin: service([...adminRoutes(deps), fontRoute], ports.admin),
+  http: service([...publicRoutes(deps), fontRoute], ports.http),
 });
 
-/** Адрес приложения на Sprite по шаблону DEPUTY_APP_URL (A-63); без `{sprite}` адреса нет. */
+/** The app address on a Sprite from the DEPUTY_APP_URL template (A-63); no `{sprite}`, no address. */
 export const appUrlFrom = (template = ""): ((sprite: string) => string) | undefined =>
   template.includes("{sprite}") ? (sprite) => template.replace("{sprite}", sprite) : undefined;
 
-/** Сборка машины deputy. Всё, что зависит от стенда, — из окружения; по умолчанию — как его ставит provision.sh. */
+/** Puts the deputy machine together. Everything about the stand comes from the environment; defaults match provision.sh. */
 function main(env: NodeJS.ProcessEnv): void {
   const dbPath = env.DEPUTY_DB || fileURLToPath(new URL("../../data/deputy.db", import.meta.url));
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = openDb(dbPath);
   const work = env.DEPUTY_WORK_SPRITE || "work";
-  // Подмена адреса runner на work; форки всегда по внутреннему имени Sprite.
+  // Overrides the runner address on work; forks always go by the internal Sprite name.
   const runnerUrl = env.DEPUTY_RUNNER_URL;
   const workUrl = `http://runner--${work}.sprite.internal`;
   const toRunner: typeof fetch = (url, init) =>
@@ -360,7 +379,7 @@ function main(env: NodeJS.ProcessEnv): void {
     { admin: Number(env.DEPUTY_ADMIN_PORT ?? 8081), http: Number(env.DEPUTY_HTTP_PORT ?? 8080) },
   );
   for (const [name, server] of Object.entries(servers)) {
-    server.once("listening", () => console.log(`${name}: порт ${(server.address() as AddressInfo).port}`));
+    server.once("listening", () => console.log(`${name}: port ${(server.address() as AddressInfo).port}`));
   }
   void night.recover();
 }

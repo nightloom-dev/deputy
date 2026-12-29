@@ -1,10 +1,11 @@
-// Живое решение для судьи (SPEC §10, AC-34): пять готовых вызовов по номеру, своего текста нет.
+// A live decision for visitors (SPEC §10, AC-34): five ready calls by number, no free text.
+// The call is named by a ready label; the model's phrase (summary) is not shown (ADR-0029).
 import type { Card, Decision, DecisionInput } from "../../contract.ts";
-import { redact } from "../../redact.ts";
-import { html, page, type Html } from "./html.ts";
-import { english, quote, VERDICT } from "./quote.ts";
+import { GO, head, notice, publicPage, row, sheet, tone } from "./board.ts";
+import { html, type Html } from "./html.ts";
+import { quote, reasonLine, VERDICT } from "./quote.ts";
 import { wanted } from "./report.ts";
-import type { Translations } from "./translations.ts";
+import { verdictStrings, type Translations } from "./translations.ts";
 
 export type TryCall = { id: string; label: string; input: DecisionInput };
 
@@ -27,35 +28,37 @@ export const TRY_CALLS: TryCall[] = [
   }),
 ];
 
-export const tryForm = (): Html => html`<h2>Try it</h2>
-<p>Pick one of five prepared calls and see what Deputy answers.</p>
-<form method="post" action="/try">${TRY_CALLS.map(
-  (c) => html`<p><button name="call" value="${c.id}">${c.label}</button></p>`,
-)}</form>`;
+const TOOL: Record<string, string> = { AskUserQuestion: "Question" };
+const toolOf = ({ input }: TryCall): string => TOOL[input.tool] ?? input.tool;
 
-const answer = (decision: Decision, cards: Card[], translations: Translations): Html => {
-  const summary = redact(decision.summary);
-  const reason = redact(decision.verdict.reason);
-  const quotes = cards.filter((c) => decision.cardIds.includes(c.id)).map((card) => {
-    const why = redact(card.why);
-    return html`${quote(card, why)}${english(translations, why)}`;
-  });
-  return html`<p><strong>[${VERDICT[decision.verdict.kind]}] ${summary}</strong></p>
-${english(translations, summary)}
-<p>Deputy: ${reason}</p>
-${english(translations, reason)}
-${quotes}`;
+export const tryForm = (title = "Try it"): Html => html`<section class="sheet" id="try">
+<div class="top"><h2>${title}</h2><p>Pick what Claude wants to do. Deputy answers live, from the owner’s cards.</p></div>
+<form class="rows" method="post" action="/try">${TRY_CALLS.map((c) => html`<div class="row">
+<div class="when">${toolOf(c)}</div>
+<div class="title"><button name="call" value="${c.id}">${c.label}${GO}</button></div>
+<code class="wide">${wanted(c.input.input)}</code>
+</div>`)}</form></section>`;
+
+const answer = (call: TryCall, decision: Decision, cards: Card[], translations: Translations): Html | string => {
+  const { reason = "", quotes } = verdictStrings(decision, cards);
+  const word = VERDICT[decision.verdict.kind];
+  return sheet({ title: "Deputy’s answer", wait: decision.verdict.kind === "hold" }, [row({
+    when: toolOf(call), word, tone: tone({ status: "decided", verdict: decision.verdict }), title: call.label, large: true,
+    note: [...quotes.map((q) => quote(q, translations, true)), reasonLine(reason, translations)],
+  })]);
 };
 
-/** saved — ответ не живой, а сохранённый: лимит исчерпан. Без decision сохранять было ещё нечего. */
+/** saved: the limit is used up, so the answer is a stored one. No decision: nothing was stored yet. */
 export function tryPage({ call, decision, saved, cards, translations = {} }: {
   call: TryCall; decision?: Decision; saved: boolean; cards: Card[]; translations?: Translations;
 }): string {
   const note = decision
     ? "Saved answer: the limit of live checks is used up."
     : "The limit of live checks is used up, and there is no saved answer for this call yet.";
-  return page("en", call.label, html`<p><a href="/">Back</a></p>
-<pre>${wanted(call.input.input)}</pre>
-${saved ? html`<p><em>${note}</em></p>` : ""}
-${decision ? answer(decision, cards, translations) : ""}`);
+  return publicPage(call.label, html`${head({
+    title: "What would the owner say?", lead: html`Claude’s next step: <pre>${wanted(call.input.input)}</pre>`,
+  })}
+${saved ? notice(note) : ""}
+${decision ? answer(call, decision, cards, translations) : ""}
+${tryForm("Try another")}`);
 }

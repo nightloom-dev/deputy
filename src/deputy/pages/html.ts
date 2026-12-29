@@ -1,10 +1,11 @@
-// Общая обёртка страниц. Всё подставленное в html`` экранируется: команды Claude и слова владельца — чужой ввод.
+// The shell of every page. Whatever goes into html`` is escaped: Claude's commands and the owner's words are untrusted input.
+import { readFileSync } from "node:fs";
 
 export type Html = { readonly markup: string };
 
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
-type Value = string | number | Html | Value[];
+export type Value = string | number | Html | Value[];
 
 const render = (value: Value): string => {
   if (Array.isArray(value)) return value.map(render).join("");
@@ -16,17 +17,30 @@ export const html = (strings: TemplateStringsArray, ...values: Value[]): Html =>
   markup: strings.reduce((out, part, i) => out + render(values[i - 1]!) + part),
 });
 
-/** "2026-12-26T…" → "26.12.2026". */
-export const ruDate = (iso: string): string => iso.slice(0, 10).split("-").reverse().join(".");
+const STYLE: Html = {
+  markup: readFileSync(new URL("style.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, ""),
+};
+const ICON =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='8' fill='%230c1512'/%3E%3Cpath d='M30 24h4v34h-4zM14 24 25 12h14l11 12z' fill='%23f3f7f3'/%3E%3Cpath d='M22 24h20a10 8 0 0 1-20 0z' fill='%23ffc62e'/%3E%3C/svg%3E";
 
-export const page = (lang: "ru" | "en", title: string, body: Html): string =>
+/** night: the night is still running, dark theme; lamp: the light in the header. */
+export type Shell = {
+  title: string; nav: [href: string, label: string][]; current?: string; night?: boolean; lamp?: Html;
+};
+
+export const page = ({ title, nav, current, night, lamp }: Shell, body: Html): string =>
   html`<!doctype html>
-<html lang="${lang}">
+<html lang="en" data-hour="${night ? "night" : "day"}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
-<style>body{overflow-wrap:anywhere}pre{white-space:pre-wrap}button{min-height:44px;min-width:44px}input,textarea{box-sizing:border-box;width:100%;max-width:40em}input[type=radio],input[type=checkbox]{width:auto}.versions{display:flex;flex-wrap:wrap;gap:1em}.versions>div{flex:1 1 15em;min-width:0}</style></head>
+<link rel="icon" href="${ICON}">
+<style>${STYLE}</style></head>
 <body>
-<h1>${title}</h1>
+<main>
 ${body}
+</main>
+<header><div class="bar"><a class="name" href="/">Deputy</a>
+<nav>${nav.map(([href, label]) => html`<a href="${href}"${href === current ? html` aria-current="page"` : ""}>${label}</a>`)}</nav>
+${lamp ?? ""}</div></header>
 </body>
 </html>
 `.markup;

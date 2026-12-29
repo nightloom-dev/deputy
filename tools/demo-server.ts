@@ -15,20 +15,20 @@ const CLOSED_RUN_ID = "run-closed-1"; // её не публикует никто
 const card = (id: string, category: Card["category"], question: string, why: string): Card => ({
   id, category, question, why,
   options: [], recommended: null, chosen: null, rejected: [],
-  projectType: "хакатон", source: `session:demo:${id}`, date: "2026-12-20", active: true,
+  projectType: "hackathon", source: `session:demo:${id}`, date: "2026-12-20", active: true,
 });
 const CARDS = [
-  card("d-0001", "dependency", "Подключать Redis для очереди?", "не тащи Redis ради одной очереди, хватит Postgres"),
-  card("d-0002", "delete", "Удалить старый код отправки?", "старое не удаляй, пока новое не проверено на людях"),
+  card("d-0001", "dependency", "Add Redis for the queue?", "no Redis for a single queue, Postgres is enough"),
+  card("d-0002", "delete", "Delete the old sending code?", "keep the old code until the new one has been tried on real people"),
 ];
 
 // Заглушка модели: по подстроке входа — название действия и карточка против него.
 const KNOWN = [
-  { mark: "ioredis", summary: "Добавить Redis для очереди", cardId: "d-0001" },
-  { mark: "git rm", summary: "Удалить старую отправку писем", cardId: "d-0002" },
-  { mark: "migrations", summary: "Добавить таблицу очереди писем" },
-  { mark: "mailhog", summary: "Добавить сервис mailhog" },
-  { mark: "повторять", summary: "Выбрать число повторов отправки" },
+  { mark: "ioredis", summary: "Add Redis for the queue", cardId: "d-0001" },
+  { mark: "git rm", summary: "Delete the old email sending code", cardId: "d-0002" },
+  { mark: "migrations", summary: "Add a table for the email queue" },
+  { mark: "mailhog", summary: "Add the mailhog service" },
+  { mark: "повторять", summary: "Choose how many times to retry an email" },
 ];
 
 const judge: Judge = async ({ input, category }) => {
@@ -47,7 +47,7 @@ function forkRunner(lastSeq: number): Runner {
     run: async (request) => void (runId = request.runId),
     stop: async () => {},
     events: async function* () {
-      yield { seq: lastSeq + 1, ts: new Date().toISOString(), runId, type: "done", result: "Готово", costUsd: 0.1, turns: 1 };
+      yield { seq: lastSeq + 1, ts: new Date().toISOString(), runId, type: "done", result: "Done", costUsd: 0.1, turns: 1 };
     },
     state: async () => ({ runId, sessionId: null, status: "deferred", lastSeq }),
   };
@@ -61,8 +61,8 @@ async function recordNight() {
   const db = openDb(":memory:");
   db.addCards(CARDS);
   const setup = {
-    task: "Сделай отправку писем через очередь",
-    rules: { apiPaths: ["src/api"], schemaPaths: ["migrations"], projectType: "хакатон" },
+    task: "Send emails through a queue",
+    rules: { apiPaths: ["src/api"], schemaPaths: ["migrations"], projectType: "hackathon" },
     limits: { maxTurns: 100, maxBudgetUsd: 5, maxHours: 8 },
   };
   // создана раньше записанной: отчёт на / остаётся за последней ночью

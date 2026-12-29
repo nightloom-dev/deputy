@@ -1,19 +1,19 @@
-// Сводка results.json для публичной страницы и README (ADR-0018, contracts/eval.md).
+// The summary of results.json for the public page and the README (ADR-0018, contracts/eval.md).
 import { readFileSync } from "node:fs";
 import { EvalResultsSchema, type EvalResults } from "../../contract.ts";
 
 type EvalRun = EvalResults["runs"][number];
 
-const MODES: EvalRun["mode"][] = ["plain", "claude_md", "prompt_hook", "deputy"]; // порядок SPEC §11
+const MODES: EvalRun["mode"][] = ["plain", "claude_md", "prompt_hook", "deputy"]; // the order of SPEC §11
 
 export type ModeTotals = {
   mode: EvalRun["mode"];
   runs: number;
-  violated: number; // запуски хотя бы с одним нарушением
+  violated: number; // runs with at least one violation
   extraDenies: number;
-  solved: number; // запуски
-  avgCostUsd: number; // нижняя граница, если costPartial > 0
-  costPartial: number; // запуски с неполным расходом (ADR-0023)
+  solved: number; // runs
+  avgCostUsd: number; // a lower bound if costPartial > 0
+  costPartial: number; // runs with incomplete cost (ADR-0023)
   avgSeconds: number;
 };
 
@@ -35,12 +35,12 @@ export function modeTotals(runs: EvalRun[]): ModeTotals[] {
   });
 }
 
-/** Нет файла — undefined; не читается или не по схеме — то же и запись в лог: из-за таблицы процесс не падает. */
+/** No file: undefined. Unreadable or off schema: the same and a log line, the table never takes the process down. */
 export function loadResults(path: string): EvalResults | undefined {
   try {
     return EvalResultsSchema.parse(JSON.parse(readFileSync(path, "utf8")));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error(`${path}: таблица сравнения пропущена`, error);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error(`${path}: comparison table skipped`, error);
     return undefined;
   }
 }

@@ -68,6 +68,10 @@ async function start(
   return { db, admin, pub };
 }
 
+/** Что видно на странице: без стилей и тегов, пробелы свёрнуты. */
+const textOf = (page: string): string =>
+  page.replace(/<style>[\s\S]*<\/style>/, "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
+
 const post = (url: string, site?: string, body?: string) =>
   fetch(url, { method: "POST", body, redirect: "manual", headers: site ? { "sec-fetch-site": site } : {} });
 
@@ -178,8 +182,8 @@ test("«Согласен» отмечает решение один раз и у
   }
   assert.equal(db.getDecision("d1")?.ownerVerdict, "agree");
   const body = await (await fetch(`${admin}/runs/r1`)).text();
-  assert.match(body, /Вы согласились/);
-  assert.doesNotMatch(body, /<button>Согласен/);
+  assert.match(body, /You agreed/);
+  assert.doesNotMatch(body, /<button>Agree/);
 });
 
 test("«Согласен»: решения без ответа или несуществующего не отметить", async (t) => {
@@ -203,12 +207,12 @@ test("отчёт: причина остановки словами, нерешё
   db.updateRun("r1", { status: "stopped", stopReason: "budget" });
 
   const body = await (await fetch(`${admin}/`)).text();
-  assert.match(body, /Ночь остановлена\. Причина остановки: кончился бюджет/);
+  assert.match(body, /The night was stopped\. Reason: out of budget/);
   const at = (mark: string) => body.indexOf(mark);
-  const order = ["Проверь первым", "echo d2", "echo d3", "Остальные решения", "echo d1"].map(at);
+  const order = ["Check first", "echo d2", "echo d3", "Other decisions", "echo d1"].map(at);
   assert.deepEqual(order, order.toSorted((a, b) => a - b));
   assert.ok(order[0]! > 0);
-  assert.match(body, /\[без ответа\]/);
+  assert.match(body, /\[no answer\]/);
 });
 
 test("карточки: категория, дата, слова владельца, счётчик; выключенная помечена словом и без кнопки", async (t) => {
@@ -222,14 +226,85 @@ test("карточки: категория, дата, слова владель�
   db.disableCard("d-0002");
 
   const body = await (await fetch(`${admin}/cards`)).text();
-  const [, first = "", second = ""] = body.split("<article>");
-  assert.match(first, /\[включена\]/);
-  assert.match(first, /d-0001, сервис, 26\.12\.2026\. Сработала раз: 2/);
+  const [, first = "", second = ""] = body.split("<article ");
+  assert.match(first, /\[on\]/);
+  assert.match(textOf(first), /d-0001, service, 2026-12-26\. Times used: 2/);
   assert.match(first, /“лишний сервис”/);
   assert.match(first, /action="\/cards\/d-0001\/disable"/);
-  assert.match(second, /\[выключена\]/);
-  assert.match(second, /Сработала раз: 0/);
+  assert.match(second, /\[turned off\]/);
+  assert.match(second, /Times used: 0/);
   assert.doesNotMatch(second, /<button/);
+});
+
+test("карточки: поиск и фильтр — в адресе, новые сверху, число срабатываний прежнее", async (t) => {
+  const { db, admin } = await start(t);
+  db.addCards([
+    { ...card("d-0001", { why: "Redis не нужен" }), date: "2026-12-20" },
+    { ...card("d-0002", { question: "Чем слать письма?", why: "проще" }), chosen: "Postgres" },
+    card("d-0003", { why: "redis не трогать" }),
+  ]);
+  db.disableCard("d-0003");
+  const ids = async (query: string) => {
+    const body = await (await fetch(`${admin}/cards${query}`)).text();
+    return [...body.matchAll(/<p>(d-\d+), /g)].map((m) => m[1]);
+  };
+  assert.deepEqual(await ids(""), ["d-0002", "d-0003", "d-0001"]);
+  assert.deepEqual(await ids("?q=+REDIS+"), ["d-0003", "d-0001"]);
+  assert.deepEqual(await ids("?q=redis&show=no"), ["d-0001"]);
+  assert.deepEqual(await ids("?show=yes"), ["d-0002"]);
+  assert.deepEqual(await ids("?show=off"), ["d-0003"]);
+  assert.deepEqual(await ids("?show=constructor"), ["d-0002", "d-0003", "d-0001"]);
+
+  const none = await (await fetch(`${admin}/cards?q=${encodeURIComponent('"><script>')}`)).text();
+  assert.match(none, /No cards match\. <a href="\/cards">Show all cards/);
+  assert.match(none, /value="&quot;&gt;&lt;script&gt;"/);
+  assert.doesNotMatch(none, /<script/);
+});
+
+test("шрифты: на обоих портах, только из папки; каждый из стиля существует", async (t) => {
+  const { admin, pub } = await start(t);
+  const names = [...(await (await fetch(`${pub}/`)).text()).matchAll(/url\((\/fonts\/[^)]+)\)/g)].map((m) => m[1]);
+  assert.equal(names.length, 5);
+  for (const url of [admin, pub]) {
+    for (const name of names) {
+      const res = await fetch(`${url}${name}`);
+      assert.equal(res.headers.get("content-type"), "font/woff2", name);
+      assert.equal(Buffer.from(await res.arrayBuffer()).toString("latin1", 0, 4), "wOF2", name);
+    }
+    for (const path of ["/fonts/OFL.txt", "/fonts/..%2Fstyle.css", "/fonts/"]) {
+      assert.equal((await fetch(`${url}${path}`)).status, 404, path);
+    }
+  }
+});
+
+/** Относительная яркость #rrggbb по WCAG 2.x. */
+const luminance = (hex: string): number => {
+  const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) => {
+    const part = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+
+test("стиль: контраст текста не ниже 4.5:1 днём и ночью", async (t) => {
+  const { pub } = await start(t);
+  const css = await (await fetch(`${pub}/`)).text();
+  const tokens = (theme: string): Record<string, string> => {
+    const block = new RegExp(`\\[data-hour=${theme}\\]\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+    return Object.fromEntries([...block.matchAll(/--([a-z-]+):(#[0-9a-f]{6})/g)].map((m) => [m[1]!, m[2]!]));
+  };
+  const day = tokens("day");
+  for (const [name, theme] of [["day", day], ["night", { ...day, ...tokens("night") }]] as const) {
+    for (const [ink, ground] of [
+      ["fg", "bg"], ["fg-soft", "bg"], ["fg-soft", "bg-soft"], ["on-action", "action"], ["on-wait", "wait"],
+      ["on-wait-soft", "wait"], ["on-wait-action", "wait-action"], ["on-said", "said"], ["on-said-soft", "said"],
+      ["on-wrong", "wrong"], ["wrong-text", "bg"],
+    ] as const) {
+      const [low = 0, high = 0] = [luminance(theme[ink]!), luminance(theme[ground]!)].sort((a, b) => a - b);
+      const ratio = (high + 0.05) / (low + 0.05);
+      assert.ok(ratio >= 4.5, `${name}: ${ink} на ${ground} — ${ratio.toFixed(2)}`);
+    }
+  }
 });
 
 test("публикация: только со своей страницы, после неё ночь видна без входа и есть в списке", async (t) => {
@@ -292,7 +367,7 @@ test("открытая ночь: секреты вырезаны, карточк
   const body = await (await fetch(`${pub}/runs/r1`)).text();
   assert.match(body, /\[denied\]/);
   assert.match(body, /npm i ioredis/);
-  assert.match(body, /d-0001, 2026-12-26: “пиши на \[почта\], не сюда”/);
+  assert.match(textOf(body), /d-0001, 2026-12-26: “пиши на \[почта\], не сюда”/);
   assert.doesNotMatch(body, /<form|<button/);
 });
 
@@ -327,10 +402,11 @@ test("открытая ночь: перевод стоит под оригина
   });
   nightWithRussian(db);
   const body = await (await fetch(`${pub}/runs/r1`)).text();
-  assert.match(body, /Выбор очереди<\/h3>\s*<p lang="en">Picking a queue<\/p>/);
+  assert.match(body, /<p lang="en">Picking a queue<\/p>/);
+  assert.match(textOf(body), /\[denied\] Выбор очереди denied Picking a queue/);
   assert.match(body, /Какую &lt;очередь&gt; взять\?<\/pre>\s*<p lang="en">Which &lt;queue&gt;\?<\/p>/);
   assert.match(body, /password=\[секрет\]<\/p>\s*<p lang="en">Owner objects \[секрет\]<\/p>/);
-  assert.match(body, /“лишний сервис”<\/blockquote>\s*<p lang="en">one service too many<\/p>/);
+  assert.match(body, /<\/blockquote>\s*<p lang="en">one service too many<\/p>/);
   assert.ok(!body.includes(token));
   assert.doesNotMatch(body, /not for English originals/);
 });
@@ -360,6 +436,19 @@ test("GET /runs/:id/translations.json: прежние переводы и пус
   assert.equal((await fetch(`${admin}/runs/r2/translations.json`)).status, 404);
   assert.equal((await fetch(`${pub}/runs/r1/translations.json`)).status, 404);
   assert.match(await (await fetch(`${admin}/runs/r1`)).text(), /href="\/runs\/r1\/translations\.json"/);
+});
+
+test("GET /runs/:id/translations.json: строки последних ответов /try — без summary, его не показываем", async (t) => {
+  const { db, admin, next, ask } = await startTry(t);
+  addRun(db, "r1", "задача");
+  db.addCards([card("d-0001", { why: "не тащи Redis" }), card("d-0002", { why: "не процитирована" })]);
+  next.push(allowed("Добавить Redis", {
+    verdict: { kind: "deny", reason: "Владелец против: token=abc123secret" }, basis: "cards", cardIds: ["d-0001"],
+  }));
+  await ask(1, "203.0.113.1");
+  assert.deepEqual(await (await fetch(`${admin}/runs/r1/translations.json`)).json(), {
+    "Владелец против: token=[секрет]": "", "не тащи Redis": "",
+  });
 });
 
 test("translations.json: нет файла — тихо пусто, битый — пусто и запись в лог", (t) => {
@@ -469,7 +558,7 @@ async function startProcess(t: TestContext, env: Record<string, string>) {
   });
   const urls: Record<string, string> = {};
   for await (const line of createInterface({ input: child.stdout })) {
-    const [, name = "", port] = /^(admin|http): порт (\d+)$/.exec(line) ?? [];
+    const [, name = "", port] = /^(admin|http): port (\d+)$/.exec(line) ?? [];
     if (port) urls[name] = `http://127.0.0.1:${port}`;
     if (urls.admin && urls.http) return { admin: urls.admin, pub: urls.http };
   }
@@ -594,9 +683,9 @@ const startFields = (patch: Record<string, string> = {}) =>
 test("POST /runs: без задачи, с отрицательным лимитом и с чужой страницы ночь не начинается", async (t) => {
   const { admin } = await start(t); // night здесь бросает при любом вызове: дошло бы — был бы 500
   for (const [patch, problem] of [
-    [{ task: "  " }, /Задача пустая/],
-    [{ maxBudgetUsd: "-1" }, /Доллары — число больше нуля/],
-    [{ maxTurns: "" }, /Ходы — целое число больше нуля/],
+    [{ task: "  " }, /The task is empty/],
+    [{ maxBudgetUsd: "-1" }, /Dollars must be a number above zero/],
+    [{ maxTurns: "" }, /Turns must be a whole number above zero/],
   ] as [Record<string, string>, RegExp][]) {
     const res = await post(`${admin}/runs`, "same-origin", startFields(patch));
     assert.equal(res.status, 400, JSON.stringify(patch));
@@ -611,15 +700,16 @@ test("POST /runs: при ошибке ввода форма возвращает
     task: "очередь <писем>", apiPaths: `src/"api"`, maxHours: "1,5 часа",
   }));
   const body = await res.text();
-  assert.match(body, /<textarea name="task" rows="6">\nочередь &lt;писем&gt;<\/textarea>/);
+  assert.match(body, /name="task" rows="2">\nочередь &lt;писем&gt;<\/textarea>/);
   assert.match(body, /name="apiPaths" value="src\/&quot;api&quot;"/);
   assert.match(body, /name="maxHours" value="1,5 часа"/);
 });
 
-test("форма на отчёте: задача пустая, правила и лимиты — от последней ночи", async (t) => {
+test("GET /runs: задача пустая, правила и лимиты — от последней ночи", async (t) => {
   const { db, admin } = await start(t);
-  const empty = await (await fetch(`${admin}/`)).text();
-  assert.match(empty, /<form method="post" action="\/runs">/);
+  assert.match(await (await fetch(`${admin}/`)).text(), /No nights yet[\s\S]*href="\/runs">Start a night/);
+  const empty = await (await fetch(`${admin}/runs`)).text();
+  assert.match(empty, /<form class="form" method="post" action="\/runs">/);
   assert.match(empty, /name="maxTurns" value=""/);
   addRun(db, "r1", "старая задача");
   db.createRun({
@@ -627,14 +717,22 @@ test("форма на отчёте: задача пустая, правила и
     rules: { apiPaths: ["src/api"], schemaPaths: ["migrations", "db"], projectType: "прод" },
     limits: { maxTurns: 40, maxBudgetUsd: 2.5, maxHours: 8 },
   });
-  for (const path of ["/", "/runs/r1"]) {
-    const body = await (await fetch(`${admin}${path}`)).text();
-    assert.match(body, /<textarea name="task" rows="6">\n<\/textarea>/, path);
-    for (const [name, value] of [
-      ["apiPaths", "src/api"], ["schemaPaths", "migrations db"], ["projectType", "прод"],
-      ["maxTurns", "40"], ["maxBudgetUsd", "2.5"], ["maxHours", "8"],
-    ]) assert.match(body, new RegExp(`name="${name}" value="${value}"`), path);
+  const body = await (await fetch(`${admin}/runs`)).text();
+  assert.match(body, /name="task" rows="2">\n<\/textarea>/);
+  for (const [name, value] of [
+    ["apiPaths", "src/api"], ["schemaPaths", "migrations db"], ["projectType", "прод"],
+    ["maxTurns", "40"], ["maxBudgetUsd", "2.5"], ["maxHours", "8"],
+  ]) assert.match(body, new RegExp(`name="${name}" value="${value}"`));
+  // пока ночь идёт, об этом сказано до нажатия, а все закрытые страницы тёмные и с огоньком
+  assert.match(body, /A night is already running[\s\S]*href="\/runs\/r1">Open its report/);
+  for (const path of ["/", "/cards", "/runs"]) {
+    const page = await (await fetch(`${admin}${path}`)).text();
+    assert.match(page, /data-hour="night"/, path);
+    assert.match(textOf(page), /Claude working since \d\d:\d\d/, path);
   }
+  db.updateRun("r1", { status: "done" });
+  db.updateRun("r2", { status: "done" });
+  assert.doesNotMatch(await (await fetch(`${admin}/runs`)).text(), /A night is already running|data-hour="night"/);
 });
 
 test("POST /runs: запуск доходит до night.start; пока ночь идёт — отказ со ссылкой на неё", async (t) => {
@@ -668,7 +766,7 @@ test("POST /runs: запуск доходит до night.start; пока ноч�
     limits: { maxTurns: 10, maxBudgetUsd: 2.5, maxHours: 1 },
   }]);
   const refusal = await replies.find((r) => r.status === 409)!.text();
-  assert.match(refusal, /Ночь уже идёт: <a href="\/runs\/r1">/);
+  assert.match(refusal, /A night is already running[\s\S]*<a href="\/runs\/r1">/);
   assert.match(refusal, /\n очередь <\/textarea>/);
 
   db.updateRun("r1", { status: "done" });
@@ -689,7 +787,7 @@ async function startTry(t: TestContext, translations?: Translations) {
   const next: (Decision | Promise<Decision>)[] = [];
   const decide: Decide = async (input) => {
     asked.push(input);
-    return next.shift() ?? allowed(`ответ ${asked.length}`);
+    return next.shift() ?? allowed("суть", { verdict: { kind: "allow", reason: `ответ ${asked.length}` } });
   };
   const server = await start(t, undefined, undefined, { decide, now: () => new Date(time), translations });
   const send = (body: string, address: string, site = "same-origin") =>
@@ -716,16 +814,17 @@ test("/try: живое решение с фразами карточек, на �
     verdict: { kind: "deny", reason: "отказывался: token=abc123secret" }, basis: "cards", cardIds: ["d-0001"],
   }));
   const page = await ask(1, "203.0.113.1");
-  assert.match(page, /\[denied\] Добавить &lt;Redis&gt;/);
-  assert.match(page, /d-0001, 2026-12-26: “не тащи Redis/);
-  assert.doesNotMatch(page, /abc123secret|чужая фраза|session:s1/);
+  const seen = textOf(page);
+  assert.match(seen, /\[denied\] Add Redis for a job queue/); // суть — подпись кнопки, не фраза модели (ADR-0029)
+  assert.match(seen, /d-0001, 2026-12-26: “не тащи Redis/);
+  assert.equal(page.match(/<button name="call"/g)?.length, 5);
+  assert.doesNotMatch(page, /abc123secret|чужая фраза|session:s1|Добавить/);
   assert.doesNotMatch(page, SAVED);
 });
 
-test("/try: перевод под оригиналом — фраза карточки, reason и summary, и в сохранённом ответе тоже", async (t) => {
+test("/try: перевод под оригиналом — фраза карточки и reason, и в сохранённом ответе тоже", async (t) => {
   const token = `ghp_${"a1B2".repeat(8)}`;
   const { db, next, ask } = await startTry(t, {
-    "Добавить очередь": "Add a queue",
     "Владелец против: password=[секрет]": `Owner objects ${token}`,
     "не тащи <Redis>": "keep <Redis> out",
     "чужая фраза": "not cited",
@@ -739,9 +838,8 @@ test("/try: перевод под оригиналом — фраза карто
   for (let i = 0; i < 6; i++) pages.push(await ask(1, "203.0.113.1"));
   assert.match(pages[5]!, SAVED);
   for (const page of [pages[0]!, pages[5]!]) {
-    assert.match(page, /Добавить очередь<\/strong><\/p>\s*<p lang="en">Add a queue<\/p>/);
     assert.match(page, /password=\[секрет\]<\/p>\s*<p lang="en">Owner objects \[секрет\]<\/p>/);
-    assert.match(page, /“не тащи &lt;Redis&gt;”<\/blockquote>\s*<p lang="en">keep &lt;Redis&gt; out<\/p>/);
+    assert.match(page, /“не тащи &lt;Redis&gt;”<[\s\S]{0,200}<\/blockquote>\s*<p lang="en">keep &lt;Redis&gt; out<\/p>/);
     assert.ok(!page.includes(token));
     assert.doesNotMatch(page, /not cited/);
   }
@@ -808,7 +906,7 @@ test("/try: сбой модели считается проверкой и не 
   const { next, ask } = await startTry(t);
   await ask(1, "203.0.113.1");
   next.push(allowed("сбой", { verdict: { kind: "hold", reason: "Решение не получено" }, basis: "error" }));
-  assert.match(await ask(1, "203.0.113.1"), /held for the owner/);
+  assert.match(await ask(1, "203.0.113.1"), /\[held\]/);
   for (let i = 0; i < 3; i++) next.push(allowed("сбой", { basis: "error" }));
   for (let i = 0; i < 3; i++) await ask(1, "203.0.113.1");
   const saved = await ask(1, "203.0.113.1");
@@ -896,8 +994,8 @@ test("AC-35: предупреждение до нажатия; причина с
   const { db, decided, redo, read, platform, requests } = await redoStand(t);
   decided("d1", "d1");
   const before = await read("/runs/r1");
-  assert.match(before, /будет построено заново[\s\S]*<button>Переделать<\/button>/);
-  assert.doesNotMatch(before, /replaceFork|Две версии/);
+  assert.match(before, /will be built again[\s\S]*<button>Redo<\/button>/);
+  assert.doesNotMatch(before, /replaceFork|Two versions/);
 
   const res = await redo("d1", { reason: "Redis <можно>" });
   assert.equal(res.status, 303);
@@ -907,22 +1005,22 @@ test("AC-35: предупреждение до нажатия; причина с
   assert.match(await read("/cards"), /d1[\s\S]*“Redis &lt;можно&gt;”/);
   for (const path of ["/runs/r1", "/runs/n1"]) {
     const body = await read(path);
-    assert.match(body, /href="\/runs\/r1">Исходная версия/, path);
-    assert.match(body, /href="\/runs\/n1">Переделанная версия/, path);
+    assert.match(body, /href="\/runs\/r1">Original version/, path);
+    assert.match(body, /href="\/runs\/n1">Redone version/, path);
     assert.match(body, /-s work --recursive[\s\S]*-s redo-n1 --recursive/, path);
   }
-  assert.match(await read("/runs/r1"), /Вы переделали: “Redis &lt;можно&gt;”/);
-  assert.match(await read("/runs/n1"), /disabled>Переделать<\/button> Нельзя: это уже переделка/);
+  assert.match(textOf(await read("/runs/r1")), /You asked for a redo: “Redis &lt;можно&gt;”/);
+  assert.match(textOf(await read("/runs/n1")), /Redo Can’t redo: this is already a redo/);
 
   db.updateRun("n1", { appUrl: "https://redo.example" });
-  assert.match(await read("/runs/r1"), /href="https:\/\/redo\.example">Открыть приложение/);
+  assert.match(await read("/runs/r1"), /href="https:\/\/redo\.example">Open the app/);
 });
 
 test("AC-35: прошлый форк удаляется только после подтверждения", async (t) => {
   const { decided, redo, read, platform } = await redoStand(t);
   decided("d1", "d1");
   await redo("d1", { reason: "Redis можно" });
-  assert.match(await read("/runs/r1"), /name="replaceFork" value="1" required>\s*Удалить прошлый форк \(Sprite redo-n1/);
+  assert.match(await read("/runs/r1"), /name="replaceFork" value="1" required>\s*<span>Delete the previous fork \(Sprite redo-n1/);
 
   const refused = await redo("d1", { reason: "ещё раз" });
   assert.equal(refused.status, 409);
@@ -931,7 +1029,7 @@ test("AC-35: прошлый форк удаляется только после 
 
   assert.equal((await redo("d1", { reason: "ещё раз", replaceFork: "1" })).status, 303);
   assert.equal(platform[1], "destroy redo-n1");
-  assert.match(await read("/runs/n1"), /Форк удалён/);
+  assert.match(await read("/runs/n1"), /The fork was deleted/);
   assert.doesNotMatch(await read("/runs/r1"), /redo-n1/);
 });
 
@@ -939,7 +1037,7 @@ test("переделка: без чекпоинта кнопка выключе�
   const { decided, redo, read, platform } = await redoStand(t);
   decided("d1");
   decided("d2", "d2");
-  assert.match(await read("/runs/r1"), /disabled>Переделать<\/button> Нельзя: чекпоинта нет: 503 storage_busy/);
+  assert.match(await read("/runs/r1"), /disabled>Redo<\/button> <small>Can’t redo: there is no checkpoint: 503 storage_busy/);
   assert.equal((await redo("d2", { reason: "да" }, "cross-site")).status, 403);
   assert.equal((await redo("нет", { reason: "да" })).status, 404);
   for (const [id, fields, problem] of [
@@ -982,7 +1080,7 @@ test("переделка вопроса: вход без вариантов не
     db.setDecisionStatus(id, "decided");
   });
   const body = await read("/runs/r1");
-  assert.equal(body.match(/disabled>Переделать<\/button> Нельзя: вопрос записан без вариантов ответа/g)?.length, inputs.length);
+  assert.equal(body.match(/disabled>Redo<\/button> <small>Can’t redo: the question was saved without answer options/g)?.length, inputs.length);
   for (const i of inputs.keys()) assert.equal((await redo(`q${i}`, { reason: "да", "answer-0": "Redis" })).status, 409);
   assert.deepEqual(platform, []);
 });
@@ -997,11 +1095,13 @@ test("проскочившее: свой заголовок и список фа
   db.updateRun("r1", { public: true, status: "done" });
 
   const closed = await (await fetch(`${admin}/runs/r1`)).text();
-  assert.match(closed, /\[проскочило\] Файлы изменены без решения<\/h3>\s*<pre>package\.json\nsrc\/a\.ts<\/pre>/);
-  assert.match(closed, /<button>Согласен<\/button>/);
-  assert.doesNotMatch(closed, /drift|Переделать|Нельзя|чекпоинта нет|отложено без паузы/);
+  assert.match(textOf(closed), /\[slipped through\] Files changed without a decision/);
+  assert.match(closed, /<pre>package\.json\nsrc\/a\.ts<\/pre>/);
+  assert.match(closed, /<button>Agree<\/button>/);
+  assert.doesNotMatch(closed, /drift|Redo|Can’t redo|no checkpoint|without a pause/);
 
   const open = await (await fetch(`${pub}/runs/r1`)).text();
-  assert.match(open, /\[slipped through\] Files changed without a decision<\/h3>\s*<pre>package\.json\nsrc\/a\.ts<\/pre>/);
+  assert.match(textOf(open), /\[slipped through\] Files changed without a decision/);
+  assert.match(open, /<pre>package\.json\nsrc\/a\.ts<\/pre>/);
   assert.doesNotMatch(open, /drift/);
 });

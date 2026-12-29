@@ -19,7 +19,7 @@ const test = base.extend<{ demo: Awaited<ReturnType<typeof startDemo>> }>({
 });
 
 const NIGHT = '/runs/run-night-1';
-const WARNING = 'Всё, что сделано после этого решения, будет построено заново.';
+const WARNING = 'Everything done after this decision will be built again.';
 
 /** Обязательное пустое поле: браузер не даст отправить форму. */
 async function expectValueMissing(field: Locator) {
@@ -37,8 +37,8 @@ async function openForm(page: Page) {
 
 async function redo(page: Page, reason: string) {
   const article = await openForm(page);
-  await article.getByLabel('Причина').fill(reason);
-  await article.getByRole('button', { name: 'Переделать' }).click();
+  await article.getByLabel('Reason').fill(reason);
+  await article.getByRole('button', { name: 'Redo' }).click();
   await expect(page).toHaveURL(/\/runs\/demo-\d+$/);
   return new URL(page.url()).pathname;
 }
@@ -47,11 +47,11 @@ test('AC-35: предупреждение до нажатия, причина с
   const article = await openForm(page);
   await expect(article.getByText(WARNING)).toBeVisible();
   await expect(article.getByRole('checkbox')).toHaveCount(0); // форка ещё нет — подтверждать нечего
-  await expect(page.getByRole('heading', { name: 'Две версии' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Two versions' })).toHaveCount(0);
 
   // Без причины форма не уходит.
-  await expectValueMissing(article.getByLabel('Причина'));
-  await article.getByRole('button', { name: 'Переделать' }).click();
+  await expectValueMissing(article.getByLabel('Reason'));
+  await article.getByRole('button', { name: 'Redo' }).click();
   await expect(page).toHaveURL(new RegExp(`${NIGHT}$`));
 
   await redo(page, 'Redis можно, он уже есть');
@@ -67,10 +67,10 @@ test('AC-35: две версии рядом после решений, у каж
 
   for (const path of [NIGHT, forkPath]) {
     await page.goto(path);
-    const versions = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Две версии' }) });
-    await expect(versions.getByRole('link', { name: 'Исходная версия' })).toHaveAttribute('href', NIGHT);
-    await expect(versions.getByRole('link', { name: 'Переделанная версия' })).toHaveAttribute('href', forkPath);
-    const apps = versions.getByRole('link', { name: 'Открыть приложение' });
+    const versions = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Two versions' }) });
+    await expect(versions.getByRole('link', { name: 'Original version' })).toHaveAttribute('href', NIGHT);
+    await expect(versions.getByRole('link', { name: 'Redone version' })).toHaveAttribute('href', forkPath);
+    const apps = versions.getByRole('link', { name: 'Open the app' });
     await expect(apps).toHaveCount(2);
     await expect(apps.nth(0)).toHaveAttribute('href', 'https://work.example/');
     await expect(apps.nth(1)).toHaveAttribute('href', 'https://redo.example/');
@@ -83,19 +83,19 @@ test('AC-35: две версии рядом после решений, у каж
 test('AC-35: прошлый форк удаляется только с подтверждением', async ({ page }) => {
   const first = await redo(page, 'Redis можно');
   const article = await openForm(page);
-  const confirm = article.getByRole('checkbox', { name: 'Удалить прошлый форк' });
+  const confirm = article.getByRole('checkbox', { name: 'Delete the previous fork' });
   await expect(confirm).toBeVisible();
-  await article.getByLabel('Причина').fill('Redis можно, но с паролем');
+  await article.getByLabel('Reason').fill('Redis можно, но с паролем');
 
   // Без галочки браузер форму не отправляет.
   await expectValueMissing(confirm);
-  await article.getByRole('button', { name: 'Переделать' }).click();
+  await article.getByRole('button', { name: 'Redo' }).click();
   await expect(page).toHaveURL(new RegExp(`${NIGHT}$`));
 
   await confirm.check();
-  await article.getByRole('button', { name: 'Переделать' }).click();
+  await article.getByRole('button', { name: 'Redo' }).click();
   await expect(page).toHaveURL(/\/runs\/demo-\d+$/);
   expect(new URL(page.url()).pathname).not.toBe(first);
   await page.goto(first);
-  await expect(page.getByText('Форк удалён: его заменила новая переделка')).toBeVisible();
+  await expect(page.getByText('The fork was deleted: a newer redo replaced it')).toBeVisible();
 });
