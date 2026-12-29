@@ -1082,6 +1082,7 @@ test("AC-7: переделка — форк с чекпоинта, та же с�
   );
   assert.deepEqual(db.getRun("run-night-1"), before, "исходная ночь не тронута");
   assert.deepEqual([db.getDecision("d1")?.ownerVerdict, db.getDecision("d1")?.ownerReason], ["redo", "Redis не берём"]);
+  assert.equal(db.listDecisions(runId)[0]?.verdict?.reason, "Redis не берём", "указание Claude на страницу не идёт");
   const [card] = db.activeCards();
   assert.deepEqual(
     [card?.source, card?.why, card?.chosen, card?.rejected, card?.projectType],
