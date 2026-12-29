@@ -42,7 +42,7 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
   /** Запрос с коротким ответом: при полуоткрытом соединении не ждём дефолтного таймаута fetch. */
   async function ask<T>(method: string, path: string, init: RequestInit, read: (response: Response) => T | Promise<T>) {
     const late = new AbortController();
-    const reason = new Error(`runner: ${method} ${path} не ответил`);
+    const reason = new Error(`runner: ${method} ${path} did not respond`);
     const timer = setTimeout(() => late.abort(reason), REQUEST_TIMEOUT_MS);
     try {
       return await read(await fetcher(`${base}${path}`, { ...init, method, signal: late.signal }));
@@ -53,13 +53,13 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
   return {
     run: (request) =>
       ask("POST", "/run", { headers: { "content-type": "application/json" }, body: JSON.stringify(request) }, (response) => {
-        if (response.status !== 202) throw new Error(`runner: POST /run ответил ${response.status}`);
+        if (response.status !== 202) throw new Error(`runner: POST /run returned ${response.status}`);
       }),
     events: async function* (after, signal) {
       const silent = new AbortController();
       /** Ждём только сеть: пока потребитель занят событием, тишина не считается. */
       const heard = async <T>(pending: Promise<T>) => {
-        const timer = setTimeout(() => silent.abort(new Error("runner: GET /events молчит")), SILENCE_MS);
+        const timer = setTimeout(() => silent.abort(new Error("runner: GET /events went silent")), SILENCE_MS);
         try {
           return await pending;
         } finally {
@@ -68,7 +68,7 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
       };
       const aborts = signal ? AbortSignal.any([silent.signal, signal]) : silent.signal;
       const response = await heard(fetcher(`${base}/events?after=${after}`, { signal: aborts }));
-      if (!response.ok || !response.body) throw new Error(`runner: GET /events ответил ${response.status}`);
+      if (!response.ok || !response.body) throw new Error(`runner: GET /events returned ${response.status}`);
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       try {
         let rest = "";
@@ -86,12 +86,12 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
     },
     state: () =>
       ask("GET", "/state", {}, async (response) => {
-        if (!response.ok) throw new Error(`runner: GET /state ответил ${response.status}`);
+        if (!response.ok) throw new Error(`runner: GET /state returned ${response.status}`);
         return RunnerStateSchema.parse(await response.json());
       }),
     stop: () =>
       ask("POST", "/stop", {}, (response) => {
-        if (response.status !== 202) throw new Error(`runner: POST /stop ответил ${response.status}`);
+        if (response.status !== 202) throw new Error(`runner: POST /stop returned ${response.status}`);
       }),
   };
 }
@@ -159,7 +159,7 @@ function ownerVerdict(decision: DecisionRecord, previous: Verdict, reason: strin
     return !picked.length || picked.some((option) => !option.trim());
   };
   if (!given.length || !given.every(([question, answer]) => asked.includes(question) && !blank(answer))) {
-    throw new Error("переделка вопроса: нужен новый вариант ответа на заданный вопрос");
+    throw new Error("redo of a question: pick a new answer to the question that was asked");
   }
   return { kind: "answer", reason, answers: { ...previous.answers, ...answers } };
 }
@@ -251,7 +251,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
 
   function load(runId: string) {
     const run = db.getRun(runId);
-    if (!run) throw new Error(`нет такой записи: ${runId}`);
+    if (!run) throw new Error(`no such record: ${runId}`);
     return run;
   }
 
@@ -263,7 +263,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     const { lastSeq } = load(runId);
     if (state.lastSeq >= lastSeq) return;
     if (state.runId === runId && state.status === "running") await runner.stop().catch(() => {});
-    throw new Error(`work потерял события: у runner последний ${state.lastSeq}, прочитано ${lastSeq}`);
+    throw new Error(`work lost events: the runner's last is ${state.lastSeq}, already read ${lastSeq}`);
   }
 
   /**
@@ -284,7 +284,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
         if (event.seq >= lastSeq) return turns;
       }
       expired.signal.throwIfAborted();
-      if (attempt === ATTEMPTS) throw new Error("ходы прошлых отрезков не посчитать: поток событий обрывается");
+      if (attempt === ATTEMPTS) throw new Error("cannot count turns of earlier segments: the event stream keeps breaking");
       await pause(backoff(attempt));
     }
   }
@@ -308,7 +308,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
   async function resumeRequest(night: Watch, decisionId: string): Promise<RunRequest> {
     const { sessionId } = load(night.runId);
     const decision = db.getDecision(decisionId);
-    if (!sessionId || !decision?.toolUseId || !decision.verdict) throw new Error(`нечем продолжить: ${decisionId}`);
+    if (!sessionId || !decision?.toolUseId || !decision.verdict) throw new Error(`nothing to resume with: ${decisionId}`);
     const { toolUseId, verdict } = decision;
     return { ...(await segment(night)), mode: "resume", sessionId, toolUseId, verdict };
   }
@@ -387,7 +387,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
   async function answer(night: Watch, id: string) {
     const since = now().getTime();
     const found = db.getDecision(id);
-    if (!found) throw new Error(`нет такой записи: ${id}`);
+    if (!found) throw new Error(`no such record: ${id}`);
     const run = load(night.runId);
     if (!found.checkpointId && !found.checkpointError) {
       try {
@@ -418,7 +418,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     if (ours && (state.lastSeq > run.lastSeq || ["running", "done", "stopped"].includes(state.status))) return;
     // признак пишется до POST /run: лучше остановить ночь, чем продолжить её дважды (ADR-0019)
     const once = () => {
-      if (run.continued) throw new Error("work перезапустился повторно");
+      if (run.continued) throw new Error("work restarted again");
       db.updateRun(run.id, { continued: true });
     };
     if (!run.sessionId) {
@@ -478,7 +478,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
         }
         expired.signal.throwIfAborted();
       }
-      if (++failures > ATTEMPTS) throw new Error("поток событий закрылся до конца ночи");
+      if (++failures > ATTEMPTS) throw new Error("the event stream closed before the night ended");
       await pause(backoff(failures));
       lost = true;
     }
@@ -537,11 +537,11 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
   async function makeFork(checkpointId: string, source: string, name: string, replaceFork: boolean) {
     const previous = db.listRuns().find((run) => run.parentRunId);
     if (previous) {
-      if (!replaceFork) throw new Error(`уже есть форк ${previous.sprite}: подтвердите его удаление`);
+      if (!replaceFork) throw new Error(`a fork already exists (${previous.sprite}): confirm deleting it`);
       // 404 — его уже нет (прошлая попытка удалила и не создала новый); иначе Sprite остался бы навсегда
       await sprites.destroy(previous.sprite).catch((error: unknown) => {
         if (error instanceof PlatformError && error.status === 404) return;
-        throw new Error(`прошлый форк ${previous.sprite} не удалён: ${message(error)}`, { cause: error });
+        throw new Error(`previous fork ${previous.sprite} was not deleted: ${message(error)}`, { cause: error });
       });
     }
     try {
@@ -549,25 +549,25 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       return await forkSeq(name);
     } catch (error) {
       await sprites.destroy(name).catch(() => {}); // недоделанный форк не должен занимать место
-      throw new Error(`форк не создан: ${message(error)}`, { cause: error });
+      throw new Error(`fork was not created: ${message(error)}`, { cause: error });
     }
   }
 
   async function redo({ decisionId, reason, answers, replaceFork }: Parameters<Night["redo"]>[0]) {
     const decision = db.getDecision(decisionId);
-    if (!decision) throw new Error(`нет такой записи: ${decisionId}`);
+    if (!decision) throw new Error(`no such record: ${decisionId}`);
     const words = reason.trim();
-    if (!words) throw new Error("переделка: напишите причину");
+    if (!words) throw new Error("redo: write a reason");
     const parent = load(decision.runId);
     // единственное место для форка занято им самим
-    if (parent.parentRunId) throw new Error("это уже переделка: переделывайте решение исходной ночи");
+    if (parent.parentRunId) throw new Error("this is already a redo: redo the decision in the original night");
     if (!decision.checkpointId) {
-      throw new Error(`чекпоинта нет: ${decision.checkpointError ?? "действие отложено без паузы"}`);
+      throw new Error(`no checkpoint: ${decision.checkpointError ?? "the action was held without a pause"}`);
     }
     const { toolUseId, verdict: previous } = decision;
     const { sessionId } = parent;
     if (!sessionId || !toolUseId || !previous || decision.status !== "decided") {
-      throw new Error("решение ещё не принято: переделывать нечего");
+      throw new Error("the decision is not made yet: nothing to redo");
     }
     const verdict = ownerVerdict(decision, previous, words, answers);
 
@@ -602,7 +602,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       db.createDecision({ id, runId, toolUseId, category, tool, input });
       db.recordResult(id, {
         summary: summary ?? undefined, verdict, basis: "cards", cardIds: [card.id], needsOwner: false,
-        checkpointError: "ответ владельца: переделывают решение исходной ночи",
+        checkpointError: "owner's answer: redo the decision in the original night",
       });
       db.setDecisionStatus(id, "decided");
     });

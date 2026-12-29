@@ -1024,7 +1024,7 @@ test("AC-35: прошлый форк удаляется только после 
 
   const refused = await redo("d1", { reason: "ещё раз" });
   assert.equal(refused.status, 409);
-  assert.match(await refused.text(), /подтвердите его удаление/);
+  assert.match(await refused.text(), /confirm deleting it/);
   assert.equal(platform.length, 1);
 
   assert.equal((await redo("d1", { reason: "ещё раз", replaceFork: "1" })).status, 303);
@@ -1041,8 +1041,8 @@ test("переделка: без чекпоинта кнопка выключе�
   assert.equal((await redo("d2", { reason: "да" }, "cross-site")).status, 403);
   assert.equal((await redo("нет", { reason: "да" })).status, 404);
   for (const [id, fields, problem] of [
-    ["d1", { reason: "да" }, /чекпоинта нет/],
-    ["d2", { reason: " " }, /напишите причину/],
+    ["d1", { reason: "да" }, /no checkpoint/],
+    ["d2", { reason: " " }, /write a reason/],
   ] as const) {
     const res = await redo(id, fields);
     assert.equal(res.status, 409);

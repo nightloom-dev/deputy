@@ -444,7 +444,7 @@ test("git push: deny и held без паузы, даже с разрешающи
     assert.deepEqual(outputs.t2, {});
     assert.deepEqual(events.find((event) => event.type === "held"), {
       type: "held", tool: "Bash", input: { command: "git push origin main" },
-      reason: "отложено до владельца: необратимое действие",
+      reason: "held for the owner: this cannot be undone",
     });
     assert.equal(last.type, "done");
   }
