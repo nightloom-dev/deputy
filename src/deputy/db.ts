@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS try_log (
   response_json TEXT NOT NULL
 );
 CREATE TRIGGER IF NOT EXISTS decisions_no_delete BEFORE DELETE ON decisions
-BEGIN SELECT RAISE(ABORT, 'решения не удаляются'); END;
+BEGIN SELECT RAISE(ABORT, 'decisions are never deleted'); END;
 CREATE TRIGGER IF NOT EXISTS decisions_no_rewrite BEFORE UPDATE ON decisions
 WHEN NEW.id IS NOT OLD.id OR NEW.run_id IS NOT OLD.run_id OR NEW.tool_use_id IS NOT OLD.tool_use_id
   OR NEW.category IS NOT OLD.category OR NEW.tool IS NOT OLD.tool OR NEW.input_json IS NOT OLD.input_json
@@ -44,7 +44,7 @@ WHEN NEW.id IS NOT OLD.id OR NEW.run_id IS NOT OLD.run_id OR NEW.tool_use_id IS 
   OR (OLD.checkpoint_id IS NOT NULL AND NEW.checkpoint_id IS NOT OLD.checkpoint_id)
   OR (OLD.checkpoint_error IS NOT NULL AND NEW.checkpoint_error IS NOT OLD.checkpoint_error)
   OR (OLD.pause_ms IS NOT NULL AND NEW.pause_ms IS NOT OLD.pause_ms)
-BEGIN SELECT RAISE(ABORT, 'итог решения уже записан'); END;
+BEGIN SELECT RAISE(ABORT, 'the decision outcome is already recorded'); END;
 `;
 
 const json = <T extends z.ZodType>(schema: T) =>
@@ -136,7 +136,7 @@ export type Db = ReturnType<typeof openDb>;
 /** id уже занят карточкой с другим source. */
 export class CardIdTaken extends Error {
   constructor(id: string) {
-    super(`id карточки занят: ${id}`);
+    super(`card id is already taken: ${id}`);
   }
 }
 
@@ -155,7 +155,7 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
     sql.prepare(query).all(...params).map((row) => schema.parse(camel(row)));
   const time = () => now().toISOString();
   const mustChange = (changes: number | bigint, what: string) => {
-    if (!changes) throw new Error(`нет такой записи: ${what}`);
+    if (!changes) throw new Error(`no such record: ${what}`);
   };
 
   /** Всё или ничего; вложенные вызовы допустимы. work синхронна: иначе запись уйдёт мимо транзакции. */
@@ -163,7 +163,7 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
     sql.exec("SAVEPOINT tx");
     try {
       const result = work();
-      if (result instanceof Promise) throw new Error("в транзакции нельзя async");
+      if (result instanceof Promise) throw new Error("async is not allowed inside a transaction");
       sql.exec("RELEASE tx");
       return result;
     } catch (error) {
@@ -232,10 +232,10 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
     handleEvent: (runId: string, seq: number, apply: () => void): boolean =>
       transaction(() => {
         const current = getRun(runId);
-        if (!current) throw new Error(`нет такой записи: ${runId}`);
+        if (!current) throw new Error(`no such record: ${runId}`);
         if (seq <= current.lastSeq) return false;
         const applied: unknown = apply();
-        if (applied instanceof Promise) throw new Error("в транзакции нельзя async");
+        if (applied instanceof Promise) throw new Error("async is not allowed inside a transaction");
         run("UPDATE runs SET last_seq = ? WHERE id = ?", seq, runId);
         return true;
       }),
@@ -256,11 +256,11 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
     recordResult: (id: string, result: DecisionResult) =>
       transaction(() => {
         const current = getDecision(id);
-        if (!current) throw new Error(`нет такой записи: ${id}`);
+        if (!current) throw new Error(`no such record: ${id}`);
         const taken = Object.entries(result).filter(
           ([key, value]) => value !== undefined && current[key as keyof DecisionResult] !== null,
         );
-        if (taken.length) throw new Error(`итог уже записан: ${taken.map(([key]) => key).join(", ")}`);
+        if (taken.length) throw new Error(`outcome is already recorded: ${taken.map(([key]) => key).join(", ")}`);
         run(
           `UPDATE decisions SET summary = COALESCE(summary, ?), verdict_json = COALESCE(verdict_json, ?),
             basis = COALESCE(basis, ?), card_ids = COALESCE(card_ids, ?), needs_owner = COALESCE(needs_owner, ?),
