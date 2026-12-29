@@ -251,7 +251,7 @@ test("toCard получает фрагменты без секретов; null �
   assert.equal(seen.length, 2);
   const passed = JSON.stringify(seen);
   for (const secret of [key, mail, "/home/petya"]) assert.ok(!passed.includes(secret), secret);
-  assert.equal(seen[0]!.why, "ключ [секрет] не свети");
+  assert.equal(seen[0]!.why, "ключ [secret] не свети");
 });
 
 test("вставки IDE — не слова владельца: вырезаются из why, одна вставка — не сообщение", async () => {

@@ -367,7 +367,7 @@ test("открытая ночь: секреты вырезаны, карточк
   const body = await (await fetch(`${pub}/runs/r1`)).text();
   assert.match(body, /\[denied\]/);
   assert.match(body, /npm i ioredis/);
-  assert.match(textOf(body), /d-0001, 2026-12-26: “пиши на \[почта\], не сюда”/);
+  assert.match(textOf(body), /d-0001, 2026-12-26: “пиши на \[email\], не сюда”/);
   assert.doesNotMatch(body, /<form|<button/);
 });
 
@@ -395,7 +395,7 @@ test("открытая ночь: перевод стоит под оригина
     translations: {
       "Выбор очереди": "Picking a queue",
       "Какую <очередь> взять?": "Which <queue>?",
-      "Владелец против: password=[секрет]": `Owner objects ${token}`,
+      "Владелец против: password=[secret]": `Owner objects ${token}`,
       "лишний сервис": "one service too many",
       "List files": "not for English originals",
     },
@@ -405,7 +405,7 @@ test("открытая ночь: перевод стоит под оригина
   assert.match(body, /<p lang="en">Picking a queue<\/p>/);
   assert.match(textOf(body), /\[denied\] Выбор очереди denied Picking a queue/);
   assert.match(body, /Какую &lt;очередь&gt; взять\?<\/pre>\s*<p lang="en">Which &lt;queue&gt;\?<\/p>/);
-  assert.match(body, /password=\[секрет\]<\/p>\s*<p lang="en">Owner objects \[секрет\]<\/p>/);
+  assert.match(body, /password=\[secret\]<\/p>\s*<p lang="en">Owner objects \[secret\]<\/p>/);
   assert.match(body, /<\/blockquote>\s*<p lang="en">one service too many<\/p>/);
   assert.ok(!body.includes(token));
   assert.doesNotMatch(body, /not for English originals/);
@@ -431,7 +431,7 @@ test("GET /runs/:id/translations.json: прежние переводы и пус
     "лишний сервис": "extra",
     "Выбор очереди": "",
     "Какую <очередь> взять?": "",
-    "Владелец против: password=[секрет]": "",
+    "Владелец против: password=[secret]": "",
   });
   assert.equal((await fetch(`${admin}/runs/r2/translations.json`)).status, 404);
   assert.equal((await fetch(`${pub}/runs/r1/translations.json`)).status, 404);
@@ -447,7 +447,7 @@ test("GET /runs/:id/translations.json: строки последних отве�
   }));
   await ask(1, "203.0.113.1");
   assert.deepEqual(await (await fetch(`${admin}/runs/r1/translations.json`)).json(), {
-    "Владелец против: token=[секрет]": "", "не тащи Redis": "",
+    "Владелец против: token=[secret]": "", "не тащи Redis": "",
   });
 });
 
@@ -825,7 +825,7 @@ test("/try: живое решение с фразами карточек, на �
 test("/try: перевод под оригиналом — фраза карточки и reason, и в сохранённом ответе тоже", async (t) => {
   const token = `ghp_${"a1B2".repeat(8)}`;
   const { db, next, ask } = await startTry(t, {
-    "Владелец против: password=[секрет]": `Owner objects ${token}`,
+    "Владелец против: password=[secret]": `Owner objects ${token}`,
     "не тащи <Redis>": "keep <Redis> out",
     "чужая фраза": "not cited",
   });
@@ -838,7 +838,7 @@ test("/try: перевод под оригиналом — фраза карто
   for (let i = 0; i < 6; i++) pages.push(await ask(1, "203.0.113.1"));
   assert.match(pages[5]!, SAVED);
   for (const page of [pages[0]!, pages[5]!]) {
-    assert.match(page, /password=\[секрет\]<\/p>\s*<p lang="en">Owner objects \[секрет\]<\/p>/);
+    assert.match(page, /password=\[secret\]<\/p>\s*<p lang="en">Owner objects \[secret\]<\/p>/);
     assert.match(page, /“не тащи &lt;Redis&gt;”<[\s\S]{0,200}<\/blockquote>\s*<p lang="en">keep &lt;Redis&gt; out<\/p>/);
     assert.ok(!page.includes(token));
     assert.doesNotMatch(page, /not cited/);

@@ -1,6 +1,6 @@
 // Вырезание секретов (SPEC §9): для импорта карточек и публичной страницы (SPEC §10).
 
-const SECRET = '[секрет]';
+const SECRET = '[secret]';
 
 // Начало ключа с коротким префиксом: не середина слова (`task-…`), но после `\n` из JSON — можно.
 const START = String.raw`(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))`;
@@ -257,5 +257,5 @@ export function redact(text: string): string {
     withoutKeys.replace(BEARER, redactValue),
   );
   const withoutPairs = redactCutValues(withoutAuth.replace(PAIR, redactPair));
-  return withoutPairs.replace(EMAIL, '[почта]').replace(HOME, '~');
+  return withoutPairs.replace(EMAIL, '[email]').replace(HOME, '~');
 }
