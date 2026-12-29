@@ -363,7 +363,7 @@ test("GET /events: пустые строки держат соединение, 
     broken = true;
     throw error;
   });
-  const rejected = assert.rejects(next, /молчит/);
+  const rejected = assert.rejects(next, /went silent/);
   for (let beat = 0; beat < 8; beat++) {
     t.mock.timers.tick(15_000);
     stream?.write("\n");
@@ -388,10 +388,10 @@ test("POST /run, POST /stop и GET /state: без ответа или без к�
     runId: "r1", rules, limits: { maxTurns: 1, maxBudgetUsd: 1 }, mode: "start", prompt: "задача",
   };
   const cases: [() => Promise<unknown>, boolean, RegExp][] = [
-    [() => runner.run(request), false, /POST \/run не ответил/],
-    [() => runner.stop(), false, /POST \/stop не ответил/],
-    [() => runner.state(), false, /GET \/state не ответил/],
-    [() => runner.state(), true, /GET \/state не ответил/],
+    [() => runner.run(request), false, /POST \/run did not respond/],
+    [() => runner.stop(), false, /POST \/stop did not respond/],
+    [() => runner.state(), false, /GET \/state did not respond/],
+    [() => runner.state(), true, /GET \/state did not respond/],
   ];
   for (const [call, partial, expected] of cases) {
     half = partial;
@@ -491,7 +491,7 @@ test("AC-21: runner недоступен — паузы растут, потом
   await night.settled();
 
   assert.deepEqual(delays, [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
-  assert.deepEqual(result(), ["failed", "поток событий закрылся до конца ночи"]);
+  assert.deepEqual(result(), ["failed", "the event stream closed before the night ended"]);
 });
 
 test("AC-23: work перезапустился — сессия продолжена один раз с ответом на последний вызов", async () => {
@@ -513,7 +513,7 @@ test("AC-23: work упал снова — запуск failed", async () => {
   await night.settled();
 
   assert.equal(resumes().length, 2);
-  assert.deepEqual(result(), ["failed", "work перезапустился повторно"]);
+  assert.deepEqual(result(), ["failed", "work restarted again"]);
 });
 
 /** work перезапустился между отрезками; marks — признак продолжения в базе на каждый POST /run. */
@@ -551,7 +551,7 @@ test("AC-23: после continue work упал снова — запуск faile
   await night.settled();
 
   assert.deepEqual(sent.map((r) => r.mode), ["start", "continue"]);
-  assert.deepEqual(result(), ["failed", "work перезапустился повторно"]);
+  assert.deepEqual(result(), ["failed", "work restarted again"]);
 });
 
 test("событие error без обрыва: ход потерян — продолжаем, идёт сам — не трогаем", async () => {
@@ -574,7 +574,7 @@ test("AC-23: error до started повторяется — один повтор
   await night.settled();
 
   assert.deepEqual(sent.map((r) => r.mode), ["start", "start"]);
-  assert.deepEqual(result(), ["failed", "work перезапустился повторно"]);
+  assert.deepEqual(result(), ["failed", "work restarted again"]);
 });
 
 test("AC-21: после error /state не ответил, а поток открыт — переподключаемся и сверяемся", async () => {
@@ -717,7 +717,7 @@ test("AC-23: перезапуск deputy не даёт второго продо
   await restarted.night.settled();
 
   assert.deepEqual(sent, []);
-  assert.deepEqual(stood.result(), ["failed", "work перезапустился повторно"]);
+  assert.deepEqual(stood.result(), ["failed", "work restarted again"]);
   release(); // иначе таймер keep-awake брошенной ночи не даст тестам выйти
   await stood.night.settled();
 });
@@ -949,7 +949,7 @@ for (const status of ["running", "idle"] as const) {
     assert.deepEqual(stood.sent, []);
     assert.deepEqual(stood.afters, []);
     assert.equal(stood.steps.includes("stop"), status === "running");
-    assert.deepEqual(stood.result(), ["failed", "work потерял события: у runner последний 2, прочитано 3"]);
+    assert.deepEqual(stood.result(), ["failed", "work lost events: the runner's last is 2, already read 3"]);
   });
 }
 
@@ -960,7 +960,7 @@ test("файл событий пропал перед resume: ходы не сч
   await stood.night.settled();
 
   assert.deepEqual(stood.sent, []);
-  assert.deepEqual(stood.result(), ["failed", "work потерял события: у runner последний 0, прочитано 3"]);
+  assert.deepEqual(stood.result(), ["failed", "work lost events: the runner's last is 0, already read 3"]);
 });
 
 // пустой last_seq — зависает чтение после него, непустой с решением pending — подсчёт ходов
@@ -1130,10 +1130,10 @@ function questionStand() {
 test("AC-7: вопрос переделывается выбранным вариантом; без него — отказ до форка", async () => {
   const { db, redo, onFork, platform } = await questionStand();
 
-  await assert.rejects(redo(), /вариант/);
-  await assert.rejects(redo({ answers: { "другое?": "Postgres" } }), /вариант/);
+  await assert.rejects(redo(), /pick a new answer/);
+  await assert.rejects(redo({ answers: { "другое?": "Postgres" } }), /pick a new answer/);
   for (const empty of ["", "  ", [], ["Postgres", " "]]) {
-    await assert.rejects(redo({ answers: { [question]: empty } }), /вариант/);
+    await assert.rejects(redo({ answers: { [question]: empty } }), /pick a new answer/);
   }
   assert.deepEqual(platform, []);
   await redo({ answers: { [question]: "Postgres" } });
@@ -1157,9 +1157,9 @@ test("AC-7: чекпоинта нет — отказ с причиной, фор
       },
     },
   });
-  await assert.rejects(redo(), /чекпоинта нет: 503 storage_busy/);
-  await assert.rejects(redo({ decisionId: "нет" }), /нет такой записи/);
-  await assert.rejects(redo({ reason: "  " }), /причину/);
+  await assert.rejects(redo(), /no checkpoint: 503 storage_busy/);
+  await assert.rejects(redo({ decisionId: "нет" }), /no such record/);
+  await assert.rejects(redo({ reason: "  " }), /write a reason/);
   assert.deepEqual(platform, []);
 });
 
@@ -1174,7 +1174,7 @@ test("AC-7: сбой форка не трогает исходную ночь и
   const snapshot = () => [db.listRuns(), db.listDecisions("run-night-1"), db.listCards(), db.getDecision("d1")];
   const before = snapshot();
 
-  await assert.rejects(redo(), /форк не создан: 409 fork_source_busy/);
+  await assert.rejects(redo(), /fork was not created: 409 fork_source_busy/);
   assert.deepEqual(snapshot(), before);
   assert.deepEqual(onFork(), []);
   assert.match(platform.join(), /^destroy redo-/, "недоделанный форк убран");
@@ -1213,9 +1213,9 @@ test("прежнюю карточку переделки выключил вла
 test("прошлый форк удаляется только с согласия владельца; решение самого форка не переделывается", async () => {
   const { db, redo, platform } = await redoStand();
   const first = await redo();
-  await assert.rejects(redo(), /подтвердите/);
+  await assert.rejects(redo(), /confirm deleting/);
   const copy = db.listDecisions(first)[0]!;
-  await assert.rejects(redo({ decisionId: copy.id, replaceFork: true }), /уже переделка/);
+  await assert.rejects(redo({ decisionId: copy.id, replaceFork: true }), /already a redo/);
   platform.length = 0;
 
   const second = await redo({ replaceFork: true });
@@ -1234,7 +1234,7 @@ test("прошлый форк не удалился — отказ с причи
   const first = await redo();
   platform.length = 0;
 
-  await assert.rejects(redo({ replaceFork: true }), new RegExp(`redo-${first} не удалён: 500 internal`));
+  await assert.rejects(redo({ replaceFork: true }), new RegExp(`redo-${first} was not deleted: 500 internal`));
   assert.deepEqual(platform, []);
   assert.equal(db.listRuns().length, 2);
 
