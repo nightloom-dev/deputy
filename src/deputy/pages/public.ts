@@ -39,7 +39,8 @@ const comparison = (totals: ModeTotals[]): Html => html`<section class="sheet" i
 </table></div>
 ${understated(totals)}</section>`;
 
-const nightTitle = (run: Run): string => `Night of ${run.startedAt.slice(0, 10)}`;
+// The date in the time zone of the process, as day() shows it; en-CA writes YYYY-MM-DD.
+const nightTitle = (run: Run): string => `Night of ${new Date(run.startedAt).toLocaleDateString("en-CA")}`;
 
 function summary({ run, decisions }: Report): string {
   const count = (test: (d: DecisionRecord) => boolean) => decisions.filter(test).length;
