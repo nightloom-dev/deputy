@@ -117,6 +117,9 @@ test("первый запуск создаёт весь стенд, второй
     assert.match(line ?? "", /ANTHROPIC_BASE_URL=http:\/\/sprite\.internal\/v1\/gateway\/anthropic\/conn_123 /);
   }
   assert.match(runner ?? "", /\/opt\/deputy\/src\/runner\/server\.ts$/);
+  // Киевское время на страницах — только у deputy.
+  assert.match(web ?? "", / TZ=Europe\/Kyiv /);
+  assert.doesNotMatch(runner ?? "", /TZ=/);
 
   const second = await run();
   assert.equal(second.code, 0, second.output);
