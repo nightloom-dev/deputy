@@ -148,9 +148,7 @@ type Asked = { question: string; options: { label: string }[] };
 /** Ответ владельца на решение (A-43): разрешённое — запрет, запрещённое и отложенное — разрешение. */
 function ownerVerdict(decision: DecisionRecord, previous: Verdict, reason: string, answers?: Verdict["answers"]): Verdict {
   if (decision.category !== "question") {
-    return previous.kind === "allow"
-      ? { kind: "deny", reason: `${reason}\n${CARRY_ON}` }
-      : { kind: "allow", reason };
+    return { kind: previous.kind === "allow" ? "deny" : "allow", reason };
   }
   const asked = (decision.input as { questions: Asked[] }).questions.map((q) => q.question);
   const given = Object.entries(answers ?? {});
@@ -306,10 +304,15 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     ({ ...(await segment(night)), mode: "start", prompt: load(night.runId).task });
 
   async function resumeRequest(night: Watch, decisionId: string): Promise<RunRequest> {
-    const { sessionId } = load(night.runId);
+    const { sessionId, redoDecisionId } = load(night.runId);
     const decision = db.getDecision(decisionId);
     if (!sessionId || !decision?.toolUseId || !decision.verdict) throw new Error(`nothing to resume with: ${decisionId}`);
-    const { toolUseId, verdict } = decision;
+    const { toolUseId } = decision;
+    let { verdict } = decision;
+    // запрет владельца при переделке: указание Claude добавляется при отправке — в базе и на странице только его слова
+    if (verdict.kind === "deny" && redoDecisionId && db.getDecision(redoDecisionId)?.toolUseId === toolUseId) {
+      verdict = { ...verdict, reason: `${verdict.reason}\n${CARRY_ON}` };
+    }
     return { ...(await segment(night)), mode: "resume", sessionId, toolUseId, verdict };
   }
 
