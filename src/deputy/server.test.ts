@@ -182,8 +182,8 @@ test("«Согласен» отмечает решение один раз и у
   }
   assert.equal(db.getDecision("d1")?.ownerVerdict, "agree");
   const body = await (await fetch(`${admin}/runs/r1`)).text();
-  assert.match(body, /Вы согласились/);
-  assert.doesNotMatch(body, /<button>Согласен/);
+  assert.match(body, /You agreed/);
+  assert.doesNotMatch(body, /<button>Agree/);
 });
 
 test("«Согласен»: решения без ответа или несуществующего не отметить", async (t) => {
@@ -207,12 +207,12 @@ test("отчёт: причина остановки словами, нерешё
   db.updateRun("r1", { status: "stopped", stopReason: "budget" });
 
   const body = await (await fetch(`${admin}/`)).text();
-  assert.match(body, /Ночь остановлена\. Причина остановки: кончился бюджет/);
+  assert.match(body, /The night was stopped\. Reason: out of budget/);
   const at = (mark: string) => body.indexOf(mark);
-  const order = ["Проверь первым", "echo d2", "echo d3", "Остальные решения", "echo d1"].map(at);
+  const order = ["Check first", "echo d2", "echo d3", "Other decisions", "echo d1"].map(at);
   assert.deepEqual(order, order.toSorted((a, b) => a - b));
   assert.ok(order[0]! > 0);
-  assert.match(body, /\[без ответа\]/);
+  assert.match(body, /\[no answer\]/);
 });
 
 test("карточки: категория, дата, слова владельца, счётчик; выключенная помечена словом и без кнопки", async (t) => {
@@ -227,12 +227,12 @@ test("карточки: категория, дата, слова владель�
 
   const body = await (await fetch(`${admin}/cards`)).text();
   const [, first = "", second = ""] = body.split("<article ");
-  assert.match(first, /\[включена\]/);
-  assert.match(first, /d-0001, сервис, 26\.12\.2026\. Сработала раз: 2/);
+  assert.match(first, /\[on\]/);
+  assert.match(textOf(first), /d-0001, service, 2026-12-26\. Times used: 2/);
   assert.match(first, /“лишний сервис”/);
   assert.match(first, /action="\/cards\/d-0001\/disable"/);
-  assert.match(second, /\[выключена\]/);
-  assert.match(second, /Сработала раз: 0/);
+  assert.match(second, /\[turned off\]/);
+  assert.match(second, /Times used: 0/);
   assert.doesNotMatch(second, /<button/);
 });
 
@@ -256,7 +256,7 @@ test("карточки: поиск и фильтр — в адресе, новы
   assert.deepEqual(await ids("?show=constructor"), ["d-0002", "d-0003", "d-0001"]);
 
   const none = await (await fetch(`${admin}/cards?q=${encodeURIComponent('"><script>')}`)).text();
-  assert.match(none, /Таких карточек нет\. <a href="\/cards">Показать все/);
+  assert.match(none, /No cards match\. <a href="\/cards">Show all cards/);
   assert.match(none, /value="&quot;&gt;&lt;script&gt;"/);
   assert.doesNotMatch(none, /<script/);
 });
@@ -558,7 +558,7 @@ async function startProcess(t: TestContext, env: Record<string, string>) {
   });
   const urls: Record<string, string> = {};
   for await (const line of createInterface({ input: child.stdout })) {
-    const [, name = "", port] = /^(admin|http): порт (\d+)$/.exec(line) ?? [];
+    const [, name = "", port] = /^(admin|http): port (\d+)$/.exec(line) ?? [];
     if (port) urls[name] = `http://127.0.0.1:${port}`;
     if (urls.admin && urls.http) return { admin: urls.admin, pub: urls.http };
   }
@@ -683,9 +683,9 @@ const startFields = (patch: Record<string, string> = {}) =>
 test("POST /runs: без задачи, с отрицательным лимитом и с чужой страницы ночь не начинается", async (t) => {
   const { admin } = await start(t); // night здесь бросает при любом вызове: дошло бы — был бы 500
   for (const [patch, problem] of [
-    [{ task: "  " }, /Задача пустая/],
-    [{ maxBudgetUsd: "-1" }, /Доллары — число больше нуля/],
-    [{ maxTurns: "" }, /Ходы — целое число больше нуля/],
+    [{ task: "  " }, /The task is empty/],
+    [{ maxBudgetUsd: "-1" }, /Dollars must be a number above zero/],
+    [{ maxTurns: "" }, /Turns must be a whole number above zero/],
   ] as [Record<string, string>, RegExp][]) {
     const res = await post(`${admin}/runs`, "same-origin", startFields(patch));
     assert.equal(res.status, 400, JSON.stringify(patch));
@@ -707,7 +707,7 @@ test("POST /runs: при ошибке ввода форма возвращает
 
 test("GET /runs: задача пустая, правила и лимиты — от последней ночи", async (t) => {
   const { db, admin } = await start(t);
-  assert.match(await (await fetch(`${admin}/`)).text(), /Ночей ещё не было[\s\S]*href="\/runs">Начать ночь/);
+  assert.match(await (await fetch(`${admin}/`)).text(), /No nights yet[\s\S]*href="\/runs">Start a night/);
   const empty = await (await fetch(`${admin}/runs`)).text();
   assert.match(empty, /<form class="form" method="post" action="\/runs">/);
   assert.match(empty, /name="maxTurns" value=""/);
@@ -724,15 +724,15 @@ test("GET /runs: задача пустая, правила и лимиты — �
     ["maxTurns", "40"], ["maxBudgetUsd", "2.5"], ["maxHours", "8"],
   ]) assert.match(body, new RegExp(`name="${name}" value="${value}"`));
   // пока ночь идёт, об этом сказано до нажатия, а все закрытые страницы тёмные и с огоньком
-  assert.match(body, /Ночь уже идёт[\s\S]*href="\/runs\/r1">Открыть отчёт/);
+  assert.match(body, /A night is already running[\s\S]*href="\/runs\/r1">Open its report/);
   for (const path of ["/", "/cards", "/runs"]) {
     const page = await (await fetch(`${admin}${path}`)).text();
     assert.match(page, /data-hour="night"/, path);
-    assert.match(textOf(page), /Claude работает с \d\d:\d\d/, path);
+    assert.match(textOf(page), /Claude working since \d\d:\d\d/, path);
   }
   db.updateRun("r1", { status: "done" });
   db.updateRun("r2", { status: "done" });
-  assert.doesNotMatch(await (await fetch(`${admin}/runs`)).text(), /Ночь уже идёт|data-hour="night"/);
+  assert.doesNotMatch(await (await fetch(`${admin}/runs`)).text(), /A night is already running|data-hour="night"/);
 });
 
 test("POST /runs: запуск доходит до night.start; пока ночь идёт — отказ со ссылкой на неё", async (t) => {
@@ -766,7 +766,7 @@ test("POST /runs: запуск доходит до night.start; пока ноч�
     limits: { maxTurns: 10, maxBudgetUsd: 2.5, maxHours: 1 },
   }]);
   const refusal = await replies.find((r) => r.status === 409)!.text();
-  assert.match(refusal, /Ночь уже идёт[\s\S]*<a href="\/runs\/r1">/);
+  assert.match(refusal, /A night is already running[\s\S]*<a href="\/runs\/r1">/);
   assert.match(refusal, /\n очередь <\/textarea>/);
 
   db.updateRun("r1", { status: "done" });
@@ -994,8 +994,8 @@ test("AC-35: предупреждение до нажатия; причина с
   const { db, decided, redo, read, platform, requests } = await redoStand(t);
   decided("d1", "d1");
   const before = await read("/runs/r1");
-  assert.match(before, /будет построено заново[\s\S]*<button>Переделать<\/button>/);
-  assert.doesNotMatch(before, /replaceFork|Две версии/);
+  assert.match(before, /will be built again[\s\S]*<button>Redo<\/button>/);
+  assert.doesNotMatch(before, /replaceFork|Two versions/);
 
   const res = await redo("d1", { reason: "Redis <можно>" });
   assert.equal(res.status, 303);
@@ -1005,22 +1005,22 @@ test("AC-35: предупреждение до нажатия; причина с
   assert.match(await read("/cards"), /d1[\s\S]*“Redis &lt;можно&gt;”/);
   for (const path of ["/runs/r1", "/runs/n1"]) {
     const body = await read(path);
-    assert.match(body, /href="\/runs\/r1">Исходная версия/, path);
-    assert.match(body, /href="\/runs\/n1">Переделанная версия/, path);
+    assert.match(body, /href="\/runs\/r1">Original version/, path);
+    assert.match(body, /href="\/runs\/n1">Redone version/, path);
     assert.match(body, /-s work --recursive[\s\S]*-s redo-n1 --recursive/, path);
   }
-  assert.match(textOf(await read("/runs/r1")), /Вы переделали: “Redis &lt;можно&gt;”/);
-  assert.match(textOf(await read("/runs/n1")), /Переделать Нельзя: это уже переделка/);
+  assert.match(textOf(await read("/runs/r1")), /You asked for a redo: “Redis &lt;можно&gt;”/);
+  assert.match(textOf(await read("/runs/n1")), /Redo Can’t redo: this is already a redo/);
 
   db.updateRun("n1", { appUrl: "https://redo.example" });
-  assert.match(await read("/runs/r1"), /href="https:\/\/redo\.example">Открыть приложение/);
+  assert.match(await read("/runs/r1"), /href="https:\/\/redo\.example">Open the app/);
 });
 
 test("AC-35: прошлый форк удаляется только после подтверждения", async (t) => {
   const { decided, redo, read, platform } = await redoStand(t);
   decided("d1", "d1");
   await redo("d1", { reason: "Redis можно" });
-  assert.match(await read("/runs/r1"), /name="replaceFork" value="1" required>\s*<span>Удалить прошлый форк \(Sprite redo-n1/);
+  assert.match(await read("/runs/r1"), /name="replaceFork" value="1" required>\s*<span>Delete the previous fork \(Sprite redo-n1/);
 
   const refused = await redo("d1", { reason: "ещё раз" });
   assert.equal(refused.status, 409);
@@ -1029,7 +1029,7 @@ test("AC-35: прошлый форк удаляется только после 
 
   assert.equal((await redo("d1", { reason: "ещё раз", replaceFork: "1" })).status, 303);
   assert.equal(platform[1], "destroy redo-n1");
-  assert.match(await read("/runs/n1"), /Форк удалён/);
+  assert.match(await read("/runs/n1"), /The fork was deleted/);
   assert.doesNotMatch(await read("/runs/r1"), /redo-n1/);
 });
 
@@ -1037,7 +1037,7 @@ test("переделка: без чекпоинта кнопка выключе�
   const { decided, redo, read, platform } = await redoStand(t);
   decided("d1");
   decided("d2", "d2");
-  assert.match(await read("/runs/r1"), /disabled>Переделать<\/button> <small>Нельзя: чекпоинта нет: 503 storage_busy/);
+  assert.match(await read("/runs/r1"), /disabled>Redo<\/button> <small>Can’t redo: there is no checkpoint: 503 storage_busy/);
   assert.equal((await redo("d2", { reason: "да" }, "cross-site")).status, 403);
   assert.equal((await redo("нет", { reason: "да" })).status, 404);
   for (const [id, fields, problem] of [
@@ -1080,7 +1080,7 @@ test("переделка вопроса: вход без вариантов не
     db.setDecisionStatus(id, "decided");
   });
   const body = await read("/runs/r1");
-  assert.equal(body.match(/disabled>Переделать<\/button> <small>Нельзя: вопрос записан без вариантов ответа/g)?.length, inputs.length);
+  assert.equal(body.match(/disabled>Redo<\/button> <small>Can’t redo: the question was saved without answer options/g)?.length, inputs.length);
   for (const i of inputs.keys()) assert.equal((await redo(`q${i}`, { reason: "да", "answer-0": "Redis" })).status, 409);
   assert.deepEqual(platform, []);
 });
@@ -1095,10 +1095,10 @@ test("проскочившее: свой заголовок и список фа
   db.updateRun("r1", { public: true, status: "done" });
 
   const closed = await (await fetch(`${admin}/runs/r1`)).text();
-  assert.match(textOf(closed), /\[проскочило\] Файлы изменены без решения/);
+  assert.match(textOf(closed), /\[slipped through\] Files changed without a decision/);
   assert.match(closed, /<pre>package\.json\nsrc\/a\.ts<\/pre>/);
-  assert.match(closed, /<button>Согласен<\/button>/);
-  assert.doesNotMatch(closed, /drift|Переделать|Нельзя|чекпоинта нет|отложено без паузы/);
+  assert.match(closed, /<button>Agree<\/button>/);
+  assert.doesNotMatch(closed, /drift|Redo|Can’t redo|no checkpoint|without a pause/);
 
   const open = await (await fetch(`${pub}/runs/r1`)).text();
   assert.match(textOf(open), /\[slipped through\] Files changed without a decision/);

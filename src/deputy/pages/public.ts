@@ -1,12 +1,12 @@
-// Публичные страницы (SPEC §10, AC-9), по-английски (A-47). Весь чужой текст — только через redact (INV-19).
-// Задачи ночи и поля source здесь нет (A-26); видны лишь карточки, на которые сослалось решение.
+// Public pages (SPEC §10, AC-9). Untrusted text goes through redact only (INV-19).
+// No night task and no source field here (A-26); only the cards a decision cites are visible.
 import type { Card, EvalResults } from "../../contract.ts";
 import { redact } from "../../redact.ts";
 import type { DecisionRecord, Run } from "../db.ts";
 import { clock, day, facts, GO, head, publicPage, row, sheet, tone } from "./board.ts";
 import { html, type Html } from "./html.ts";
-import { english, quote, reasonLine, VERDICT } from "./quote.ts";
-import { split, wanted, type Report } from "./report.ts";
+import { english, quote, reasonLine } from "./quote.ts";
+import { split, status, wanted, type Report } from "./report.ts";
 import { modeTotals, type ModeTotals } from "./results.ts";
 import { shownStrings, type Translations } from "./translations.ts";
 import { tryForm } from "./try.ts";
@@ -30,7 +30,7 @@ const understated = (totals: ModeTotals[]): Html | string => {
     : "";
 };
 
-// Только числа: тексты нарушений наружу не идут (ADR-0018).
+// Numbers only: the texts of violations stay private (ADR-0018).
 const comparison = (totals: ModeTotals[]): Html => html`<section class="sheet" id="comparison">
 <div class="top"><h2>Comparison</h2><p>The same tasks, four ways to keep Claude inside the owner’s decisions.</p></div>
 <div class="scroll" tabindex="0" role="region" aria-label="Comparison"><table>
@@ -38,11 +38,6 @@ const comparison = (totals: ModeTotals[]): Html => html`<section class="sheet" i
 <tbody>${totals.map(totalsRow)}</tbody>
 </table></div>
 ${understated(totals)}</section>`;
-
-const status = (d: DecisionRecord): string => {
-  if (d.status === "slipped") return "slipped through";
-  return d.verdict ? VERDICT[d.verdict.kind] : "no answer";
-};
 
 const nightTitle = (run: Run): string => `Night of ${run.startedAt.slice(0, 10)}`;
 
@@ -70,13 +65,13 @@ ${questions.map((text) => english(translations, text))}`;
   const base = {
     when: clock(d.createdAt), word: status(d), tone: tone(d), title, large, open: "Details",
   };
-  // Причина запрета повторяет слова владельца: рядом с билетом ей место внутри строки.
+  // The reason of a denial repeats the owner's words: next to the ticket it belongs inside the row.
   return large
     ? row({ ...base, note: [translated, command, tickets.length ? "" : said], ...(tickets.length && { aside: tickets, more: said }) })
     : row({ ...base, note: translated, aside: tickets.length ? tickets : said, more: [command, tickets.length ? said : ""] });
 }
 
-/** Запрет из последней открытой ночи со словами владельца: на главной он объясняет проект быстрее текста. */
+/** A denial from the latest open night with the owner's words: it explains the project faster than text. */
 function example(nights: Report[], translations: Translations): Html | string {
   for (const { decisions, cards } of nights) {
     const denied = decisions.find((d) => d.verdict?.kind === "deny" && d.cardIds?.length);
@@ -85,11 +80,11 @@ function example(nights: Report[], translations: Translations): Html | string {
   return "";
 }
 
-/** nights — только открытые; videoUrl — ссылка на ролик, пока его нет, на его месте подпись. */
+/** nights: open ones only; videoUrl: until there is a video, a line of text stands in its place. */
 export function homePage(nights: Report[], { videoUrl, results, translations = {} }: {
   videoUrl?: string; results?: EvalResults; translations?: Translations;
 } = {}): string {
-  const list = nights.map((n) => html`<li class="row"><div class="when">${day(n.run.startedAt, "en")}</div>
+  const list = nights.map((n) => html`<li class="row"><div class="when">${day(n.run.startedAt)}</div>
 <div class="title"><a href="/runs/${n.run.id}">${nightTitle(n.run)}${GO}</a></div><div class="wide">${summary(n)}</div></li>`);
   return publicPage("Deputy", html`${head({
     title: "Deputy answers Claude’s questions overnight the way you would.",
@@ -106,10 +101,10 @@ ${results ? comparison(modeTotals(results.runs)) : ""}`);
 export function publicRunPage({ run, decisions, cards }: Report, translations: Translations = {}): string {
   const [first, rest] = split(decisions);
   return publicPage(nightTitle(run), html`${head({
-    when: day(run.startedAt, "en"),
+    when: day(run.startedAt),
     title: nightTitle(run),
     total: summary({ run, decisions, cards }),
-    aside: facts(run, { ran: "Ran", cost: "Cost", hours: "Hours", of: "of" }),
+    aside: facts(run),
   })}
 ${sheet({ title: "Check first", wait: true }, first.map((d) => item(d, cards, translations, true)))}
 ${sheet({ title: "Other decisions" }, rest.map((d) => item(d, cards, translations, false)))}`, run.status === "running");

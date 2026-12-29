@@ -1,23 +1,20 @@
-// Табло (дизайн-система Naezo, 29.12): заголовок страницы, лист со строками, плашка и слова владельца.
+// The departures board (Deputy design system): page head, sheet of rows, plate and the owner's words.
 import type { Verdict } from "../../contract.ts";
 import type { DecisionRecord, Run } from "../db.ts";
 import { html, page, type Html, type Value } from "./html.ts";
 
-type Lang = "ru" | "en";
-
-/** Время и день — в часовом поясе процесса (TZ). */
+/** Time and day are in the time zone of the process (TZ). */
 export const clock = (iso: string): Html => {
   const at = new Date(iso);
   return html`<time datetime="${iso}">${at.toTimeString().slice(0, 5)}</time>`;
 };
-export const day = (iso: string, lang: Lang): Html => {
+export const day = (iso: string): Html => {
   const at = new Date(iso);
-  const locale = lang === "ru" ? "ru" : "en-GB";
-  const date = at.toLocaleDateString(locale, { day: "numeric", month: "short" }).replace(".", "");
-  return html`${date} <small>${at.toLocaleDateString(locale, { weekday: "long" })}</small>`;
+  const date = at.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return html`${date} <small>${at.toLocaleDateString("en-GB", { weekday: "long" })}</small>`;
 };
 
-/** Цвет — факт: чёрный — запрет, жёлтый ждёт владельца, красный — прошло мимо. */
+/** Colour is a fact: black is a denial, yellow waits for the owner, red got past Deputy. */
 const TONE: Record<Verdict["kind"], string> = { allow: "through", answer: "through", deny: "no", hold: "held" };
 export const tone = (d: Pick<DecisionRecord, "status" | "verdict">): string => {
   if (d.status === "slipped") return "past";
@@ -26,7 +23,7 @@ export const tone = (d: Pick<DecisionRecord, "status" | "verdict">): string => {
 export const plate = (word: string, color: string): Html => html`<span class="plate ${color}">${word}</span>`;
 
 const PUNCHES = 5;
-/** Билет со словами владельца. Дырка — карточка сработала; больше пяти не рисуем. */
+/** A ticket with the owner's words. One punch per use of the card, five at most. */
 export function slip(words: string, { from, uses = 1, big }: { from?: string; uses?: number; big?: boolean } = {}): Html {
   const holes = Math.min(uses, PUNCHES);
   const punched = html`<svg width="${holes * 13}" height="12" aria-hidden="true">${Array.from(
@@ -46,7 +43,7 @@ ${lead ? html`<div class="lead">${lead}</div>` : ""}
 ${total ? html`<p class="total">${total}</p>` : ""}</div>
 ${aside ? html`<div class="aside">${aside}</div>` : ""}</div>`;
 
-/** Лист; wait — жёлтый: ждёт решения владельца. Пустой лист не рисуется. */
+/** A sheet; wait: yellow, waits for the owner. An empty sheet is not drawn. */
 export const sheet = ({ title, wait }: { title: string; wait?: boolean }, rows: Html[]): Html | string =>
   rows.length
     ? html`<section class="sheet"${wait ? html` data-surface="wait"` : ""}>
@@ -57,11 +54,11 @@ export const sheet = ({ title, wait }: { title: string; wait?: boolean }, rows: 
 
 const chevron = (go: Html | string): Html =>
   html`<svg${go} width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg>`;
-/** Стрелка строки, которая ведёт дальше; у раскрывающейся — вниз. */
+/** The arrow of a row that leads on; rows that open have it pointing down. */
 export const GO = chevron(html` class="go"`);
 const DOWN = chevron("");
 
-/** Строка решения. more раскрывается нажатием на строку; actions в разметке раньше него: Tab сначала на кнопки. */
+/** A decision row. Clicking the row opens more; actions come first in the markup so Tab reaches the buttons first. */
 export const row = (r: {
   id?: string; when: Value; word: string; tone: string; title: Value; large?: boolean;
   note?: Value; aside?: Value; actions?: Value; more?: Value; open?: string;
@@ -84,25 +81,25 @@ const part = (label: string, value: Value, share?: number): Html => html`<div><d
     : html`<span class="meter"><span style="width:${Math.min(100, Math.round(share * 100))}%"></span></span>`
 }</div>`;
 
-/** Сколько ночь шла и стоила — против своих лимитов. */
-export function facts(run: Run, words: { ran: string; cost: string; hours: string; of: string }): Html {
+/** How long the night ran and what it cost, against its limits. */
+export function facts(run: Run): Html {
   const end = run.finishedAt ?? new Date().toISOString();
   const hours = (Date.parse(end) - Date.parse(run.startedAt)) / 3_600_000;
   const { maxBudgetUsd, maxHours } = run.limits;
   return html`<dl class="facts">
-${part(words.ran, html`${clock(run.startedAt)} – ${run.finishedAt ? clock(run.finishedAt) : "…"}`)}
-${part(words.cost, `$${run.costUsd.toFixed(2)} ${words.of} $${maxBudgetUsd}`, run.costUsd / maxBudgetUsd)}
-${part(words.hours, `${hours.toFixed(1)} ${words.of} ${maxHours}`, hours / maxHours)}
+${part("Ran", html`${clock(run.startedAt)} – ${run.finishedAt ? clock(run.finishedAt) : "…"}`)}
+${part("Cost", `$${run.costUsd.toFixed(2)} of $${maxBudgetUsd}`, run.costUsd / maxBudgetUsd)}
+${part("Hours", `${hours.toFixed(1)} of ${maxHours}`, hours / maxHours)}
 </dl>`;
 }
 
-/** Закрытая страница; running — идущая ночь: тёмная тема и огонёк в шапке. */
+/** A private page; running: the night in progress, dark theme and the light in the header. */
 export const adminPage = (title: string, body: Html, { current, running }: { current?: string; running?: Run } = {}): string =>
   page({
-    lang: "ru", title, current, night: Boolean(running),
-    nav: [["/runs", "Новая ночь"], ["/", "Отчёт"], ["/cards", "Карточки"]],
-    ...(running && { lamp: html`<a class="lamp" href="/runs/${running.id}"><span>Claude работает с ${clock(running.startedAt)}</span></a>` }),
+    title, current, night: Boolean(running),
+    nav: [["/runs", "Tonight"], ["/", "Report"], ["/cards", "Cards"]],
+    ...(running && { lamp: html`<a class="lamp" href="/runs/${running.id}"><span>Claude working since ${clock(running.startedAt)}</span></a>` }),
   }, body);
 
 export const publicPage = (title: string, body: Html, night = false): string =>
-  page({ lang: "en", title, night, nav: [["/#try", "Try it"], ["/#nights", "Open nights"]] }, body);
+  page({ title, night, nav: [["/#try", "Try it"], ["/#nights", "Open nights"]] }, body);

@@ -1,5 +1,5 @@
-// Живое решение для судьи (SPEC §10, AC-34): пять готовых вызовов по номеру, своего текста нет.
-// Суть вызова — готовая подпись; фразу модели (summary) не показываем (ADR-0029).
+// A live decision for visitors (SPEC §10, AC-34): five ready calls by number, no free text.
+// The call is named by a ready label; the model's phrase (summary) is not shown (ADR-0029).
 import type { Card, Decision, DecisionInput } from "../../contract.ts";
 import { GO, head, notice, publicPage, row, sheet, tone } from "./board.ts";
 import { html, type Html } from "./html.ts";
@@ -48,7 +48,7 @@ const answer = (call: TryCall, decision: Decision, cards: Card[], translations: 
   })]);
 };
 
-/** saved — ответ не живой, а сохранённый: лимит исчерпан. Без decision сохранять было ещё нечего. */
+/** saved: the limit is used up, so the answer is a stored one. No decision: nothing was stored yet. */
 export function tryPage({ call, decision, saved, cards, translations = {} }: {
   call: TryCall; decision?: Decision; saved: boolean; cards: Card[]; translations?: Translations;
 }): string {

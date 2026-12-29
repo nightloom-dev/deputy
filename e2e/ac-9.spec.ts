@@ -10,7 +10,7 @@ const publicUrl = (baseURL: string | undefined, path: string) => {
 
 test('AC-9: опубликованная ночь открывается в режиме инкогнито', async ({ page, browser, baseURL }) => {
   await page.goto('/runs/run-night-1');
-  const publish = page.getByRole('button', { name: 'Показать на публичной странице' });
+  const publish = page.getByRole('button', { name: 'Show on the public page' });
   // Повтор в CI идёт на том же сервере: ночь уже открыта, кнопки нет.
   if (await publish.isVisible()) await publish.click();
   await expect(publish).toHaveCount(0);
@@ -26,12 +26,12 @@ test('AC-9: опубликованная ночь открывается в ре
   // Из карточек видны только те, на которые сослалось решение: дата и фраза (A-26).
   const denied = guest.getByRole('article').filter({ hasText: '[denied]' });
   await expect(denied.getByRole('blockquote')).toHaveText([
-    'd-0001, 2026-12-20: “не тащи Redis ради одной очереди, хватит Postgres”',
-    'd-0002, 2026-12-20: “старое не удаляй, пока новое не проверено на людях”',
+    'd-0001, 2026-12-20: “no Redis for a single queue, Postgres is enough”',
+    'd-0002, 2026-12-20: “keep the old code until the new one has been tried on real people”',
   ]);
   const html = await guest.content();
   expect(html).not.toContain('session:demo'); // source карточки
-  expect(html).not.toContain('Сделай отправку писем через очередь'); // задача ночи
+  expect(html).not.toContain('Send emails through a queue'); // задача ночи
   await expect(guest.getByRole('button')).toHaveCount(0);
   await incognito.close();
 });

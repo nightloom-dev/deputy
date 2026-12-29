@@ -1,40 +1,40 @@
-// Карточки на admin (SPEC §10, §14): что помнит заместитель, сколько раз это сработало, «Выключить».
+// Cards on admin (SPEC §10, §14): what Deputy remembers, how often each card was used, "Turn off".
 import type { Card, Category } from "../../contract.ts";
 import type { DecisionRecord, Run } from "../db.ts";
-import { adminPage, head, plate, slip } from "./board.ts";
-import { html, ruDate, type Html } from "./html.ts";
+import { adminPage, day, head, plate, slip } from "./board.ts";
+import { html, type Html } from "./html.ts";
 
 const CATEGORY: Record<Category, string> = {
-  dependency: "зависимость", service: "сервис", schema: "схема данных", public_api: "публичный API",
-  delete: "удаление", irreversible: "необратимое", question: "вопрос", other: "другое",
+  dependency: "dependency", service: "service", schema: "data schema", public_api: "public API",
+  delete: "deletion", irreversible: "irreversible", question: "question", other: "other",
 };
 
-// chosen null — известно только, что владелец отверг.
+// chosen null: all we know is that the owner said no.
 const KINDS: Record<string, { label: string; has: (card: Card) => boolean }> = {
-  all: { label: "Все", has: () => true },
-  no: { label: "Отказы", has: (c) => c.active && c.chosen === null },
-  yes: { label: "Выбор", has: (c) => c.active && c.chosen !== null },
-  off: { label: "Выключенные", has: (c) => !c.active },
+  all: { label: "All", has: () => true },
+  no: { label: "You said no", has: (c) => c.active && c.chosen === null },
+  yes: { label: "You chose", has: (c) => c.active && c.chosen !== null },
+  off: { label: "Turned off", has: (c) => !c.active },
 };
 
 const kind = (card: Card): Html => {
-  if (!card.active) return plate("выключена", "through");
-  return card.chosen === null ? plate("вы отказались", "no") : plate("вы выбрали", "through");
+  if (!card.active) return plate("turned off", "through");
+  return card.chosen === null ? plate("you said no", "no") : plate("you chose", "through");
 };
 
 const item = (card: Card, used: number): Html => html`<article class="row card">
-<div class="when">${ruDate(card.date).slice(0, 5)}</div>
+<div class="when">${day(card.date)}</div>
 <div class="title">${slip(card.why, { uses: used })}</div>
 <div class="how">${kind(card)}</div>
-<div class="aside"><div><h2><span class="away">[${card.active ? "включена" : "выключена"}] </span>${card.question}</h2>
-<p>${card.id}, ${CATEGORY[card.category]}, ${ruDate(card.date)}. Сработала раз: ${used}</p></div>
+<div class="aside"><div><h2><span class="away">[${card.active ? "on" : "turned off"}] </span>${card.question}</h2>
+<p>${card.id}, ${CATEGORY[card.category]}, <time>${card.date.slice(0, 10)}</time>. Times used: ${used}</p></div>
 ${card.active ? html`<form method="post" action="/cards/${card.id}/disable">
-<button class="plain">Выключить</button></form>` : ""}</div>
+<button class="plain">Turn off</button></form>` : ""}</div>
 </article>`;
 
 export type CardQuery = { q?: string; show?: string };
 
-/** Карточка сработала столько раз, на сколько решений она сослалась. */
+/** A card was used as many times as there are decisions that cite it. */
 export function cardsPage(cards: Card[], decisions: DecisionRecord[], { q = "", show = "all" }: CardQuery = {}, running?: Run): string {
   const words = q.trim().toLowerCase();
   const found = cards
@@ -47,14 +47,14 @@ export function cardsPage(cards: Card[], decisions: DecisionRecord[], { q = "", 
     key === current ? html` aria-current="true"` : ""}>${label} <span>${found.filter(has).length}</span></a>`);
   const list = shown.length
     ? shown.map((c) => item(c, decisions.filter((d) => d.cardIds?.includes(c.id)).length))
-    : html`<p class="empty">Таких карточек нет. <a href="/cards">Показать все</a></p>`;
-  return adminPage("Карточки", html`${head({
-    title: "Ваши карточки",
-    lead: "То, что вы уже решали, вашими словами. Без такой карточки заместитель ничего не запрещает.",
+    : html`<p class="empty">No cards match. <a href="/cards">Show all cards</a></p>`;
+  return adminPage("Cards", html`${head({
+    title: "Your cards",
+    lead: "Everything you have already decided, in your own words. Without a card like this Deputy denies nothing.",
   })}
 ${cards.length ? html`<section class="sheet"><div class="top">
-<form class="search" action="/cards" role="search"><input type="search" name="q" value="${q.trim()}" aria-label="Искать по карточкам" placeholder="Искать по карточкам">
-<input type="hidden" name="show" value="${current}"><button class="quiet">Найти</button></form>
-<div class="options" role="group" aria-label="Какие карточки">${filters}</div></div>
-<div class="rows">${list}</div></section>` : html`<p class="empty">Карточек ещё нет.</p>`}`, { current: "/cards", running });
+<form class="search" action="/cards" role="search"><input type="search" name="q" value="${q.trim()}" aria-label="Search your cards" placeholder="Search your cards">
+<input type="hidden" name="show" value="${current}"><button class="quiet">Search</button></form>
+<div class="options" role="group" aria-label="Which cards">${filters}</div></div>
+<div class="rows">${list}</div></section>` : html`<p class="empty">No cards yet.</p>`}`, { current: "/cards", running });
 }
