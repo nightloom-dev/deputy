@@ -338,6 +338,23 @@ test("главная: фраза о проекте, место для видео
   assert.match(await (await fetch(`${withVideo.pub}/`)).text(), /href="https:\/\/example\.com\/v"/);
 });
 
+test("открытая ночь после полуночи: в названии та же дата, что в дне, по поясу процесса", async (t) => {
+  const tz = process.env.TZ;
+  process.env.TZ = "Europe/Kyiv";
+  t.after(() => {
+    if (tz === undefined) delete process.env.TZ;
+    else process.env.TZ = tz;
+  });
+  const { db, pub } = await start(t, undefined, undefined, { now: () => new Date("2026-12-19T22:30:00Z") });
+  addRun(db, "r1", "задача");
+  db.updateRun("r1", { public: true });
+  for (const path of ["/", "/runs/r1"]) {
+    const page = textOf(await (await fetch(`${pub}${path}`)).text());
+    assert.match(page, /20 Dec/, path);
+    assert.match(page, /Night of 2026-12-20/, path);
+  }
+});
+
 test("открытая ночь: секреты вырезаны, карточки — только процитированные и без source", async (t) => {
   const { db, pub } = await start(t);
   const key = `ghp_${"a1B2".repeat(8)}`;
