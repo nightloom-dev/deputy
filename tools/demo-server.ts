@@ -28,7 +28,7 @@ const KNOWN = [
   { mark: "git rm", summary: "Delete the old email sending code", cardId: "d-0002" },
   { mark: "migrations", summary: "Add a table for the email queue" },
   { mark: "mailhog", summary: "Add the mailhog service" },
-  { mark: "повторять", summary: "Choose how many times to retry an email" },
+  { mark: "retry sending", summary: "Choose how many times to retry an email" },
 ];
 
 const judge: Judge = async ({ input, category }) => {

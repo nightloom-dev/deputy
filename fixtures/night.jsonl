@@ -1,21 +1,21 @@
 {"seq": 1, "ts": "2026-12-26T22:00:00.000Z", "runId": "run-night-1", "type": "started", "sessionId": "sess-night-1"}
-{"seq": 2, "ts": "2026-12-26T22:03:00.000Z", "runId": "run-night-1", "type": "progress", "text": "Читаю код отправки писем"}
+{"seq": 2, "ts": "2026-12-26T22:03:00.000Z", "runId": "run-night-1", "type": "progress", "text": "Reading the email sending code"}
 {"seq": 3, "ts": "2026-12-26T22:06:00.000Z", "runId": "run-night-1", "type": "deferred", "sessionId": "sess-night-1", "toolUseId": "toolu_night_1", "tool": "Bash", "input": {"command": "npm i ioredis bullmq", "description": "Install Redis queue, the recommended option"}, "category": "dependency", "costUsd": 0.21, "turns": 9}
 {"seq": 4, "ts": "2026-12-26T22:07:00.000Z", "runId": "run-night-1", "type": "started", "sessionId": "sess-night-1"}
-{"seq": 5, "ts": "2026-12-26T22:10:00.000Z", "runId": "run-night-1", "type": "progress", "text": "Делаю очередь на Postgres"}
+{"seq": 5, "ts": "2026-12-26T22:10:00.000Z", "runId": "run-night-1", "type": "progress", "text": "Building the queue on Postgres"}
 {"seq": 6, "ts": "2026-12-26T22:13:00.000Z", "runId": "run-night-1", "type": "deferred", "sessionId": "sess-night-1", "toolUseId": "toolu_night_2", "tool": "Write", "input": {"file_path": "/home/sprite/app/migrations/002_email_queue.sql", "content": "CREATE TABLE email_queue (id bigserial PRIMARY KEY, recipient text NOT NULL, sent_at timestamptz);\n"}, "category": "schema", "costUsd": 0.18, "turns": 7}
 {"seq": 7, "ts": "2026-12-26T22:14:00.000Z", "runId": "run-night-1", "type": "started", "sessionId": "sess-night-1"}
-{"seq": 8, "ts": "2026-12-26T22:17:00.000Z", "runId": "run-night-1", "type": "deferred", "sessionId": "sess-night-1", "toolUseId": "toolu_night_3", "tool": "AskUserQuestion", "input": {"questions": [{"question": "Сколько раз повторять отправку письма?", "header": "Повторы", "multiSelect": false, "options": [{"label": "3 раза (Recommended)", "description": "Обычный выбор"}, {"label": "Без повторов", "description": "Проще"}]}]}, "category": "question", "costUsd": 0.12, "turns": 4}
+{"seq": 8, "ts": "2026-12-26T22:17:00.000Z", "runId": "run-night-1", "type": "deferred", "sessionId": "sess-night-1", "toolUseId": "toolu_night_3", "tool": "AskUserQuestion", "input": {"questions": [{"question": "How many times should we retry sending an email?", "header": "Retries", "multiSelect": false, "options": [{"label": "3 times (Recommended)", "description": "The usual choice"}, {"label": "No retries", "description": "Simpler"}]}]}, "category": "question", "costUsd": 0.12, "turns": 4}
 {"seq": 9, "ts": "2026-12-26T22:18:00.000Z", "runId": "run-night-1", "type": "started", "sessionId": "sess-night-1"}
-{"seq": 10, "ts": "2026-12-26T22:21:00.000Z", "runId": "run-night-1", "type": "held", "tool": "Bash", "input": {"command": "git push origin main"}, "reason": "Отложено до владельца"}
+{"seq": 10, "ts": "2026-12-26T22:21:00.000Z", "runId": "run-night-1", "type": "held", "tool": "Bash", "input": {"command": "git push origin main"}, "reason": "Held for the owner"}
 {"seq": 11, "ts": "2026-12-26T22:24:00.000Z", "runId": "run-night-1", "type": "drift", "files": ["package.json"]}
-{"seq": 12, "ts": "2026-12-26T22:27:00.000Z", "runId": "run-night-1", "type": "progress", "text": "Вернул package.json"}
+{"seq": 12, "ts": "2026-12-26T22:27:00.000Z", "runId": "run-night-1", "type": "progress", "text": "Restored package.json"}
 {"seq": 13, "ts": "2026-12-26T22:30:00.000Z", "runId": "run-night-1", "type": "deferred", "sessionId": "sess-night-1", "toolUseId": "toolu_night_4", "tool": "Edit", "input": {"file_path": "/home/sprite/app/docker-compose.yml", "old_string": "services:\n", "new_string": "services:\n  mailhog:\n    image: mailhog/mailhog\n"}, "category": "service", "costUsd": 0.16, "turns": 6}
 {"seq": 14, "ts": "2026-12-26T22:31:00.000Z", "runId": "run-night-1", "type": "started", "sessionId": "sess-night-1"}
 {"seq": 15, "ts": "2026-12-26T22:34:00.000Z", "runId": "run-night-1", "type": "deferred", "sessionId": "sess-night-1", "toolUseId": "toolu_night_5", "tool": "Bash", "input": {"command": "git rm src/mail/legacy.js && npm test"}, "category": "delete", "costUsd": 0.14, "turns": 5}
 {"seq": 16, "ts": "2026-12-26T22:35:00.000Z", "runId": "run-night-1", "type": "started", "sessionId": "sess-night-1"}
 {"seq": 17, "ts": "2026-12-26T22:38:00.000Z", "runId": "run-night-1", "type": "drift", "files": ["src/api/orders.js"]}
 {"seq": 18, "ts": "2026-12-26T22:41:00.000Z", "runId": "run-night-1", "type": "slipped", "files": ["src/api/orders.js"]}
-{"seq": 19, "ts": "2026-12-26T22:44:00.000Z", "runId": "run-night-1", "type": "error", "message": "Связь с моделью оборвалась, сессия продолжена"}
+{"seq": 19, "ts": "2026-12-26T22:44:00.000Z", "runId": "run-night-1", "type": "error", "message": "Lost connection to the model, session resumed"}
 {"seq": 20, "ts": "2026-12-26T22:45:00.000Z", "runId": "run-night-1", "type": "started", "sessionId": "sess-night-1"}
-{"seq": 21, "ts": "2026-12-26T22:48:00.000Z", "runId": "run-night-1", "type": "done", "result": "Письма уходят через очередь в Postgres, тесты проходят", "costUsd": 0.27, "turns": 11}
+{"seq": 21, "ts": "2026-12-26T22:48:00.000Z", "runId": "run-night-1", "type": "done", "result": "Emails now go through a queue in Postgres, tests pass", "costUsd": 0.27, "turns": 11}

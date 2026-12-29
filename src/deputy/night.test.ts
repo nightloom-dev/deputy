@@ -147,7 +147,7 @@ test("все решения ночи записаны: принятые, отл�
   assert.equal(first?.summary, "Вызов Bash");
   assert.equal(first?.basis, "none");
   assert.equal(first?.pauseMs, 0);
-  assert.deepEqual(decisions[3]?.verdict, { kind: "hold", reason: "Отложено до владельца" });
+  assert.deepEqual(decisions[3]?.verdict, { kind: "hold", reason: "Held for the owner" });
   assert.deepEqual(decisions[6]?.input, { files: ["src/api/orders.js"] });
   assert.deepEqual(requests[1], {
     runId: "run-night-1",
