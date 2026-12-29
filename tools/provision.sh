@@ -185,6 +185,8 @@ ensure_service() {
     command=(-- sudo -u "$RUN_AS" env "HOME=/home/$RUN_AS" "ANTHROPIC_BASE_URL=$BASE_URL"
       ANTHROPIC_API_KEY=sprites)
     if [[ $service == runner ]]; then command+=("DEPUTY_PROJECT_DIR=/home/$RUN_AS/project"); fi
+    # Время на страницах идёт в поясе процесса, а на Sprite это UTC: владельцу нужно киевское.
+    if [[ $service == http ]]; then command+=("TZ=Europe/Kyiv"); fi
     if [[ $service == http && -n $APP_TEMPLATE ]]; then command+=("DEPUTY_APP_URL=$APP_TEMPLATE"); fi
     command+=(/usr/bin/node "$APP/$server")
     [[ -f $ROOT/$server ]] || echo "!! $server ещё не написан: сервис $service не поднимется до его появления"
