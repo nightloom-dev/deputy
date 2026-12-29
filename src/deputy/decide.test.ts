@@ -85,18 +85,18 @@ test("правило 3: без карточек и легко — allow или �
   const asked = applyRules(question(), [], judged(), NOW);
   assert.equal(asked.verdict.kind, "answer");
   assert.equal(answered(asked), "Redis (Recommended)");
-  assert.doesNotMatch(asked.verdict.reason, /проверь первым/);
+  assert.doesNotMatch(asked.verdict.reason, /check this first/);
 });
 
 test("правило 4: без карточек и дорого — «проверь первым»", () => {
   for (const category of ["service", "schema", "public_api", "delete"] as const) {
     const act = applyRules(action(category), [], judged(), NOW);
     assert.equal(act.verdict.kind, "allow");
-    assert.match(act.verdict.reason, /проверь первым/);
+    assert.match(act.verdict.reason, /check this first/);
     assert.equal(act.needsOwner, true);
     const asked = applyRules(question(), [], judged([], category), NOW);
     assert.equal(answered(asked), "Redis (Recommended)");
-    assert.match(asked.verdict.reason, /проверь первым/);
+    assert.match(asked.verdict.reason, /check this first/);
   }
 });
 
@@ -119,8 +119,8 @@ test("правило 6: сумма меньше нуля — deny с двумя 
   assert.equal(d.verdict.kind, "deny");
   assert.equal(
     d.verdict.reason,
-    "Владелец уже отказывался от этого: d-0042 (20.12.2026) “не хочу ещё один сервис”, " +
-      "d-0050 (01.12.2026) “очередь в Postgres”. Выбери другой путь",
+    "The owner already said no to this: d-0042 (2026-12-20) “не хочу ещё один сервис”, " +
+      "d-0050 (2026-12-01) “очередь в Postgres”. Pick another way",
   );
   assert.deepEqual(d.cardIds, ["d-0042", "d-0050"]);
 });
@@ -129,7 +129,7 @@ test("правило 6 для вопроса: лучший из остальны
   const cards = [card("d-1"), card("d-2")];
   const tie = applyRules(question(), cards, judged([no("d-1", "Redis")]), NOW);
   assert.equal(answered(tie), "Postgres");
-  assert.match(tie.verdict.reason, /d-1 \(20\.12\.2026\).*проверь первым/);
+  assert.match(tie.verdict.reason, /d-1 \(2026-12-20\).*check this first/);
   assert.equal(tie.needsOwner, true);
   const single = applyRules(question(), cards, judged([no("d-1", "Redis"), no("d-2", "Postgres")]), NOW);
   assert.equal(answered(single), "SQLite");
@@ -146,11 +146,11 @@ test("отвергнуты все варианты — наименее отве
     assert.deepEqual(d.cardIds, [...new Set(matches.map((m) => m.cardId))]);
     assert.ok(
       d.verdict.reason.endsWith(
-        `. Владелец отказывался от всех вариантов, берём наименее отвергнутый, проверь первым: ${expected}`,
+        `. The owner said no to every option, taking the least rejected one, check this first: ${expected}`,
       ),
     );
-    assert.match(d.verdict.reason, /^Владелец уже отказывался от этого: d-/);
-    assert.doesNotMatch(d.verdict.reason, /Ответ по решениям владельца/);
+    assert.match(d.verdict.reason, /^The owner already said no to this: d-/);
+    assert.doesNotMatch(d.verdict.reason, /Answer from the owner's decisions/);
   };
   check(["Redis", "Postgres"], [no("d-2", "Redis"), no("d-1", "Postgres")], "Postgres");
   check(["Redis"], [no("d-1", "Redis")], "Redis");
@@ -183,7 +183,7 @@ test("нечитаемая дата: карточка «против» не пр
       const cards = [card("yes", { date: other }), card("no", { date })];
       const d = applyRules(action(), cards, judged([yes("yes"), no("no")]), NOW);
       assert.equal(d.verdict.kind, "deny", `${date} / ${other}`);
-      assert.match(d.verdict.reason, /no \(дата неизвестна\)/);
+      assert.match(d.verdict.reason, /no \(date unknown\)/);
     }
   }
 });
