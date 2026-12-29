@@ -1,7 +1,7 @@
 # Видео: 20 секунд и минута
 
-Для H-16. Титры и голос — на английском (A-47; если ответ на Q-11 другой, меняем только их). Страницы отчёта на русском,
-их смысл передают титры. Текст в `[скобках]` подставить со стенда.
+Для H-16. Титры, голос и страницы — на английском (ADR-0030). Русскими остаются только слова владельца. Текст в
+`[скобках]` подставить со стенда.
 
 ## До съёмки
 
@@ -32,9 +32,9 @@
 
 | Секунды | В кадре | Голос или титр |
 | --- | --- | --- |
-| 20–28 | Отчёт на телефоне: итог, «Проверь первым» | `In the morning I get one page: every decision, and why.` |
+| 20–28 | Отчёт на телефоне: итог, «Check first» | `In the morning I get one page: every decision, and why.` |
 | 28–33 | Отложенный `git push` вверху отчёта | `Anything it can't undo waits for me.` |
-| 33–41 | Решение о схеме, «Переделать», вводим причину | `I disagree with this one. I say why and press Redo.` |
+| 33–41 | Решение о схеме, «Redo», вводим причину | `I disagree with this one. I say why and press Redo.` |
 | 41–44 | Заставка | `This fork was prepared in advance.` |
 | 44–54 | Две версии рядом: страница заказов, затем схема и строки таблицы в каждой | `Same night, forked at that decision. Two running apps, two databases.` |
 | 54–60 | Публичная страница, адрес | `Memory tells Claude what I like. My deputy stops it from doing anything else.` |
