@@ -140,6 +140,31 @@ test("заданный CLAUDE_PROVIDER попадает в адрес шлюза
   }
 });
 
+test("DEPUTY_VIDEO_URL получает только http на deputy, без неё ссылка убирается", async () => {
+  const run = await stand();
+  const url = "https://video.example/watch?v=1&t=2";
+  const set = (await run({ DEPUTY_VIDEO_URL: url })).state.changes.filter((line) => line.includes("services register"));
+  const withVideo = set.filter((line) => line.includes("DEPUTY_VIDEO_URL"));
+  assert.equal(withVideo.length, 1);
+  assert.match(withVideo[0]!, /register -o test-org deputy http /);
+  assert.ok(withVideo[0]!.includes(` DEPUTY_VIDEO_URL=${url} `), withVideo[0]);
+
+  const unset = (await run()).state.changes.filter((line) => line.includes("services register"));
+  assert.equal(unset.length, 1);
+  assert.match(unset[0]!, /register -o test-org deputy http /);
+  assert.doesNotMatch(unset[0]!, /DEPUTY_VIDEO_URL/);
+});
+
+test("DEPUTY_VIDEO_URL не https:// или с пробелом отвергается до первого вызова fly", async () => {
+  const run = await stand();
+  for (const url of ["http://video.example/1", "video.example", "https://", "https://video.example/a b"]) {
+    const result = await run({ DEPUTY_VIDEO_URL: url });
+    assert.notEqual(result.code, 0, url);
+    assert.match(result.output, /DEPUTY_VIDEO_URL — адрес https:\/\/ без пробелов/);
+    assert.deepEqual(result.state.changes, []);
+  }
+});
+
 test("окружение ставится на оба Sprite, sudo у пользователя — только на work", async () => {
   const run = await stand();
   const { changes } = (await run()).state;

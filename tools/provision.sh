@@ -4,6 +4,8 @@
 #   FLY_ORG=<организация> CLAUDE_CONNECTION_ID=<id коннектора> tools/provision.sh
 #
 # Необязательные: SPEND_LIMIT_USD (на каждый Sprite в месяц, по умолчанию 5), CLAUDE_PROVIDER (anthropic).
+# DEPUTY_VIDEO_URL — адрес https:// видео для публичной главной, уходит сервису http на deputy. Задавайте при каждом
+# запуске: запуск без неё регистрирует сервис заново, и ссылка со страницы пропадает.
 # Нужны на машине: flyctl от 0.5.34 (после `fly auth login`, админ организации), node, tar.
 # Ключей скрипт не читает и не печатает: на Sprites уходит только адрес шлюза и заглушка (ADR-0011).
 # Команды fly — из docs.fly.io/flyctl/cmd, поля ответов — из Sprites API 2026-12-01.
@@ -16,6 +18,9 @@ CLAUDE_PROVIDER=${CLAUDE_PROVIDER:-anthropic}
 [[ $CLAUDE_CONNECTION_ID =~ ^[A-Za-z0-9_-]+$ && $CLAUDE_CONNECTION_ID != sk-* ]] ||
   { echo "CLAUDE_CONNECTION_ID — это id коннектора, а не ключ и не адрес" >&2; exit 1; }
 [[ $SPEND_LIMIT_USD =~ ^[1-9][0-9]*$ ]] || { echo "SPEND_LIMIT_USD — целое число долларов" >&2; exit 1; }
+DEPUTY_VIDEO_URL=${DEPUTY_VIDEO_URL:-}
+[[ -z $DEPUTY_VIDEO_URL || $DEPUTY_VIDEO_URL =~ ^https://[^[:space:]]+$ ]] ||
+  { echo "DEPUTY_VIDEO_URL — адрес https:// без пробелов" >&2; exit 1; }
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BASE_URL="http://sprite.internal/v1/gateway/$CLAUDE_PROVIDER/$CLAUDE_CONNECTION_ID"
@@ -188,6 +193,7 @@ ensure_service() {
     # Время на страницах идёт в поясе процесса, а на Sprite это UTC: владельцу нужно киевское.
     if [[ $service == http ]]; then command+=("TZ=Europe/Kyiv"); fi
     if [[ $service == http && -n $APP_TEMPLATE ]]; then command+=("DEPUTY_APP_URL=$APP_TEMPLATE"); fi
+    if [[ $service == http && -n $DEPUTY_VIDEO_URL ]]; then command+=("DEPUTY_VIDEO_URL=$DEPUTY_VIDEO_URL"); fi
     command+=(/usr/bin/node "$APP/$server")
     [[ -f $ROOT/$server ]] || echo "!! $server ещё не написан: сервис $service не поднимется до его появления"
   fi
