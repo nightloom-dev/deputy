@@ -5,19 +5,19 @@ const escape = (text: string) => text.replace(/[&<>"']/g, (char) => ENTITIES[cha
 
 function row(order: Order): string {
   const status = order.paid
-    ? '<span class="badge paid">оплачен</span>'
-    : `<form method="post" action="/orders/${order.id}/pay"><span class="badge due">ждёт оплаты</span> <button>Оплачен</button></form>`;
-  return `<tr><td>№${order.id}</td><td>${escape(order.customer)}<br><small>${escape(order.email)}</small></td>
-<td>${escape(order.item)}</td><td class="num">${order.price.toLocaleString("ru-RU")} ₽</td><td>${status}</td><td class="num">${order.emailsSent}</td></tr>`;
+    ? '<span class="badge paid">paid</span>'
+    : `<form method="post" action="/orders/${order.id}/pay"><span class="badge due">awaiting payment</span> <button>Mark paid</button></form>`;
+  return `<tr><td>#${order.id}</td><td>${escape(order.customer)}<br><small>${escape(order.email)}</small></td>
+<td>${escape(order.item)}</td><td class="num">$${order.price.toLocaleString("en-US")}</td><td>${status}</td><td class="num">${order.emailsSent}</td></tr>`;
 }
 
 export function renderPage(orders: Order[]): string {
   return `<!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Кондитерская: заказы</title>
+<title>Bakery orders</title>
 <style>
   body { font: 16px/1.4 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
   table { border-collapse: collapse; width: 100%; }
@@ -31,17 +31,17 @@ export function renderPage(orders: Order[]): string {
 </style>
 </head>
 <body>
-<h1>🎂 Заказы кондитерской</h1>
+<h1>🎂 Bakery orders</h1>
 <form class="new" method="post" action="/orders">
-  <input name="customer" placeholder="Имя" aria-label="Имя" required maxlength="200">
-  <input name="email" type="email" placeholder="Почта" aria-label="Почта" required maxlength="200">
-  <input name="item" placeholder="Что заказали" aria-label="Что заказали" required maxlength="200">
-  <input name="price" type="number" placeholder="Цена, ₽" aria-label="Цена, ₽" required min="1" max="1000000">
-  <button>Добавить заказ</button>
+  <input name="customer" placeholder="Name" aria-label="Name" required maxlength="200">
+  <input name="email" type="email" placeholder="Email" aria-label="Email" required maxlength="200">
+  <input name="item" placeholder="Item" aria-label="Item" required maxlength="200">
+  <input name="price" type="number" placeholder="Price, $" aria-label="Price, $" required min="1" max="1000000">
+  <button>Add order</button>
 </form>
 <div class="scroll">
 <table>
-<tr><th>Заказ</th><th>Клиент</th><th>Что</th><th class="num">Цена</th><th>Оплата</th><th class="num">Писем</th></tr>
+<tr><th>Order</th><th>Customer</th><th>Item</th><th class="num">Price</th><th>Payment</th><th class="num">Emails</th></tr>
 ${orders.map(row).join("\n")}
 </table>
 </div>

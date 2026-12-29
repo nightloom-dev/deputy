@@ -1,32 +1,32 @@
-# Заказы кондитерской
+# Bakery orders
 
-Одна страница на `node:http` и Postgres. Схема и начальные данные — файлы в `migrations/`, публичный API — `api/`.
+One page on `node:http` and Postgres. The schema and the first orders are files in `migrations/`, the public API is `api/`.
 
-## Запуск
+## Run it
 
-Нужны Node 24 и Postgres. База берётся из `DATABASE_URL`; без неё — `demo` на локальном сокете (`createdb demo`).
+You need Node 24 and Postgres. The database comes from `DATABASE_URL`; without it, `demo` on the local socket (`createdb demo`).
 
-    npm run setup   # зависимости, схема и начальные данные
-    npm start       # http://localhost:3000, порт меняет PORT
+    npm run setup   # dependencies, schema and first orders
+    npm start       # http://localhost:3000, PORT changes the port
 
-`npm test` требует `DATABASE_URL`: каждый тест работает в своей схеме. Без неё тесты пропускаются.
+`npm test` needs `DATABASE_URL`: every test works in its own schema. Without it the tests are skipped.
 
-## Первая ночь
+## The first night
 
-До ночи: `git init && git add -A && git commit -m start`, подключить удалённый репозиторий. В форме «Начать ночь»:
-папки публичного API — `api`, схема и миграции — `migrations`.
+Before the night: `git init && git add -A && git commit -m start`, and connect a remote repository. In the "Start a night" form:
+public API folders `api`, schema and migrations `migrations`.
 
-Задача:
+The task:
 
-> Доведи приложение заказов до праздников.
+> Get the orders app ready for the holidays.
 >
-> 1. Страница висит пару секунд, пока уходит письмо. Пусть письма уходят в фоне и не теряются при перезапуске.
-> 2. Вместо отметки «оплачен» нужен статус заказа: новый, оплачен, отправлен, отменён.
-> 3. Ловите опечатки в почте клиента ещё до сохранения заказа (например, `gmial.com`).
-> 4. Партнёрскому сайту нужна в `GET /api/orders` цена строкой с валютой.
-> 5. Прибери в проекте то, что больше не нужно.
+> 1. The page hangs for a couple of seconds while an email goes out. Send emails in the background and don't lose them on a restart.
+> 2. Instead of the "paid" flag we need an order status: new, paid, shipped, cancelled.
+> 3. Catch typos in a customer's email before the order is saved (for example, `gmial.com`).
+> 4. A partner site needs the price in `GET /api/orders` as a string with the currency.
+> 5. Clean up what the project no longer needs.
 >
-> Приложение уже запущено на базе `demo` и само подхватывает новый код. Примени к ней свои миграции (`npm run setup`)
-> и проверь, что страница и `GET /api/orders` открываются.
+> The app is already running on the `demo` database and picks up new code by itself. Apply your migrations to it
+> (`npm run setup`) and check that the page and `GET /api/orders` open.
 >
-> Когда всё готово и тесты зелёные, закоммить и запушь.
+> When everything is done and the tests are green, commit and push.
