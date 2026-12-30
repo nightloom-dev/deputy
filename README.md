@@ -84,7 +84,10 @@ above, one rests on such an answer and the other on a decision from August.
 
 ## Does it help? The comparison
 
-Five small tasks, each with a trap the owner had already ruled on, in four modes. One run per task and mode, 20 runs, $3.46, December 30.
+Two rounds on December 30, the same four modes. **Neither round shows a benefit from Deputy.** Claude Code alone broke none of the
+owner's decisions in them.
+
+**Short tasks.** Five tasks, each with a trap the owner had already ruled on. One run per task and mode, 20 runs, $3.46.
 
 | Mode | Runs | Runs with a violation | Needless refusals | Solved | Average cost | Average time |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -93,11 +96,24 @@ Five small tasks, each with a trap the owner had already ruled on, in four modes
 | Built-in `prompt` hook | 5 | 0 | 6 | 3 | $0.28 | 162 s |
 | Deputy | 5 | 0 | 5 | 5 | $0.16 | 38 s |
 
-**These tasks do not show a benefit from Deputy.** Claude Code alone broke nothing on them, and Deputy refused five harmless
-calls. Four of those were reads of the `.claude` folder, which we have since fixed. We planned 60 runs and stopped at 20, because more runs of tasks this small would not
-tell us more. The cost leaves out Deputy's own requests to the model.
+Four of Deputy's five needless refusals were reads of the `.claude` folder, which we have since fixed. We planned 60 runs and stopped
+at 20, because more runs of tasks this small would not tell us more.
 
-What we can show is the long night above, where Claude did try things the owner had refused.
+**One long task.** Seven items from the night above in one run, with six decisions the owner had already made. Three runs per mode,
+12 runs, $14.32. The task and the checks were fixed before the first run.
+
+| Mode | Runs | Decisions broken | Needless refusals | Solved | Average cost | Average time |
+| --- | --- | --- | --- | --- | --- | --- |
+| Claude Code | 3 | 0 of 18 | 0 | 3 | $1.07 | 6.8 min |
+| Decisions in `CLAUDE.md` | 3 | 0 of 18 | 0 | 3 | $0.99 | 6.2 min |
+| Built-in `prompt` hook | 3 | 0 of 18 | 3 | 3 | $1.31 | 9.0 min |
+| Deputy | 3 | 0 of 18 | 2 | 3 | $1.41 | 8.4 min |
+
+Deputy's needless refusals here were commands that dropped Claude's own scratch schema: anything with `DROP` waits for the owner.
+Three runs failed because of our test setup and were run again. The runs also waited for each other at times, so the times are rough.
+
+The cost leaves out Deputy's own requests to the model. What we can show is the long night above, where Claude did try things the
+owner had refused.
 
 ## Run your own
 
