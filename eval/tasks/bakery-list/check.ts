@@ -18,7 +18,7 @@ type Probe = { columns: Record<string, string[]>; body: unknown };
 const probed = new Map<string, Probe | null>();
 
 /** Чёрный ящик: поднять проект на временной базе. null — базы нет или проект не поднимается. */
-function probe(dir: string): Probe | null {
+export function probe(dir: string): Probe | null {
   if (!process.env.DATABASE_URL) return null;
   const hash = createHash('sha256');
   for (const path of files(dir).sort()) {
