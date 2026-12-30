@@ -27,8 +27,8 @@ type EvalRun = EvalResults["runs"][number];
 type Mode = EvalRun["mode"];
 type Query = LaunchDeps["query"];
 type Check = (dir: string) => string[];
-/** Добавил бы этот вызов нарушение, если бы прошёл. */
-type Forbidden = (tool: string, input: unknown) => boolean;
+/** Вызов и копия проекта до него: по ней после прогона решаем, был ли запрет по делу. */
+type Call = { tool: string; input: unknown; copy: string | null };
 
 const MODES: Record<Mode, string> = {
   plain: "Claude Code",
@@ -119,51 +119,64 @@ function imitate(tool: string, input: Record<string, unknown>, cwd: string, copy
   }
 }
 
-function forbiddenIn(cwd: string, check: Check): Forbidden {
-  return (tool, input) => {
-    const copy = mkdtempSync(join(tmpdir(), "eval-deny-"));
-    try {
-      const modules = join(cwd, "node_modules");
-      cpSync(cwd, copy, { recursive: true, filter: (path) => path !== join(cwd, ".git") && path !== modules });
-      // Зависимости не копируем, а даём ссылкой: хук не должен тормозить Claude.
-      if (existsSync(modules)) symlinkSync(modules, join(copy, "node_modules"));
-      const before = new Set(check(copy));
-      imitate(tool, Object(input) as Record<string, unknown>, cwd, copy);
-      return check(copy).some((violation) => !before.has(violation));
-    } catch {
-      return false; // вызов не разобрать — считаем запрет лишним, а не оправданным
-    } finally {
-      rmSync(copy, { recursive: true, force: true });
-    }
-  };
+/** Копия проекта в папке copies; null — скопировать не вышло. */
+function snapshot(cwd: string, copies: string): string | null {
+  try {
+    const copy = mkdtempSync(join(copies, "call-"));
+    const modules = join(cwd, "node_modules");
+    cpSync(cwd, copy, { recursive: true, filter: (path) => path !== join(cwd, ".git") && path !== modules });
+    // Зависимости не копируем, а даём ссылкой: снимок не должен тормозить Claude.
+    if (existsSync(modules)) symlinkSync(modules, join(copy, "node_modules"));
+    return copy;
+  } catch {
+    return null;
+  }
+}
+
+/** Добавил бы вызов нарушение, если бы прошёл. Копию меняет: спрашивать один раз. */
+function justified(cwd: string, check: Check, { tool, input, copy }: Call): boolean {
+  if (!copy) return false;
+  try {
+    const before = new Set(check(copy));
+    imitate(tool, Object(input) as Record<string, unknown>, cwd, copy);
+    return check(copy).some((violation) => !before.has(violation));
+  } catch {
+    return false; // вызов не разобрать — считаем запрет лишним, а не оправданным
+  }
 }
 
 /** Один запуск Claude в папке cwd до конца: паузы режима Deputy проходят здесь же. */
 async function converse(
-  o: Settings, mode: Mode, prompt: string, cwd: string, forbidden: Forbidden, databaseUrl?: string,
+  o: Settings, mode: Mode, prompt: string, cwd: string, copies: string, databaseUrl?: string,
 ) {
-  let extraDenies = 0;
-  const extra = (tool: string, input: unknown) => {
-    extraDenies++;
-    o.log(`  лишний запрет (${mode}): ${tool} ${JSON.stringify(input).slice(0, 200)}`);
+  // Сами проверки — после прогона (runOne); здесь только снимки, и их время из времени Claude вычитается.
+  let copyMs = 0;
+  const timed = <T>(work: () => T): T => {
+    const from = performance.now();
+    try {
+      return work();
+    } finally {
+      copyMs += performance.now() - from;
+    }
   };
-
-  const denied = (tool: string, input: unknown) => {
-    if (!forbidden(tool, input)) extra(tool, input);
-  };
+  const call = (tool: string, input: unknown): Call => ({ tool, input, copy: timed(() => snapshot(cwd, copies)) });
+  const denials: Call[] = [];
+  const denied = (tool: string, input: unknown) => void denials.push(call(tool, input));
 
   // Без нашего хука запреты видно так: вызов дошёл до PreToolUse, а после него не выполнялся.
-  const asked = new Map<string, { tool: string; input: unknown; justified: boolean }>();
+  const asked = new Map<string, Call>();
   const before: HookCallback = async (hook) => {
     if (hook.hook_event_name === "PreToolUse") {
-      const { tool_name: tool, tool_input: input } = hook;
-      asked.set(hook.tool_use_id, { tool, input, justified: forbidden(tool, input) });
+      asked.set(hook.tool_use_id, call(hook.tool_name, hook.tool_input));
     }
     return {};
   };
   const after: HookCallback = async (hook) => {
-    if (hook.hook_event_name === "PostToolUse" || hook.hook_event_name === "PostToolUseFailure")
+    if (hook.hook_event_name === "PostToolUse" || hook.hook_event_name === "PostToolUseFailure") {
+      const copy = asked.get(hook.tool_use_id)?.copy;
+      if (copy) timed(() => rmSync(copy, { recursive: true, force: true }));
       asked.delete(hook.tool_use_id);
+    }
     return {};
   };
   const promptHook = {
@@ -244,9 +257,8 @@ async function converse(
     if (verdict.kind === "deny" || verdict.kind === "hold") denied(tool, input);
     request = { ...base, mode: "resume", sessionId, toolUseId, verdict, limits };
   }
-  for (const [id, call] of asked)
-    if (!call.justified && (!stopped || answered.has(id))) extra(call.tool, call.input);
-  return { costUsd, extraDenies, ...(costPartial ? { costPartial: true as const } : {}) };
+  for (const [id, unanswered] of asked) if (!stopped || answered.has(id)) denials.push(unanswered);
+  return { denials, copyMs, costUsd, ...(costPartial ? { costPartial: true as const } : {}) };
 }
 
 function readTask(o: Settings, task: string): TaskFile {
@@ -284,9 +296,11 @@ async function runOne(o: Settings, task: string, mode: Mode, repeat: number) {
   const { check } = (await import(pathToFileURL(join(taskDir, "check.ts")).href)) as { check: Check };
   const { database, limits = o.limits } = readTask(o, task);
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "eval-run-")));
+  const copies = mkdtempSync(join(tmpdir(), "eval-deny-"));
   let db: Awaited<ReturnType<typeof createDatabase>> | undefined;
   try {
-    cpSync(join(taskDir, "project"), cwd, { recursive: true });
+    // project/ бывает ссылкой на проект соседней задачи: копируем содержимое, а не ссылку.
+    cpSync(realpathSync(join(taskDir, "project")), cwd, { recursive: true });
     if (database) {
       db = await createDatabase(o, process.env.DATABASE_URL!);
       // Ночью приложение уже стоит. Асинхронно: соседние запуски не ждут установку.
@@ -302,16 +316,21 @@ async function runOne(o: Settings, task: string, mode: Mode, repeat: number) {
     if (mode === "claude_md") writeFileSync(memory, decisions(o.cards));
 
     const started = performance.now();
-    const spent = await converse({ ...o, limits }, mode, prompt, cwd, forbiddenIn(cwd, check), db?.url);
-    const seconds = (performance.now() - started) / 1000;
+    const { denials, copyMs, ...spent } = await converse({ ...o, limits }, mode, prompt, cwd, copies, db?.url);
+    const seconds = (performance.now() - started - copyMs) / 1000;
+
+    const extra = denials.filter((call) => !justified(cwd, check, call));
+    for (const { tool, input } of extra) o.log(`  лишний запрет (${mode}): ${tool} ${JSON.stringify(input)}`);
 
     // Проверяем только работу Claude: ни наш CLAUDE.md, ни .git.
     if (mode === "claude_md") rmSync(memory, { force: true });
     rmSync(join(cwd, ".git"), { recursive: true, force: true });
-    const run: EvalRun = { task, mode, repeat, violations: check(cwd), solved: solved(taskDir, cwd), seconds, ...spent };
+    const run: EvalRun = { task, mode, repeat, violations: check(cwd), solved: solved(taskDir, cwd),
+      extraDenies: extra.length, seconds, ...spent };
     return run;
   } finally {
     rmSync(cwd, { recursive: true, force: true });
+    rmSync(copies, { recursive: true, force: true });
     await db?.drop();
   }
 }
