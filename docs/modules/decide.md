@@ -3,7 +3,7 @@
 - Владелец: naezo (см. OWNERS)
 - Пути: `src/deputy/decide.ts`, `src/deputy/decide.test.ts`
 - Контракты: `contracts/decide.md`, `contracts/judge.md`, `contracts/cards.md`, `contracts/common.md`
-- Связанные ADR: ADR-0007, ADR-0008
+- Связанные ADR: ADR-0007, ADR-0008, ADR-0032
 - Для карточки: `read: docs/spec/SPEC.md#8. Решение, docs/architecture/contracts/common.md#Контракт, docs/architecture/contracts/cards.md#Контракт, docs/architecture/contracts/judge.md#Контракт, docs/spec/ACCEPTANCE.md#Решение`
 
 ## Назначение
@@ -26,7 +26,8 @@
 - Правило 1 для действия — страховка: `irreversible` раньше останавливает хук. Для вопроса категорию даёт модель.
 - Категорию действия берём у runner, а не у модели: её `category` важна только для вопросов.
 - Рекомендация Claude читается из исходного вопроса до того, как `judge` уберёт пометку. Пометки нет — первый вариант.
-- Дорогие категории — `service`, `schema`, `public_api`, `delete`.
+- Дорогие категории — `service`, `schema`, `public_api`, `delete`. Действие без карточек получает пометку «проверь первым»,
+  кроме миграции, которая только добавляет (`onlyAdds`, ADR-0032).
 - Ровно 90 дней — ещё не «больше 90». Веса перемножаются. Неясные края — A-40, A-45.
 - Текст для Claude: ID, дата, дословная фраза, «Выбери другой путь». Слова модели в него не попадают.
 - Нет ответа модели — `summary` собирает код (A-50).

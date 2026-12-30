@@ -40,5 +40,5 @@ test("AC-5: отложенный git push стоит первым, осталь�
   const [first, second] = articles(body);
   assert.match(first!, /\[held\][\s\S]*git push origin main/);
   assert.match(second!, /\[slipped through\][\s\S]*src\/api\/orders\.js/);
-  assert.match(textOf(body), /Done\. 4 things need you\./);
+  assert.match(textOf(body), /Done\. 3 things need you\./);
 });
