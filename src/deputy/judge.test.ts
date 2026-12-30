@@ -93,7 +93,7 @@ test("AC-13: действие уходит без description, с активны
   assert.deepEqual(await judge(action, cards), answer);
   assert.equal(sent.length, 1);
   const { decision, cards: given } = data(sent[0]!.body);
-  assert.deepEqual(decision, { tool: "Bash", input: { command: "npm i ioredis" }, options: [ACTION_OPTION] });
+  assert.deepEqual(decision, { tool: "Bash", input: { command: "npm i ioredis" }, stoppedFor: "dependency", options: [ACTION_OPTION] });
   assert.deepEqual(given.map((c) => c.id), ["d-0001", "d-0002"]);
   assert.doesNotMatch(sent[0]!.raw, /лучший клиент|recommended/i);
 });
