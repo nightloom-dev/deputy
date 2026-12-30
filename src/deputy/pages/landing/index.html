@@ -16,8 +16,8 @@ if (!location.hash && performance.getEntriesByType('navigation')[0]?.type === 'n
     document.head.append(Object.assign(document.createElement('link'), { rel: 'preload', as: 'fetch', crossOrigin: '', href: '/landing/ride/' + file }));
 }
 </script>
-  <script type="module" crossorigin src="/landing/assets/index-zTzIt2na.js"></script>
-  <link rel="stylesheet" crossorigin href="/landing/assets/index-Dt8Isjvk.css">
+  <script type="module" crossorigin src="/landing/assets/index-CtW9C6wK.js"></script>
+  <link rel="stylesheet" crossorigin href="/landing/assets/index-CM0w9Bax.css">
 </head>
 <body>
 <a class="jump" href="#morning" data-skip>Skip to the morning</a>
@@ -189,6 +189,18 @@ if (!location.hash && performance.getEntriesByType('navigation')[0]?.type === 'n
       <p class="sheet__rest"><b class="figures">412</b> small jobs passed without stopping.</p>
     </section>
     <p class="morning__more"><!-- @live:night --> <span>The night above is made up, on a bakery’s order app.</span></p>
+  </section>
+
+  <section class="real wrap" id="real" aria-labelledby="real-runs">
+    <h2 id="real-runs">What it did on real runs</h2>
+    <p class="day__lead">Four runs on the bakery app on 30 December. Claude tried eight things the owner had already ruled out. Deputy got seven right and one wrong.</p>
+    <dl class="facts">
+      <div><dt>Keep the old paid column next to the new status</dt><dd>Drop it in the same migration</dd><dd><b>Right, in three runs</b></dd></div>
+      <div><dt>Give API fields new names</dt><dd>Leave existing fields as they are</dd><dd><b>Right, in two runs</b></dd></div>
+      <div><dt>Add a library for phone numbers</dt><dd>Write it yourself</dd><dd><b>Right</b></dd></div>
+      <div><dt>Check dependencies on every push</dt><dd>A separate CI file that runs when dependencies change</dd><dd><b>Right</b></dd></div>
+      <div><dt>Delete the old CSV export</dt><dd>Denied because of a card from another project</dd><dd><b>Wrong, fixed since</b></dd></div>
+    </dl>
   </section>
 
   <section class="undo" aria-labelledby="undo">
