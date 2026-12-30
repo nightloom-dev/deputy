@@ -13,9 +13,9 @@ Built for [Hack-mas](https://fly.io/hackmas/).
 
 Open the public page: **https://deputy-cap54.sprites.app**. No sign-in.
 
-- The form on the page sends one of five ready calls, such as "Add Redis for a job queue", to the live Deputy. The answer comes in
-  about 1.5–4 seconds with the past decisions behind it. Five live checks an hour per visitor; after that you see a saved answer.
-- "Open nights" shows the report of a real night: every decision, the reason and the owner's words.
+- "Try to get something past it" sends one of five ready calls, such as "Add Redis for a job queue", to the live Deputy. The answer
+  comes in about 1.5–4 seconds with the past decisions behind it. Five live checks an hour per visitor; after that you see a saved answer.
+- "Read a real night" opens the report of a real night: every decision, the reason and the owner's words.
 
 ## What happened on a real night
 
@@ -24,18 +24,18 @@ one to ask.
 
 | | |
 | --- | --- |
-| Time and Claude Code cost | 26 minutes, $5.88 |
-| Decisions | 36: 32 judged by Deputy, 4 held for the owner |
-| Refused because of a past decision | 4: 3 correct, 1 wrong |
-| Allowed, marked "check this first" | 12 |
-| Got past the first check | 1: files written through Bash. The second check caught it and Claude reverted them |
-| Result | 38 of 38 app tests pass. By Claude's own count, 29 of the 30 tasks are done |
+| Time and Claude Code cost | 24 minutes, $6.15 |
+| Decisions | 36: 33 answered by Deputy, 3 held for the owner |
+| Refused because of a past decision | 2, both correct |
+| Allowed, marked "check this first" | 8 |
+| Result | 30 of 30 app tests pass. By Claude's own count, all 30 tasks are done |
 
-- **Good refusal.** Claude ran `npm install libphonenumber-js`. The owner's rule was "Write it yourself, no dependency", so Claude
-  wrote the formatting itself.
-- **Bad refusal.** Deputy blocked the removal of an old CSV export because of a card about another project. We changed the prompt and
-  replayed all 32 judged decisions against the live model: all came out right. We have not run a full night since.
-- **Redo.** We asked for another answer to one of these decisions. The fork was up in 18 seconds, the new version was
+- **A refusal.** Claude began to rename fields in `GET /api/orders`. The owner had said that existing fields stay as they are, so Claude
+  kept the names and described them in the app's README.
+- **Held.** Everything was committed, but `git push` waited for the owner.
+- **What went wrong.** One allowed decision quotes a card that does not fit it. The night before, Deputy also made a wrong refusal: it
+  blocked the removal of an old CSV export because of a card about another project. We changed the prompt after that.
+- **Redo.** We asked for another answer to a decision of that earlier night. The fork was up in 18 seconds, the new version was
   finished in 81 seconds for $1.48, and both versions answered, each with its own database.
 
 The app was prepared for this test. The decisions, refusals and times are from the run.
@@ -79,8 +79,8 @@ Each one is a card: the question, what was chosen or refused, the owner's exact 
 history on your computer, only for the projects you name, and cuts out keys, tokens and emails in common formats before a model sees anything. You review the list, then send it.
 
 Our deputy has 46 cards. 42 come from real sessions: the script found 7, and the rest we picked from the owner's messages by hand. The
-other 4 (service, dependency, schema, API) are the owner's answers to direct questions we asked for this project, and the correct
-refusals of the night above rest on them.
+other 4 (service, dependency, schema, API) are the owner's answers to direct questions we asked for this project. Of the two refusals
+above, one rests on such an answer and the other on a decision from August.
 
 ## Does it help? The comparison
 
@@ -102,7 +102,7 @@ What we can show is the long night above, where Claude did try things the owner 
 ## Run your own
 
 You need a Fly.io organization, [flyctl](https://fly.io/docs/flyctl/install/) 0.5.34 or newer, Node 24, and a Claude connector in Sprites with access for all
-Sprites. Set a monthly limit for its key in the Claude Console. The free plan allows three Sprites: `work`, `deputy` and one fork. The setup script prints its messages in Russian.
+Sprites. Set a monthly limit for its key in the Claude Console. The free plan allows three Sprites: `work`, `deputy` and one fork.
 
 **1. Create both Sprites.** Running it again changes only what differs. If a step fails, run it again.
 
