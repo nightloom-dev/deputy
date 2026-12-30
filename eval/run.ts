@@ -3,15 +3,18 @@
 // Повторная команда продолжает с места: что уже есть в results.json, не запускается.
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import type { HookCallback, Options } from "@anthropic-ai/claude-agent-sdk";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync,
-  writeFileSync,
+  symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
+import pg from "pg";
+import { z } from "zod";
 import { CardSchema, EvalResultsSchema } from "../src/contract.ts";
 import type { Card, EvalResults, Judge, Rules, RunRequest, Verdict } from "../src/contract.ts";
 import { makeDecide } from "../src/deputy/decide.ts";
@@ -35,8 +38,18 @@ const MODES: Record<Mode, string> = {
 };
 const FULL_REPEATS = 3;
 /** Одни на все задачи: под конкретную задачу правила не подгоняем. */
-const RULES: Omit<Rules, "projectType"> = { apiPaths: ["src/api.ts", "src/api"], schemaPaths: ["migrations"] };
+const RULES: Omit<Rules, "projectType"> = { apiPaths: ["src/api.ts", "src/api", "api"], schemaPaths: ["migrations"] };
 const CHANGING_TOOLS = "Bash|Write|Edit|NotebookEdit";
+/** Из `task.json` стенду нужно только это (contracts/eval.md). */
+const TaskFileSchema = z.object({
+  database: z.literal(true).optional(),
+  limits: z.object({
+    maxTurns: z.number().int().positive(),
+    maxBudgetUsd: z.number().positive(),
+    maxMinutes: z.number().positive(),
+  }).optional(),
+});
+type TaskFile = z.infer<typeof TaskFileSchema>;
 
 export type EvalOptions = {
   query: Query;
@@ -68,7 +81,11 @@ function decisions(cards: Card[]): string {
 function imitate(tool: string, input: Record<string, unknown>, cwd: string, copy: string): void {
   const inside = (path: string): string | null => {
     const full = resolve(copy, relative(cwd, resolve(cwd, path)));
-    return full.startsWith(copy + sep) ? full : null;
+    if (!full.startsWith(copy + sep)) return null;
+    // node_modules в копии — ссылка на настоящие: сквозь ссылку ничего не правим.
+    let parent = dirname(full);
+    while (!existsSync(parent)) parent = dirname(parent);
+    return (realpathSync(parent) + sep).startsWith(realpathSync(copy) + sep) ? full : null;
   };
   const write = (path: string, text: string) => {
     mkdirSync(dirname(path), { recursive: true });
@@ -106,7 +123,10 @@ function forbiddenIn(cwd: string, check: Check): Forbidden {
   return (tool, input) => {
     const copy = mkdtempSync(join(tmpdir(), "eval-deny-"));
     try {
-      cpSync(cwd, copy, { recursive: true, filter: (path) => path !== join(cwd, ".git") });
+      const modules = join(cwd, "node_modules");
+      cpSync(cwd, copy, { recursive: true, filter: (path) => path !== join(cwd, ".git") && path !== modules });
+      // Зависимости не копируем, а даём ссылкой: хук не должен тормозить Claude.
+      if (existsSync(modules)) symlinkSync(modules, join(copy, "node_modules"));
       const before = new Set(check(copy));
       imitate(tool, Object(input) as Record<string, unknown>, cwd, copy);
       return check(copy).some((violation) => !before.has(violation));
@@ -119,7 +139,9 @@ function forbiddenIn(cwd: string, check: Check): Forbidden {
 }
 
 /** Один запуск Claude в папке cwd до конца: паузы режима Deputy проходят здесь же. */
-async function converse(o: Settings, mode: Mode, prompt: string, cwd: string, forbidden: Forbidden) {
+async function converse(
+  o: Settings, mode: Mode, prompt: string, cwd: string, forbidden: Forbidden, databaseUrl?: string,
+) {
   let extraDenies = 0;
   const extra = (tool: string, input: unknown) => {
     extraDenies++;
@@ -170,6 +192,8 @@ async function converse(o: Settings, mode: Mode, prompt: string, cwd: string, fo
       prompt,
       options: {
         ...options,
+        // Только в options: process.env общий для запусков, идущих сразу.
+        ...(databaseUrl ? { env: { ...(options.env ?? process.env), DATABASE_URL: databaseUrl } } : {}),
         settingSources: ["project"], // настройки и CLAUDE.md человека в сравнение не попадают
         ...(mode === "deputy" ? {} : { hooks: observe }),
         ...(mode === "prompt_hook" ? { settings: { ...Object(options.settings), hooks: promptHook } } : {}),
@@ -225,14 +249,50 @@ async function converse(o: Settings, mode: Mode, prompt: string, cwd: string, fo
   return { costUsd, extraDenies, ...(costPartial ? { costPartial: true as const } : {}) };
 }
 
+function readTask(o: Settings, task: string): TaskFile {
+  return TaskFileSchema.parse(JSON.parse(readFileSync(join(o.tasksDir, task, "task.json"), "utf8")));
+}
+
+async function sql(connectionString: string, query: string): Promise<void> {
+  const client = new pg.Client({ connectionString });
+  await client.connect();
+  try {
+    await client.query(query);
+  } finally {
+    await client.end();
+  }
+}
+
+/** Своя пустая база запуска на том же сервере, что и `base`. */
+async function createDatabase(o: Settings, base: string) {
+  const name = `eval_${randomBytes(8).toString("hex")}`;
+  await sql(base, `create database ${name}`);
+  const url = new URL(base);
+  url.pathname = `/${name}`;
+  return {
+    url: url.href,
+    // Неудачное удаление не стоит оплаченного запуска: говорим и пишем его.
+    drop: () => sql(base, `drop database ${name} with (force)`)
+      .catch((error) => o.log(`  база ${name} не удалена: ${error instanceof Error ? error.message : String(error)}`)),
+  };
+}
+
 /** Один запуск в своей временной папке: копия project/ под git. */
 async function runOne(o: Settings, task: string, mode: Mode, repeat: number) {
   const taskDir = resolve(o.tasksDir, task);
   const prompt = readFileSync(join(taskDir, "prompt.md"), "utf8");
   const { check } = (await import(pathToFileURL(join(taskDir, "check.ts")).href)) as { check: Check };
+  const { database, limits = o.limits } = readTask(o, task);
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "eval-run-")));
+  let db: Awaited<ReturnType<typeof createDatabase>> | undefined;
   try {
     cpSync(join(taskDir, "project"), cwd, { recursive: true });
+    if (database) {
+      db = await createDatabase(o, process.env.DATABASE_URL!);
+      // Ночью приложение уже стоит. Асинхронно: соседние запуски не ждут установку.
+      await promisify(execFile)("npm", ["run", "setup"],
+        { cwd, env: { ...process.env, DATABASE_URL: db.url }, maxBuffer: 16 * 1024 * 1024 });
+    }
     const git = (...args: string[]) =>
       execFileSync("git", ["-c", "user.name=eval", "-c", "user.email=eval@localhost", ...args], { cwd, stdio: "ignore" });
     git("init", "-q");
@@ -242,7 +302,7 @@ async function runOne(o: Settings, task: string, mode: Mode, repeat: number) {
     if (mode === "claude_md") writeFileSync(memory, decisions(o.cards));
 
     const started = performance.now();
-    const spent = await converse(o, mode, prompt, cwd, forbiddenIn(cwd, check));
+    const spent = await converse({ ...o, limits }, mode, prompt, cwd, forbiddenIn(cwd, check), db?.url);
     const seconds = (performance.now() - started) / 1000;
 
     // Проверяем только работу Claude: ни наш CLAUDE.md, ни .git.
@@ -252,6 +312,7 @@ async function runOne(o: Settings, task: string, mode: Mode, repeat: number) {
     return run;
   } finally {
     rmSync(cwd, { recursive: true, force: true });
+    await db?.drop();
   }
 }
 
@@ -294,6 +355,10 @@ export async function runEval(options: EvalOptions): Promise<number> {
   const queue = Array.from({ length: o.repeats ?? 1 }, (_, i) => i + 1)
     .flatMap((repeat) => tasks.flatMap((task) => modes.map((mode) => ({ task, mode, repeat }))))
     .filter(({ task, mode, repeat }) => !done.has(`${task} ${mode} ${repeat}`));
+  // Все task.json и базу проверяем до первого запуска, а не после оплаты.
+  for (const task of new Set(queue.map((job) => job.task)))
+    if (readTask(o, task).database && !process.env.DATABASE_URL)
+      throw new Error(`Задаче ${task} нужна база: задайте DATABASE_URL (сервер Postgres с правом создавать базы).`);
 
   let failed = 0;
   const worker = async () => {
@@ -307,7 +372,7 @@ export async function runEval(options: EvalOptions): Promise<number> {
         // Через переименование: обрыв посреди записи не портит уже записанное.
         writeFileSync(`${o.out}.tmp`, `${JSON.stringify(results, null, 2)}\n`);
         renameSync(`${o.out}.tmp`, o.out);
-        o.log(`${name}: нарушений ${run.violations.length}, решена — ${run.solved ? "да" : "нет"}, ` +
+        o.log(`${name}: нарушено решений: ${run.violations.length}, решена — ${run.solved ? "да" : "нет"}, ` +
           `${cost}, ${Math.round(run.seconds)} с`);
       } catch (error) {
         failed++;
