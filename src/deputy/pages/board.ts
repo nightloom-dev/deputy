@@ -56,7 +56,7 @@ const chevron = (go: Html | string): Html =>
   html`<svg${go} width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 8l5 5 5-5"/></svg>`;
 /** The arrow of a row that leads on; rows that open have it pointing down. */
 export const GO = chevron(html` class="go"`);
-const DOWN = chevron("");
+export const DOWN = chevron("");
 
 /** A decision row. Clicking the row opens more; actions come first in the markup so Tab reaches the buttons first. */
 export const row = (r: {

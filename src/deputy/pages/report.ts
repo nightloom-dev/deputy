@@ -1,7 +1,7 @@
 // The night's report on admin (SPEC §10): the total in one line, "Check first", then the other decisions.
 import type { Card } from "../../contract.ts";
 import type { DecisionRecord, Run } from "../db.ts";
-import { adminPage, clock, day, facts, head, notice, row, sheet, slip, tone } from "./board.ts";
+import { adminPage, clock, day, DOWN, facts, head, notice, row, sheet, slip, tone } from "./board.ts";
 import { html, type Html } from "./html.ts";
 import { english, VERDICT } from "./quote.ts";
 import { redoForm, redoProblem, versionsBlock, type Forks } from "./redo.ts";
@@ -34,6 +34,18 @@ export function wanted(input: unknown): string {
 export const firstLine = (text: string): string => {
   const [line = ""] = text.trim().split("\n");
   return line.length > 80 ? `${line.slice(0, 80)}…` : line;
+};
+
+const LEAD = 140;
+/** The task in the head: its first sentence or line, cut at a word; the whole text opens below it. */
+const taskLead = (task: string): Html => {
+  const full = task.trim();
+  const [line = ""] = full.split("\n");
+  // A dot after a digit is a list number, not the end of a sentence.
+  let first = (/^.*?(?<!\d)[.!?](?=\s|$)/.exec(line)?.[0] ?? line).trim();
+  if (first.length > LEAD) first = `${first.slice(0, LEAD).replace(/\s+\S*$/, "").slice(0, LEAD - 1)}…`;
+  if (first === full) return html`Task: ${full}`;
+  return html`<details class="task"><summary>Task: ${first}${DOWN}</summary><p>${full}</p></details>`;
 };
 
 /** Held: not done, and there is no pause to go back to (ADR-0031). */
@@ -127,7 +139,7 @@ function body({ run, decisions, cards, lastFork, versions }: Report & Forks, tra
   return html`${head({
     when: day(run.startedAt),
     title: `${RUN_STATUS[run.status]}.${stop}${calls}`,
-    lead: `Task: ${run.task}`,
+    lead: taskLead(run.task),
     total,
     aside: facts(run),
   })}
