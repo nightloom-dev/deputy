@@ -28,10 +28,12 @@ const questions = (input: unknown): string[] => {
   });
 };
 
-/** The reason and the owner's words from the cited cards: shared by a night's decision and a /try answer. */
+/** The reason and the owner's words from the cited cards, for a denial also the options refused back then: shared by a night's decision and a /try answer. */
 export const verdictStrings = (d: { verdict: Decision["verdict"] | null; cardIds: string[] | null }, cards: Card[]) => ({
   reason: d.verdict ? redact(d.verdict.reason) : undefined,
-  quotes: cards.filter((c) => d.cardIds?.includes(c.id)).map((card) => ({ card, why: redact(card.why) })),
+  quotes: cards.filter((c) => d.cardIds?.includes(c.id)).map((card) => ({
+    card, why: redact(card.why), refused: d.verdict?.kind === "deny" ? card.rejected.map(redact) : [],
+  })),
 });
 
 /** The untrusted strings of one decision as the public page shows them: already redacted. */
@@ -56,7 +58,7 @@ export function translatable(decisions: DecisionRecord[], cards: Card[], tries: 
     }),
     ...[...decisions, ...tries].flatMap((d) => {
       const { reason, quotes } = verdictStrings(d, cards);
-      return [reason ?? "", ...quotes.map((q) => q.why)];
+      return [reason ?? "", ...quotes.flatMap((q) => [q.why, ...q.refused])];
     }),
   ];
   return [...new Set(all.filter((text) => CYRILLIC.test(text)))];

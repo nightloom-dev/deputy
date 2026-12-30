@@ -13,9 +13,20 @@ export const english = (translations: Translations, text: string): Html | string
   return translated ? html`<p lang="en">${redact(translated)}</p>` : "";
 };
 
-export const quote = ({ card, why }: { card: Card; why: string }, translations: Translations, big = false): Html =>
+/** What the owner turned down back then: without it a denial of exactly that option looks like a mistake. */
+export const refusedThen = (options: string[], translations: Translations): Html | string => {
+  const list = (texts: string[]) => texts.map((text) => `“${text}”`).join(", ");
+  const translated = options.map((text) => translationOf(translations, text) ?? text);
+  return options.length
+    ? html`<p>Refused then: ${list(options)}</p>${list(translated) === list(options) ? "" : html`<p lang="en">${redact(list(translated))}</p>`}`
+    : "";
+};
+
+type Quote = { card: Card; why: string; refused: string[] };
+
+export const quote = ({ card, why, refused }: Quote, translations: Translations, big = false): Html =>
   html`${slip(why, { from: `${redact(card.id)}, ${redact(card.date.slice(0, 10))}`, big })}
-${english(translations, why)}`;
+${english(translations, why)}${refusedThen(refused, translations)}`;
 
 export const reasonLine = (reason: string, translations: Translations): Html =>
   html`<p>Deputy: ${reason}</p>
