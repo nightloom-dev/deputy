@@ -1072,7 +1072,7 @@ test("AC-7: переделка — форк с чекпоинта, та же с�
 
   assert.deepEqual(platform, [`fork work d1 redo-${runId}`]);
   assert.equal(judged(), 1, "ответ владельца идёт без decide");
-  const reason = "Redis не берём\nСам выбери замену и продолжай задачу";
+  const reason = "Redis не берём\nPick another way yourself and continue the task";
   assert.deepEqual(onFork(), [[`redo-${runId}`, {
     runId, rules, limits: { maxTurns: 100, maxBudgetUsd: 5 },
     mode: "resume", sessionId: "sess-night-1", toolUseId: "toolu_night_1", verdict: { kind: "deny", reason },

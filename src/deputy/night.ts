@@ -24,7 +24,7 @@ const SLOT_RETRY_MS = 5_000; // платформа держит место уд�
 const SLOT_RETRIES = 90_000 / SLOT_RETRY_MS;
 const MAX_TIMER_MS = 2 ** 31 - 1; // дольше setTimeout не умеет
 // после голого отказа Claude заканчивает вопросом владельцу (H-3): ночью отвечать некому
-const CARRY_ON = "Сам выбери замену и продолжай задачу";
+const CARRY_ON = "Pick another way yourself and continue the task";
 
 /** Лимит всей ночи вышел: новый отрезок не начинаем. message — stop_reason. */
 class LimitReached extends Error {}
