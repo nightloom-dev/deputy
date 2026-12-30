@@ -2,7 +2,7 @@
 // Сравниваются файлы на диске, а не коммиты, поэтому коммит самого Claude ничего не скрывает.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import type { DriftTracker, Rules } from "../contract.ts";
 
@@ -70,19 +70,26 @@ function cargoDependencies(text: string): string {
 }
 
 export function makeDrift(cwd: string, rules: Rules): DriftTracker {
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   const listed = (...flags: string[]) =>
-    execFileSync("git", ["ls-files", "-z", ...flags], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+    git("ls-files", "-z", ...flags)
       .split("\0")
       .filter((path) => path !== "" && !DISPOSABLE.test(path));
 
+  // Где git ищет хуки: в worktree, подмодуле и из подпапки это не `.git/hooks` рядом с cwd. Путь от настоящего
+  // cwd: git отдаёт путь без симлинков.
+  const base = realpathSync(cwd);
+  const hooksDir = relative(base, resolve(base, git("rev-parse", "--git-path", "hooks").replace(/\n$/, "")));
+
   const inTable = (path: string) =>
     basename(path) === "package.json" || basename(path) === "Cargo.toml" || COMPOSE.test(basename(path)) ||
-    AUTORUN.test(path) ||
+    AUTORUN.test(path) || path.startsWith(`${hooksDir}/`) ||
     under(path, rules.schemaPaths) || under(path, rules.apiPaths);
 
   /** Отпечаток того, что в файле важно; null — файла нет. Вне таблицы — маршруты в коде, иначе только, есть ли он. */
   const read = (path: string): string | null => {
-    const full = join(cwd, path);
+    const full = join(base, path);
     try {
       const stat = lstatSync(full);
       if (stat.isDirectory()) return null;
@@ -124,12 +131,11 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
       .filter((path) => !FOREIGN.test(path) || under(path, roots))
       .filter((path) => inTable(path) || (!GENERATED.test(path) && Boolean(read(path))));
 
-  // ponytail: только `.git/` в корне проекта; в worktree и подмодуле, где `.git` — файл, хуки не видны.
   const hooks = (): string[] => {
     try {
-      return readdirSync(join(cwd, GIT_HOOKS), { recursive: true, encoding: "utf8" })
+      return readdirSync(join(base, hooksDir), { recursive: true, encoding: "utf8" })
         .filter((name) => !name.endsWith(".sample")) // образцы git не запускает
-        .map((name) => `${GIT_HOOKS}/${name}`);
+        .map((name) => `${hooksDir}/${name}`);
     } catch (error) {
       const { code } = error as NodeJS.ErrnoException;
       if (code === "ENOENT" || code === "ENOTDIR") return [];
