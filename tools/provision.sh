@@ -11,16 +11,16 @@
 # Команды fly — из docs.fly.io/flyctl/cmd, поля ответов — из Sprites API 2026-12-01.
 set -euo pipefail
 
-: "${FLY_ORG:?задайте FLY_ORG — имя организации Fly.io}"
-: "${CLAUDE_CONNECTION_ID:?задайте CLAUDE_CONNECTION_ID — id коннектора Claude (шаг H-1)}"
+: "${FLY_ORG:?set FLY_ORG to your Fly.io organization name}"
+: "${CLAUDE_CONNECTION_ID:?set CLAUDE_CONNECTION_ID to your Claude connector id (step H-1)}"
 SPEND_LIMIT_USD=${SPEND_LIMIT_USD:-5}
 CLAUDE_PROVIDER=${CLAUDE_PROVIDER:-anthropic}
 [[ $CLAUDE_CONNECTION_ID =~ ^[A-Za-z0-9_-]+$ && $CLAUDE_CONNECTION_ID != sk-* ]] ||
-  { echo "CLAUDE_CONNECTION_ID — это id коннектора, а не ключ и не адрес" >&2; exit 1; }
-[[ $SPEND_LIMIT_USD =~ ^[1-9][0-9]*$ ]] || { echo "SPEND_LIMIT_USD — целое число долларов" >&2; exit 1; }
+  { echo "CLAUDE_CONNECTION_ID must be the connector id, not a key or a URL" >&2; exit 1; }
+[[ $SPEND_LIMIT_USD =~ ^[1-9][0-9]*$ ]] || { echo "SPEND_LIMIT_USD must be a whole number of dollars" >&2; exit 1; }
 DEPUTY_VIDEO_URL=${DEPUTY_VIDEO_URL:-}
 [[ -z $DEPUTY_VIDEO_URL || $DEPUTY_VIDEO_URL =~ ^https://[^[:space:]]+$ ]] ||
-  { echo "DEPUTY_VIDEO_URL — адрес https:// без пробелов" >&2; exit 1; }
+  { echo "DEPUTY_VIDEO_URL must be an https:// URL without spaces" >&2; exit 1; }
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BASE_URL="http://sprite.internal/v1/gateway/$CLAUDE_PROVIDER/$CLAUDE_CONNECTION_ID"
@@ -56,7 +56,7 @@ check_fly() {
   node -e 'const m = process.argv[1].match(/(\d+)\.(\d+)\.(\d+)/);
     const [a, b, c] = m ? m.slice(1).map(Number) : [0, 0, 0];
     process.exit(a > 0 || b > 5 || (b === 5 && c >= 34) ? 0 : 1);' "$version" ||
-    { echo "нужен flyctl от 0.5.34, стоит: $version" >&2; return 1; }
+    { echo "flyctl 0.5.34 or newer is required, found: $version" >&2; return 1; }
   say "flyctl: $version"
 }
 
@@ -65,14 +65,14 @@ ensure_sprite() {
   local name=$1 names labels
   names=$(fly sprites list -o "$FLY_ORG" -q)
   if grep -Fxq "$name" <<<"$names"; then
-    say "Sprite $name: есть"
+    say "Sprite $name: exists"
   else
-    say "Sprite $name: создаю"
+    say "Sprite $name: creating"
     fly sprites create -o "$FLY_ORG" "$name" --label "$name" --skip-console
   fi
   labels=$(sprite "$name" | field labels)
   grep -Fxq "$name" <<<"$labels" || {
-    say "Sprite $name: ставлю метку $name"
+    say "Sprite $name: adding label $name"
     fly sprites labels add -o "$FLY_ORG" "$name" "$name"
   }
 }
@@ -81,9 +81,9 @@ ensure_spend_limit() {
   local name=$1 cents
   cents=$(sprite "$name" | field spend_limit amount_cents)
   if [[ $cents == $((SPEND_LIMIT_USD * 100)) ]]; then
-    say "лимит расходов $name: \$$SPEND_LIMIT_USD"
+    say "spend limit on $name: \$$SPEND_LIMIT_USD"
   else
-    say "лимит расходов $name: ставлю \$$SPEND_LIMIT_USD"
+    say "spend limit on $name: setting \$$SPEND_LIMIT_USD"
     fly sprites spend-limit set -o "$FLY_ORG" "$name" "$SPEND_LIMIT_USD"
   fi
 }
@@ -92,9 +92,9 @@ ensure_spend_limit() {
 ensure_grant() {
   local id=$1 service=$2
   if api "/v1/service-grants/$service/$id" >/dev/null 2>&1; then
-    say "грант $id: есть"
+    say "grant $id: exists"
   else
-    say "грант $id: создаю"
+    say "grant $id: creating"
     fly sprites grants create -o "$FLY_ORG" "$id" --service "$service" --source-label deputy --target-label work
   fi
 }
@@ -105,7 +105,7 @@ ensure_grant() {
 # shellcheck disable=SC2016 # переменные раскрываются внутри Sprite
 ensure_runtime() {
   local name=$1 sudoer=$2
-  say "окружение $name"
+  say "runtime on $name"
   remote "$name" '
     if ! /usr/bin/node -v 2>/dev/null | grep -q "^v24\."; then
       curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
@@ -119,7 +119,7 @@ ensure_runtime() {
       # Новая версия ложится в ~/.local/bin, а при входе этого каталога в PATH могло не быть.
       export PATH="$HOME/.local/bin:$PATH"; hash -r
     fi
-    if old_claude; then echo "Claude Code ниже 2.1.349" >&2; exit 1; fi
+    if old_claude; then echo "Claude Code is older than 2.1.349" >&2; exit 1; fi
     echo "Claude Code $(claude_version)"
     id "$1" >/dev/null 2>&1 || sudo useradd --system --create-home --shell /bin/bash "$1"
     if [ "$2" = sudo ] && ! sudo test -f "/etc/sudoers.d/$1"; then
@@ -134,7 +134,7 @@ ensure_runtime() {
         sudo apt-get install -y postgresql
       fi
       for _ in $(seq 30); do pg_isready -q && break; sleep 1; done
-      pg_isready -q || { echo "Postgres не отвечает 30 с: проверьте pg_lsclusters" >&2; exit 1; }
+      pg_isready -q || { echo "Postgres did not respond in 30 s: check pg_lsclusters" >&2; exit 1; }
       roles=$(sudo -u postgres psql -Atc "select rolname from pg_roles")
       grep -Fxq "$1" <<<"$roles" || sudo -u postgres createuser --createdb "$1"
       bases=$(sudo -u postgres psql -Atc "select datname from pg_database")
@@ -168,7 +168,7 @@ read_code_sum() {
 push_code() {
   local name=$1 stale
   stale=$(printf ' "$1/%s"' "${PAGE_DATA[@]}")
-  say "код в $name:$APP: копирую"
+  say "code to $name:$APP: copying"
   fly sprites file push -o "$FLY_ORG" -s "$name" "$TMP/code.tgz" /tmp/deputy-code.tgz
   remote "$name" '
     sudo mkdir -p "$1/data"
@@ -195,21 +195,21 @@ ensure_service() {
     if [[ $service == http && -n $APP_TEMPLATE ]]; then command+=("DEPUTY_APP_URL=$APP_TEMPLATE"); fi
     if [[ $service == http && -n $DEPUTY_VIDEO_URL ]]; then command+=("DEPUTY_VIDEO_URL=$DEPUTY_VIDEO_URL"); fi
     command+=(/usr/bin/node "$APP/$server")
-    [[ -f $ROOT/$server ]] || echo "!! $server ещё не написан: сервис $service не поднимется до его появления"
+    [[ -f $ROOT/$server ]] || echo "!! $server does not exist yet: service $service will not start until it does"
   fi
   description="deputy $service $(echo "$port ${command[*]-}" | cksum | tr ' ' '-')"
   found=$(sprite "$name" | field services "$service" description)
   if [[ $found == "$description" ]]; then
-    say "сервис $service на $name: есть"
+    say "service $service on $name: already registered"
   else
-    say "сервис $service на $name: регистрирую"
+    say "service $service on $name: registering"
     fly sprites services register -o "$FLY_ORG" "$name" "$service" --port "$port" \
       --description "$description" ${command[@]+"${command[@]}"}
   fi
 }
 
 restart_service() {
-  say "сервис $2 на $1: перезапускаю с новым кодом"
+  say "service $2 on $1: restarting with the new code"
   fly sprites services restart -o "$FLY_ORG" "$1" "$2"
 }
 
@@ -218,7 +218,7 @@ ensure_private() {
   local name=$1 service=$2 exposure
   exposure=$(sprite "$name" | field services "$service" exposure)
   if [[ $exposure == public ]]; then
-    say "сервис $service на $name: закрываю публичный адрес"
+    say "service $service on $name: closing the public URL"
     fly sprites config update -o "$FLY_ORG" "$name" --private-service "$service"
   fi
 }
@@ -227,9 +227,9 @@ ensure_public_http() {
   local name=$1 exposure
   exposure=$(sprite "$name" | field services http exposure)
   if [[ $exposure == public ]]; then
-    say "сервис http на $name: публичный"
+    say "service http on $name: public"
   else
-    say "сервис http на $name: открываю"
+    say "service http on $name: making it public"
     fly sprites config update -o "$FLY_ORG" "$name" --url-auth public
   fi
 }
@@ -272,7 +272,7 @@ work_url=$(sprite work | field url)
 if [[ $work_url == https://work-* ]]; then
   APP_TEMPLATE="https://{sprite}${work_url#https://work}"
 else
-  echo "!! у work нет адреса вида https://work-…: DEPUTY_APP_URL не задаю, в отчёте не будет ссылок на приложение" >&2
+  echo "!! work has no URL like https://work-…: not setting DEPUTY_APP_URL, the report will have no links to the app" >&2
 fi
 
 setup_code deputy http 8080 src/deputy/server.ts
@@ -280,4 +280,4 @@ ensure_service deputy admin 8081
 ensure_private deputy admin
 ensure_public_http deputy
 
-say "готово. Адрес шлюза на сервисах: $BASE_URL"
+say "done. Gateway URL used by the services: $BASE_URL"
