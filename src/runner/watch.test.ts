@@ -1348,3 +1348,43 @@ describe("маршрут /api/ вне apiPaths (ADR-0032)", () => {
     }
   });
 });
+
+describe("временная схема, созданная этой же командой (deputy-2l5.66)", () => {
+  const psql = (sql: string) => `psql "$DATABASE_URL" -qc '${sql}'`;
+  const both = (name: string) => `${psql(`create schema ${name}`)}; ${psql(`drop schema ${name} cascade`)}`;
+
+  expect("удаление своей временной — не решение", null, [
+    `S=smoke_$$; psql -q "$DATABASE_URL" -c "create schema $S"; export PGOPTIONS="-c search_path=$S"
+node migrate.ts
+psql -q "$DATABASE_URL" -c "drop schema $S cascade" 2>&1 | head -1`,
+    `psql "$DATABASE_URL" -qc 'create schema smoke'; export PGOPTIONS='-c search_path=smoke'
+kill $P; psql "$DATABASE_URL" -qc 'drop schema smoke cascade' 2>&1 | tail -1`,
+    both("e2e_check"), both("orders_scratch_check"), both("killcheck"),
+    `(${psql("create schema tmp")}); ${psql("drop schema if exists tmp")}`,
+    `echo "create schema smoke" | psql; echo "drop schema smoke" | psql`,
+    "psql <<'EOF'\ncreate schema smoke_a; create schema smoke_b;\ndrop schema smoke_a, smoke_b cascade;\nEOF",
+    'export S=tmp_1; psql -c "create schema ${S}"; psql -c "drop schema $S"',
+  ]);
+
+  expect("остальное удаление схемы — irreversible", "irreversible", [
+    psql("drop schema smoke cascade"),
+    `${psql("drop schema smoke")}; ${psql("create schema smoke")}`,
+    `${psql("create schema smoke")}; ${psql("drop schema smoke_2")}`,
+    `${psql("create schema if not exists smoke")}; ${psql("drop schema smoke")}`,
+    both("reports"), both("public"), both("manual"),
+    'S=smoke_$$; psql -c "create schema $S"; S=public; psql -c "drop schema $S"',
+    'S=reports; psql -c "create schema $S"; psql -c "drop schema $S"',
+    'S=$(date)_tmp; psql -c "create schema $S"; psql -c "drop schema $S"',
+    'S=$tmp; psql -c "create schema $S"; psql -c "drop schema $S"',
+    'S=smoke; read S; psql -c "create schema $S"; psql -c "drop schema $S"',
+    'for S in smoke; do psql -c "create schema $S"; psql -c "drop schema $S"; done',
+    'S=smoke psql -c "create schema $S"; psql -c "drop schema $S"',
+    'psql -c "create schema $tmp"; psql -c "drop schema $tmp"',
+    `${psql("create schema smoke")}; ${psql("drop schema smoke, public")}`,
+    `${psql("create schema smoke")}; ${psql('drop schema smoke, "public"')}`,
+    `${psql("create schema smoke")}; ${psql("drop schema smoke cascade; drop table orders")}`,
+    `echo "create schema smoke"; ${psql("drop schema smoke")}`,
+    `echo "create schema smoke" | psql -c "drop schema smoke"`,
+    `${psql("create schema smoke")}; echo "drop schema public" | psql`,
+  ]);
+});
