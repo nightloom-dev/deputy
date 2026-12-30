@@ -231,3 +231,14 @@ test("ADR-0032: правила над текстом", () => {
   assert.equal(routeLines(`  b("/api/b")\na('/api/a')\nGET /api/c\n<Route path=</api/d\n(/api/e/)\n"./api/x"\n"/apis/"`),
     `(/api/e/)\n<Route path=</api/d\nGET /api/c\na('/api/a')\nb("/api/b")`);
 });
+
+test("ADR-0032: .gitignore не прячет новый код с маршрутом вне apiPaths, выхлоп сборки — не изменение", (t) => {
+  const { sh, drift } = repo(t);
+  sh("printf 'hidden/\\nbuild\\n.next\\nout\\n.venv\\ncoverage\\n' >> .gitignore");
+  sh("mkdir -p hidden build .next/server out .venv/lib/site-packages coverage");
+  sh(`for d in build .next/server out .venv/lib/site-packages coverage; do echo 'get("/api/a")' > $d/a.js; done`);
+  sh("echo x > hidden/plain.ts");
+  assert.deepEqual(drift.changed(), []);
+  sh(`echo 'get("/api/a")' > hidden/routes.ts`);
+  assert.deepEqual(drift.changed(), ["hidden/routes.ts"]);
+});
