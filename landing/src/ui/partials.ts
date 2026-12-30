@@ -68,7 +68,7 @@ export const PARTIALS: Record<string, (argument: string) => Safe> = {
   }, { when: 'this morning' }),
 };
 
-/** `<!-- @name argument -->` → the piece. `<!-- @live:name -->` stays: the server puts live data there (src/deputy/pages/public.ts). */
+/** `<!-- @name argument -->` → the piece. `<!-- @live:name -->` stays: the server puts live data there (src/deputy/pages/home.ts). */
 export function fill(page: string): string {
   return page.replace(/<!-- @([\w-]+)(?: ([^>]*?))? -->/g, (_, name: string, argument = '') => {
     const partial = PARTIALS[name];

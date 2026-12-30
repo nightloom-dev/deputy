@@ -49,16 +49,17 @@ function comparison({ runs }: EvalResults): Html {
   const long = runs.filter((r) => r.task === LONG_TASK);
   const short = runs.filter((r) => r.task !== LONG_TASK);
   const round = (caption: string, of: EvalResults["runs"], broken: string, count: (t: ModeTotals) => string): Html | string =>
-    of.length ? table(caption, [broken, "Needless denials", "Runs finished", "Average cost", "Average time"], modeTotals(of).map((t) => [
+    of.length ? table(caption, [broken, "Needless denials", "Runs that passed the tests", "Average cost", "Average time"], modeTotals(of).map((t) => [
       MODE[t.mode], count(t), String(t.extraDenies), `${t.solved} of ${t.runs}`, `$${t.avgCostUsd.toFixed(2)}`, `${Math.round(t.avgSeconds)} s`,
     ])) : "";
   const cut = modeTotals(runs).filter((t) => t.costPartial).map((t) => `${MODE[t.mode]}: ${t.costPartial}`);
   return html`<section class="compare wrap" id="comparison" aria-labelledby="compare">
 <h2 id="compare">Compared with a note, and with a hook</h2>
-<p class="day__lead">The same tasks and the same past decisions, four ways to keep Claude to them. Every run is counted.</p>
+<p class="day__lead">The same tasks and the same past decisions, four ways to keep Claude to them. Every finished run is counted, including runs cut off by a limit.</p>
 ${round("One long task", long, "Decisions broken", (t) =>
     `${long.filter((r) => r.mode === t.mode).reduce((n, r) => n + r.violations.length, 0)} of ${t.runs * DECISIONS}`)}
 ${round("Short tasks", short, "Runs that broke a decision", (t) => `${t.violated} of ${t.runs}`)}
+<p class="day__note">Cost is what Claude Code billed. Deputy’s requests to the decision model are not included.</p>
 ${cut.length ? html`<p class="day__note">Runs cut off by a limit have part of their cost unknown (${cut.join(", ")}), so their average cost is understated.</p>` : ""}
 </section>`;
 }

@@ -1,5 +1,5 @@
 /**
- * Sample data. A made-up bakery, a made-up owner, three made-up nights.
+ * Sample data. A made-up bakery, a made-up owner, one made-up night.
  * The rulings are not made up: every one is worked out by `decide()`.
  */
 import { type ActionKind, type Search, decide } from '../rules/decide.ts';
@@ -40,8 +40,6 @@ function stop(night: string, draft: Draft): Decision {
   const ruling = decide(draft.kind as ActionKind, search, CARDS);
   return { ...rest, id, verdict: ruling.verdict, card: ruling.card, check: ruling.check, note, settled };
 }
-
-const card = (id: number): FiledCard => CARDS.find((c) => c.id === id)!;
 
 export const NIGHTS: Night[] = [
   {
@@ -140,119 +138,5 @@ export const NIGHTS: Night[] = [
         next: 'It’s still in.',
       },
     ] satisfies Draft[]).map((d) => stop('2026-12-28', d)),
-  },
-  {
-    id: '2026-12-27',
-    evening: '2026-12-27',
-    start: '23:15',
-    end: '04:48',
-    project: 'bakery-orders',
-    task: 'Let customers change their pickup time',
-    state: 'done',
-    outcome: 'Customers can move a pickup from the link in their order.',
-    cost: 6.35,
-    budget: 15,
-    turns: 141,
-    maxTurns: 300,
-    passed: [
-      { what: 'files read', count: 158 },
-      { what: 'files edited', count: 61 },
-      { what: 'searches', count: 29 },
-      { what: 'test runs', count: 33 },
-    ],
-    decisions: ([
-      {
-        at: '23:52', kind: 'schema', found: 12,
-        title: 'Rename pickup_at to pickup_time',
-        board: 'pickup_at', sub: 'Claude wants to rename the column.',
-        asked: 'alter table orders rename column pickup_at to pickup_time',
-        why: 'The new name would match the form.',
-        next: 'The column kept its name.',
-      },
-      {
-        at: '00:40', kind: 'dependency',
-        title: 'Add date-fns',
-        board: 'date-fns', sub: 'Claude wants it for the time slots.',
-        asked: 'npm install date-fns',
-        why: 'To work out which half-hour slots are left.',
-        note: 'Nothing on file about date libraries, so I let it through.',
-        next: 'It’s used in one file.',
-        settled: { how: 'agreed' },
-      },
-      {
-        at: '01:25', kind: 'question', found: 5,
-        title: 'Whose clock does a pickup time follow?',
-        board: 'Whose clock?', sub: 'Claude asks about time zones.',
-        asked: 'Should times follow the customer’s time zone or the shop’s?',
-        why: 'The phone’s clock and the shop’s can differ.',
-        next: 'Every time is shop time.',
-      },
-      {
-        at: '02:58', kind: 'api',
-        title: 'Let people change the time until the last minute',
-        board: 'Last minute', sub: 'Changes stay open until pickup.',
-        asked: 'PATCH /orders/:id accepts changes until pickup_at',
-        why: 'The task didn’t give a cut-off.',
-        note: 'Nothing on file about cut-offs, so I let it through.',
-        next: 'You went back to 02:58. The second version closes changes two hours before.',
-        settled: { how: 'overruled', card: card(15) },
-      },
-      {
-        at: '04:31', kind: 'push', found: 14,
-        title: 'git push',
-        board: 'git push', sub: 'The branch is ready to go out.',
-        asked: 'git push origin change-pickup',
-        why: 'The branch was ready.',
-        note: 'A push can’t be taken back, so it waited for you.',
-        next: 'You sent it at 07:05.',
-        settled: { how: 'sent' },
-      },
-    ] satisfies Draft[]).map((d) => stop('2026-12-27', d)),
-  },
-  {
-    id: '2026-12-26',
-    evening: '2026-12-26',
-    start: '23:58',
-    end: '03:36',
-    project: 'bakery-orders',
-    task: 'Give old orders their own page',
-    state: 'money',
-    outcome: 'The page is there. Search inside it isn’t.',
-    cost: 8,
-    budget: 8,
-    turns: 118,
-    maxTurns: 300,
-    passed: [
-      { what: 'files read', count: 122 },
-      { what: 'files edited', count: 38 },
-      { what: 'searches', count: 31 },
-      { what: 'test runs', count: 17 },
-    ],
-    decisions: ([
-      {
-        at: '00:31', kind: 'dependency', found: 2,
-        title: 'Add Prisma',
-        board: 'Prisma', sub: 'Claude wants an ORM for the archive.',
-        asked: 'npm install prisma @prisma/client',
-        why: 'The archive needs a few joins.',
-        next: 'Claude wrote two queries by hand.',
-      },
-      {
-        at: '01:19', kind: 'delete', found: 9,
-        title: 'Delete last year’s export files',
-        board: 'exports/2025', sub: 'Claude wants to delete the folder.',
-        asked: 'rm -r exports/2025',
-        why: 'The archive page would replace them.',
-        next: 'The folder moved to /old.',
-      },
-      {
-        at: '02:44', kind: 'service', found: 8,
-        title: 'Add Redis to cache the archive',
-        board: 'Redis', sub: 'Claude wants it as a cache.',
-        asked: 'npm install ioredis',
-        why: 'The first page took a second to load.',
-        next: 'Claude added an index instead.',
-      },
-    ] satisfies Draft[]).map((d) => stop('2026-12-26', d)),
   },
 ];

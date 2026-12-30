@@ -31,5 +31,8 @@ test("home page: the rounds of the comparison are counted apart, the long task b
     "Decisions broken: 3 of 12", "Runs that broke a decision: 1 of 2",
   ]);
   assert.deepEqual(rows([run("api-field", [])]), ["Runs that broke a decision: 0 of 1"]);
-  assert.doesNotMatch(homePage([], { results: { runs: [run("api-field", ["SECRET"])] } }), /SECRET/);
+  const page = homePage([], { results: { runs: [run("api-field", ["SECRET"])] } });
+  assert.doesNotMatch(page, /SECRET/);
+  assert.match(page, /data-label="Runs that passed the tests">1 of 1</);
+  assert.match(page, /requests to the decision model are not included/);
 });

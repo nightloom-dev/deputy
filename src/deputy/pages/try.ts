@@ -31,7 +31,7 @@ export const TRY_CALLS: TryCall[] = [
 const TOOL: Record<string, string> = { AskUserQuestion: "Question" };
 const toolOf = ({ input }: TryCall): string => TOOL[input.tool] ?? input.tool;
 
-export const tryForm = (title = "Try it"): Html => html`<section class="sheet" id="try">
+const tryForm = (title: string): Html => html`<section class="sheet" id="try">
 <div class="top"><h2>${title}</h2><p>Pick what Claude wants to do. Deputy answers live, from the owner’s cards.</p></div>
 <form class="rows" method="post" action="/try">${TRY_CALLS.map((c) => html`<div class="row">
 <div class="when">${toolOf(c)}</div>
