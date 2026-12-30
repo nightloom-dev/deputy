@@ -1194,6 +1194,65 @@ function copiesAway(args: string[], withValue: string[]): Category | null {
   return paths.length > 1 && /^[^/]*:/.test(paths.at(-1)!) ? "irreversible" : null;
 }
 
+// --- своё и чужое: установка вне проекта и временная база
+
+/** Флаги, называющие папку установки: у другого менеджера тот же флаг ничего не меняет. */
+const INSTALL_FOLDER: Record<string, string[]> = {
+  npm: ["--prefix", "-C"], pnpm: ["--dir", "-C", "--prefix"], yarn: ["--cwd"], bun: ["--cwd"],
+};
+
+/** Папка, названная буквально; `base` — достоверно известная папка оболочки, без неё годится только полный путь. */
+function knownFolder(base: string | undefined, target: string): string | undefined {
+  if (base === undefined && !/^(\/|(~|\$HOME|\$\{HOME\})(\/|$))/.test(target)) return undefined;
+  const path = resolveTarget(base ?? "/", target);
+  return /[$*?[{`~]/.test(path.replace(/^\/~(?=\/|$)/, "")) ? undefined : path;
+}
+
+/** Ставит ли менеджер пакеты в известную папку вне проекта. Папка выше проекта — не «вне»: модули в ней ему видны. */
+function installsOutside(words: string[], shell: string | undefined, root: string): boolean {
+  const [program, args, chdirs] = unwrap(words);
+  if (!Object.hasOwn(INSTALL_FOLDER, program)) return false;
+  const [sub = ""] = positional(args, NODE_FLAGS[program]!).filter((arg) => arg !== "true" && arg !== "false");
+  if (!NODE_DEPENDENCY[program]!.includes(sub)) return false;
+  if (words.some((word) => /^(-[a-z]*g|--global|--location|npm_config_)/i.test(word))) return false;
+  const start = chdirs.reduce(knownFolder, shell);
+  let folder = start;
+  const end = args.indexOf("--");
+  const own = end < 0 ? args : args.slice(0, end);
+  for (let i = 0; i < own.length; i++) {
+    const [flag = "", value] = own[i]!.split(/=(.*)/s);
+    // npm и pnpm принимают сокращения длинных флагов (`--prefi`, `--glob`): куда тогда ставит — не гадаем.
+    const short = /^--?([a-z]{2,})$/.exec(flag)?.[1];
+    if (short && (program === "npm" || program === "pnpm") &&
+      ["prefix", "dir", "global", "location"].some((full) => full.startsWith(short) && flag !== `--${full}`)) return false;
+    if (INSTALL_FOLDER[program]!.includes(flag)) folder = knownFolder(start, value ?? own[++i] ?? "");
+  }
+  if (folder === undefined) return false;
+  const path = folder.replace(/^\/~(?=\/|$)/, /^\/(home\/[^/]+|root)(?=\/)/.exec(root)?.[0] ?? "/~");
+  const within = (inner: string, outer: string) => inner === outer || inner.startsWith(posix.join(outer, "/"));
+  return !within(path, root) && !within(root, path);
+}
+
+/** Флаги подключения к PostgreSQL — у `createdb` и `dropdb` обязаны совпасть: иначе это разные серверы. */
+const PG_CONNECTION: [string, string][] = [["-h", "--host"], ["-p", "--port"], ["-U", "--username"], ["", "--maintenance-db"]];
+const PG_OTHER = ["-w", "--no-password", "-W", "--password", "-e", "--echo"];
+const PG_OWN: Record<string, string[]> = {
+  createdb: ["-O", "--owner", "-T", "--template", "-E", "--encoding", "-l", "--locale", "-D", "--tablespace"],
+  dropdb: ["--if-exists", "-f", "--force"],
+};
+const PG_VALUED = [...PG_CONNECTION.map(([, long]) => long), ...PG_OWN.createdb!.filter((flag) => flag.startsWith("--"))];
+
+/** Сервер и имя базы из буквального `createdb X` или `dropdb X`; незнакомый флаг или имя из переменной — `null`. */
+function databaseOf(words: string[]): string | null {
+  const [program = "", ...args] = words;
+  if (!Object.hasOwn(PG_OWN, program)) return null;
+  const { flags, rest } = options(args, "hpUOTElD", PG_VALUED);
+  const allowed = [...PG_CONNECTION.flat(), ...PG_OTHER, ...PG_OWN[program]!];
+  const [name = ""] = rest;
+  if (rest.length !== 1 || !/^[A-Za-z_][\w-]*$/.test(name) || flags.some(([flag]) => !allowed.includes(flag))) return null;
+  return JSON.stringify([...PG_CONNECTION.map((names) => lastValue(flags, names) ?? null), name]);
+}
+
 /** Категория по самой команде, без учёта путей. */
 function inspect(words: string[]): Category | null {
   const [program, args] = unwrap(words);
@@ -1463,6 +1522,9 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
   const closers = closersOf(commands);
   let opened = 0;
   let lost = false; // папка оболочки дальше неизвестна
+  // Что достоверно, пока команды связаны через `&&`: папка после `cd` и базы, созданные этим же вызовом.
+  let sure: string | undefined = top ? start : undefined;
+  const created = new Set<string>();
   // Вывод в файл или в `>( … )` уносит имя из `.claude` дальше конвейера: `ls -d .claude > l; xargs rm < l`.
   const writes = script.includes(">(") || commands.some((command) => command.writes);
   for (const [index, command] of commands.entries()) {
@@ -1470,6 +1532,14 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     for (let i = 0; i < open; i++) subshells.push([dirs, list]);
     if (open) list = dirs;
     const piped = previous?.op === "|" ? previous : undefined;
+    if (previous && previous.op !== "&&" && previous.op !== "|") {
+      sure = undefined;
+      created.clear();
+    }
+    // Что эта команда выполнилась удачно, дальше по `&&` верно только вне составных и не после `||`.
+    const binding = op === "&&" && !groups.length && !command.definition && [undefined, "&&", ";"].includes(previous?.op);
+    const known = sure === (dirs[0] ?? ctx.cwd) ? sure : undefined;
+    if (words.some((word) => /^PG[A-Z]+(\+?=|$)/.test(word))) created.clear(); // сменили сервер
     const named = words[0] === "function"; // `function f { … }`
     const code = codeOf(command);
     const [program, args, chdirs] = unwrap(code);
@@ -1527,7 +1597,18 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
       searches.push(search);
     }
     for (let i = 0; i < open; i++) groups.push({ input, output: [] });
-    found.push(inspect(code));
+    const database = databaseOf(words);
+    const temporary = words[0] === "dropdb" && database !== null && created.delete(database);
+    if (words[0] === "createdb" && database !== null && binding) created.add(database);
+    const category = temporary ? null : inspect(code);
+    found.push(category === "dependency" && installsOutside(code, known, ctx.cwd) ? null : category);
+    if (words[0] === "cd" && binding && !args.includes("-")) sure = knownFolder(known, positional(args)[0] ?? "~");
+    else if (words.some((word) => /^(cd|pushd|popd)$/.test(word))) sure = undefined;
+    // `eval` и `source` меняют и папку оболочки, и окружение с адресом сервера: дальше ничего не достоверно.
+    if (/^(eval|source|\.)$/.test(program)) {
+      sure = undefined;
+      created.clear();
+    }
     const printed: Search[] = [];
     found.push(classifyPackageScript(code, ctx, dir, input, printed));
     feed = [...feed, ...printed];
