@@ -1,0 +1,38 @@
+/* The landing page, the live night and the try-it page: the shared tokens, and sizes for large pictures. */
+@import '../ds/tokens.css';
+
+:root {
+  --slipped: var(--signal); /* got past the deputy */
+
+  --size-hero: clamp(2.6rem, 1.3rem + 4.7vw, 5.6rem);
+  --size-title: clamp(2rem, 1.35rem + 2.4vw, 3.4rem);
+  --size-large: clamp(1.4rem, 1.15rem + 1vw, 2rem);
+  --size-lead: clamp(1.15rem, 1.05rem + 0.45vw, 1.4rem);
+  --size-body: 1.0625rem;
+  --size-small: 0.9375rem;
+
+  --gutter: clamp(1.25rem, 6vw, 6rem);
+  --page: 82rem;
+  /* The left and right edge of the content, the same for text on the sky and text on paper. */
+  --edge: max(var(--gutter), calc((100% - var(--page)) / 2));
+  --bar: 4.5rem;
+}
+
+/* The interface is dark while the night runs and light in the morning. The hour decides, not a setting. */
+:root, [data-hour='day'] {
+  --raised: var(--snow-shade);
+  --board: #ffffff;
+  --board-ink: var(--ink);
+  --post: #1f2c27;
+  --button: var(--ink);
+  --button-fg: var(--snow);
+}
+[data-hour='night'] {
+  --raised: var(--night-raised);
+  --board: #e9efe9;
+  --board-ink: var(--ink);
+  --post: #090f0d;
+  --button: var(--frost);
+  --button-fg: var(--night);
+}
+@media (max-width: 47.99rem) { :root { --bar: 4rem; } }

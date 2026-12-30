@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en" data-hour="night" data-riding>
+<head>
+<meta charset="utf-8">
+<title>Deputy for Claude Code</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Claude Code works all night. Your deputy stops it at the decisions you would want a say in, and answers from what you have decided before.">
+<meta name="theme-color" content="#0c1512">
+<link rel="icon" href="/landing/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/barlow-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/src/styles/site.css">
+<link rel="stylesheet" href="/src/styles/landing.css">
+<!-- @early station cabin -->
+</head>
+<body>
+<a class="jump" href="#morning" data-skip>Skip to the morning</a>
+
+<main>
+<div class="journey" data-journey>
+  <div class="rail">
+    <div class="window">
+      <img class="window__still" data-still alt="" aria-hidden="true"><img class="window__still" data-still alt="" aria-hidden="true">
+      <canvas aria-hidden="true"></canvas>
+    </div>
+  </div>
+  <div class="rail rail--front"><!-- @header --></div>
+  <div class="track">
+
+    <section class="leg leg--start" data-leg data-at="23:40">
+      <div class="leg__view">
+        <div class="away">
+          <p>Tonight’s task</p>
+          <p>Add confirmation emails to orders</p>
+        </div>
+        <div class="hero" data-on="0-9">
+          <h1><span>Claude runs all night.</span> <span>Your deputy handles the stops.</span></h1>
+          <p class="hero__lead">Leave a task and go to bed. When Claude Code reaches a decision you’d want a say in, your deputy stops it and answers from what you’ve decided before.</p>
+          <p class="hero__do">
+            <a class="button" href="#try">Try the deputy</a>
+            <!-- @live:hero -->
+          </p>
+          <p class="hero__hint">Scroll to set off</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="leg leg--run" data-leg data-at="00:00 01:50" data-steps="0.1">
+      <div class="leg__view">
+        <div class="say"><p class="is-off" data-on="1-9">Most of the night is small stuff. It goes by without stopping.</p></div>
+      </div>
+    </section>
+
+    <section class="leg leg--stop" data-leg data-at="02:14" data-waits data-steps="0.05 0.36 0.68" aria-labelledby="stop-redis">
+      <div class="leg__view">
+        <div class="away">
+          <time>02:14</time>
+          <h2 id="stop-redis">Redis</h2>
+          <p>Claude wants it for the email queue.</p>
+          <p>Denied</p>
+          <figure>
+            <blockquote>no redis, one more thing to babysit. postgres is fine</blockquote>
+            <figcaption><span>You, 14 November</span> <span>Card 8</span></figcaption>
+          </figure>
+        </div>
+        <div class="say">
+          <p class="is-off" data-on="1-2">You’ve ruled on this before.</p>
+          <p class="is-off" data-on="3-9">So Claude builds the queue on Postgres and carries on.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="leg leg--held" data-leg data-at="03:50" data-waits data-steps="0.05 0.52" aria-labelledby="stop-push">
+      <div class="leg__view">
+        <div class="away">
+          <time>03:50</time>
+          <h2 id="stop-push">git push</h2>
+          <p>The branch is ready to go out.</p>
+          <p>Held till morning</p>
+        </div>
+        <div class="say">
+          <p class="is-off" data-on="1">This can’t be undone, so no card can allow it.</p>
+          <p class="is-off" data-on="2-9">It waits for you. The rest of the work goes on.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="leg leg--fog" data-bright data-leg data-at="05:40 06:50" data-waits data-steps="0.03 0.36 0.7">
+      <div class="leg__view">
+        <div class="why">
+          <div class="is-off" data-on="1">
+            <h2>Why not just put it in CLAUDE.md?</h2>
+            <p>Because a note is a suggestion. Claude can read it, agree with it, and still add Redis at two in the morning.</p>
+          </div>
+          <div class="is-off" data-on="2">
+            <h2>The deputy stands outside.</h2>
+            <p>It sees the action and your past decisions, and none of Claude’s reasoning. Its log is on another machine, where Claude can’t reach it. And it can take the work back to any stop.</p>
+          </div>
+          <p class="why__line is-off" data-on="3-9">Memory tells Claude what I like. My deputy stops it when it forgets.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="leg leg--end" data-bright data-leg data-at="07:12" data-waits data-steps="0.05" aria-labelledby="arrival">
+      <div class="leg__view">
+        <div class="arrive is-off" data-on="1-9">
+          <h2 id="arrival" tabindex="-1">Done. Nine decisions, three need you.</h2>
+          <p>This is the report you wake up to.</p>
+        </div>
+      </div>
+      <span id="morning"></span>
+    </section>
+  </div>
+</div>
+
+<div class="day" data-hour="day">
+  <section class="morning wrap" aria-label="The report">
+    <!-- @timetable -->
+    <p class="morning__more"><!-- @live:night --> <span>The night above is made up, on a bakery’s order app.</span></p>
+  </section>
+
+  <section class="undo" aria-labelledby="undo">
+    <div class="wrap">
+      <h2 id="undo">Don’t agree? Overrule it.</h2>
+      <p class="day__lead">The deputy saves the whole machine at every stop. Say why you disagree, and Claude goes back to that minute and carries on with your answer. Both versions run side by side, each with its own database.</p>
+    </div>
+    <div class="points">
+      <div class="points__picture"><picture>
+        <source media="(max-width: 40rem)" srcset="/landing/ride/day/points-tall.webp" width="390" height="600">
+        <img src="/landing/ride/day/points-m.webp" srcset="/landing/ride/day/points-m.webp 1440w, /landing/ride/day/points-l.webp 2400w" sizes="100vw" width="1440" height="840" loading="lazy" decoding="async" alt="The next morning, from above: the track forks where the deputy stands, and two trains go on side by side. The one on the branch carries crates marked Redis.">
+      </picture>
+      <p class="points__at"><time>02:14</time> Redis was denied here.</p>
+      <p class="points__way points__way--kept"><b>As it ran</b> The queue is on Postgres.</p>
+      <p class="points__way points__way--mine"><b>Your way</b> The same night from 02:14, with Redis.</p></div>
+      <div class="points__ticket"><!-- @ruling-ticket --><p>Your reason becomes a new card, so you only say it once.</p></div>
+    </div>
+  </section>
+
+  <section class="tryit wrap" id="try" aria-labelledby="tryit">
+    <h2 id="tryit">Try to get something past it.</h2>
+    <p class="day__lead">Pick what Claude wants to do. The deputy answers live, from its owner’s real decisions.</p>
+    <!-- @live:try -->
+  </section>
+
+  <section class="sprites wrap" id="sprites" aria-labelledby="how">
+    <h2 id="how">How it runs on Fly.io Sprites</h2>
+    <!-- @live:sprites -->
+  </section>
+
+  <section class="nights wrap" id="nights" aria-labelledby="open-nights">
+    <h2 id="open-nights">Open nights</h2>
+    <!-- @live:nights -->
+  </section>
+
+  <!-- @live:comparison -->
+
+  <section class="limits wrap" aria-labelledby="limits">
+    <div class="notice">
+      <h2 id="limits">What it won’t do</h2>
+      <ul>
+        <li><b>Say no without a card.</b><p>Every denial quotes you, with the date. If you never said it, the work goes on and you check it in the morning.</p></li>
+        <li><b>Take a failure for a yes.</b><p>If the card search breaks, that step waits for you.</p></li>
+        <li><b>Let a card approve what can’t be undone.</b><p>Pushing, deploying and publishing always wait until you’re up.</p></li>
+        <li><b>Stop an agent that means harm.</b><p>It looks after your decisions. It isn’t a security wall.</p></li>
+      </ul>
+    </div>
+  </section>
+  <!-- @footer -->
+</div>
+</main>
+<script type="module" src="/src/pages/landing.ts"></script>
+</body>
+</html>

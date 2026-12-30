@@ -5,8 +5,9 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { dirname } from "node:path";
+import { dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { z } from "zod";
 import { CardSchema, NightLimitsSchema, RulesSchema, type Decide, type EvalResults, type Night } from "../contract.ts";
 import { CardIdTaken, openDb, type Db, type Run } from "./db.ts";
@@ -14,7 +15,8 @@ import { makeDecide } from "./decide.ts";
 import { makeJudge } from "./judge.ts";
 import { makeKeepAwake, makeNight, makeRunner } from "./night.ts";
 import { cardsPage } from "./pages/cards.ts";
-import { homePage, publicRunPage } from "./pages/public.ts";
+import { homePage } from "./pages/home.ts";
+import { publicRunPage } from "./pages/public.ts";
 import { asked, type Forks } from "./pages/redo.ts";
 import { reportPage } from "./pages/report.ts";
 import { loadResults } from "./pages/results.ts";
@@ -30,7 +32,7 @@ export type Deps = {
   now?: () => Date; // the clock of the /try limits, the same one the database uses
 };
 
-type Reply = { status: number; type?: string; body?: string | Buffer; location?: string; keep?: true };
+type Reply = { status: number; type?: string; body?: string | Buffer; location?: string; keep?: true; gzip?: boolean };
 type Route = {
   method: "GET" | "POST";
   path: RegExp;
@@ -57,6 +59,32 @@ const fontRoute: Route = {
   handle: (_req, name) => {
     const body = FONTS.get(name);
     return body ? { status: 200, type: "font/woff2", body, keep: true } : NOT_FOUND;
+  },
+};
+
+/** The files of the landing page (ADR-0034), all but its template. What is not a picture is sent compressed. */
+const LANDING_DIR = new URL("pages/landing/", import.meta.url);
+const LANDING_TYPES: Record<string, string> = {
+  ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".wasm": "application/wasm",
+  ".svg": "image/svg+xml", ".webp": "image/webp",
+};
+const LANDING = new Map(readdirSync(LANDING_DIR, { recursive: true, encoding: "utf8" }).flatMap((name) => {
+  const type = LANDING_TYPES[extname(name)];
+  if (!type) return [];
+  const body = readFileSync(new URL(name, LANDING_DIR));
+  return [[name, { type, body, packed: type === "image/webp" ? undefined : gzipSync(body) }] as const];
+}));
+const landingRoute: Route = {
+  method: "GET",
+  path: /^\/landing\/(.+)$/,
+  handle: (req, name) => {
+    const file = LANDING.get(name);
+    if (!file) return NOT_FOUND;
+    const { type, body, packed } = file;
+    const reply = { status: 200, type, keep: true } as const;
+    if (!packed) return { ...reply, body };
+    const gzip = /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
+    return { ...reply, body: gzip ? packed : body, gzip };
   },
 };
 
@@ -280,9 +308,9 @@ const publicRoutes = (deps: Deps): Route[] => [
     method: "GET",
     path: /^\/$/,
     handle: () => {
-      const { db, videoUrl, results, translations } = deps;
+      const { db, videoUrl, results } = deps;
       const nights = db.listRuns().filter((run) => run.public).map((run) => nightData(db, run));
-      return htmlPage(homePage(nights, { videoUrl, results, translations }));
+      return htmlPage(homePage(nights, { videoUrl, results }));
     },
   },
   {
@@ -311,10 +339,11 @@ async function dispatch(routes: Route[], req: IncomingMessage): Promise<Reply> {
   return NOT_FOUND;
 }
 
-function send(res: ServerResponse, { status, type, body, location, keep }: Reply): void {
+function send(res: ServerResponse, { status, type, body, location, keep, gzip }: Reply): void {
   res.writeHead(status, {
     ...(type && { "content-type": typeof body === "string" ? `${type}; charset=utf-8` : type }),
     ...(keep && { "cache-control": "public, max-age=86400" }),
+    ...(gzip !== undefined && { vary: "accept-encoding", ...(gzip && { "content-encoding": "gzip" }) }),
     ...(location && { location }),
     "x-content-type-options": "nosniff",
   });
@@ -335,7 +364,7 @@ const service = (routes: Route[], port: number): Server =>
 /** Starts both services; port 0 is any free one. */
 export const listen = (deps: Deps, ports = { admin: 8081, http: 8080 }): { admin: Server; http: Server } => ({
   admin: service([...adminRoutes(deps), fontRoute], ports.admin),
-  http: service([...publicRoutes(deps), fontRoute], ports.http),
+  http: service([...publicRoutes(deps), fontRoute, landingRoute], ports.http),
 });
 
 /** The app address on a Sprite from the DEPUTY_APP_URL template (A-63); no `{sprite}`, no address. */

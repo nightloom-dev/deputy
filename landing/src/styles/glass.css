@@ -1,0 +1,46 @@
+/* Where the glass is: the sums of src/ride/lens.ts for the page, so that words keep inside the window ---------------------- */
+.journey, .live {
+  --svh: 1vh; --lvh: 1vh; --w: 1vw;
+  /* One pixel of the picture that the window was painted in. */
+  --p: max(100 * var(--svh) / 900, 100 * var(--lvh) / 950);
+  --glass-x: calc(50 * var(--w) - 638.4 * var(--p) - max(-140 * var(--p), 50 * var(--w) - 720 * var(--p)));
+  --glass-y: calc(91.7 * var(--p));
+  --rail: calc(44 * var(--p));
+  --pad-x: clamp(0.75rem, 2.2 * var(--w), 2.5rem);
+  --pad-y: clamp(0.6rem, 2.4 * var(--w), 2.1rem);
+  --words-x: calc(var(--glass-x) + var(--pad-x));
+  --words-y: calc(var(--glass-y) + var(--pad-y));
+  /* The curtain hangs over the right end of the glass. */
+  --words-w: calc(100 * var(--w) - var(--words-x) - 150 * var(--p) - var(--pad-x));
+  --size-say: clamp(1.7rem, min(1.5rem + 2.9 * var(--w), 7.3 * var(--lvh)), 5.25rem);
+  --size-note: clamp(1rem, 20 * var(--p), 1.75rem);
+}
+/* The journey fills the phone's screen with its address bar gone, the pane only what is left with it there. */
+@supports (height: 1svh) { .journey, .live { --svh: 1svh; --lvh: 1svh; } .journey { --lvh: 1lvh; } }
+@supports (width: 1cqw) { .journey { --w: 1cqw; } }
+/* The pane is never lower than this (pane.css), however low the window is. */
+@media (max-height: 34rem) { .live { --svh: 0.34rem; --lvh: 0.34rem; } }
+@media (max-aspect-ratio: 6/5) {
+  .journey {
+    --p: max(100 * var(--svh) / 844, 100 * var(--lvh) / 900);
+    /* The narrower the phone, the farther it stands from the glass. */
+    --glass-x: calc(27.9 * var(--p) + 0.4 * max(0px, 390 * var(--p) - 100 * var(--w)));
+    --glass-y: calc(76.3 * var(--p) + 0.86 * max(0px, 390 * var(--p) - 100 * var(--w)));
+    --rail: calc(42 * var(--p));
+    --words-w: calc(100 * var(--w) - 2 * var(--words-x));
+    --size-say: clamp(1.7rem, 8.4 * var(--w), 3.6rem);
+    --size-note: clamp(1rem, 17 * var(--p), 1.5rem);
+  }
+}
+/* The same for the pane, which is upright in some windows that are not. */
+@media (max-aspect-ratio: 6/5), (max-height: 34rem) and (max-width: 40.8rem) {
+  .live {
+    --p: max(100 * var(--svh) / 844, 100 * var(--lvh) / 900);
+    --glass-x: calc(27.9 * var(--p) + 0.4 * max(0px, 390 * var(--p) - 100 * var(--w)));
+    --glass-y: calc(76.3 * var(--p) + 0.86 * max(0px, 390 * var(--p) - 100 * var(--w)));
+    --rail: calc(42 * var(--p));
+    --words-w: calc(100 * var(--w) - 2 * var(--words-x));
+    --size-say: clamp(1.7rem, 8.4 * var(--w), 3.6rem);
+    --size-note: clamp(1rem, 17 * var(--p), 1.5rem);
+  }
+}

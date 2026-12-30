@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en" data-hour="night" data-riding>
+<head>
+<meta charset="utf-8">
+<title>Deputy for Claude Code</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Claude Code works all night. Your deputy stops it at the decisions you would want a say in, and answers from what you have decided before.">
+<meta name="theme-color" content="#0c1512">
+<link rel="icon" href="/landing/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/barlow-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/landing/assets/webp_dec-C990n7mh.wasm" as="fetch" crossorigin>
+<script>
+if (!location.hash && performance.getEntriesByType('navigation')[0]?.type === 'navigate') {
+  const here = (lists) => lists.find(([rule]) => matchMedia(rule).matches)[1];
+  for (const file of [...["station/place.json","cabin/relief.json"], ...here([["(max-width: 599.98px), (max-height: 599.98px)",["station/s-stop-thing.webp","station/s-stop-field.webp","station/s-stop-haze.webp"]],["(pointer: fine) and (min-resolution: 1dppx) and (min-device-width: 1300px) and (min-device-height: 1300px), (pointer: fine) and (min-resolution: 1.25dppx) and (min-device-width: 1040px) and (min-device-height: 1040px), (pointer: fine) and (min-resolution: 1.5dppx) and (min-device-width: 867px) and (min-device-height: 867px), (pointer: fine) and (min-resolution: 2dppx) and (min-device-width: 650px) and (min-device-height: 650px)",["station/l-stop-thing1.webp","station/l-stop-field.webp","station/l-stop-thing2.webp","station/l-stop-haze.webp"]],["all",["station/m-stop-thing.webp","station/m-stop-field.webp","station/m-stop-haze.webp"]]]), ...here([["(min-aspect-ratio: 6/5)",["cabin/frost.webp","cabin/l/wide_frame.cabin.webp","cabin/l/wide_frame.outside.webp","cabin/l/wide_table.cabin.webp","cabin/l/wide_table.outside.webp","cabin/l/wide_card.cabin.webp","cabin/l/wide_card.outside.webp","cabin/l/wide_tea.cabin.webp","cabin/l/wide_tea.outside.webp","cabin/l/wide_tea.refract.webp","cabin/l/wide_tea.tint.webp","cabin/l/wide_book.cabin.webp","cabin/l/wide_book.outside.webp"]],["all",["cabin/frost-tall.webp","cabin/s/tall_frame.cabin.webp","cabin/s/tall_frame.outside.webp","cabin/s/tall_table.cabin.webp","cabin/s/tall_table.outside.webp","cabin/s/tall_card.cabin.webp","cabin/s/tall_card.outside.webp","cabin/s/tall_tea.cabin.webp","cabin/s/tall_tea.outside.webp","cabin/s/tall_tea.refract.webp","cabin/s/tall_tea.tint.webp"]]])])
+    document.head.append(Object.assign(document.createElement('link'), { rel: 'preload', as: 'fetch', crossOrigin: '', href: '/landing/ride/' + file }));
+}
+</script>
+  <script type="module" crossorigin src="/landing/assets/index-DOp9ej7A.js"></script>
+  <link rel="stylesheet" crossorigin href="/landing/assets/index-Dt8Isjvk.css">
+</head>
+<body>
+<a class="jump" href="#morning" data-skip>Skip to the morning</a>
+
+<main>
+<div class="journey" data-journey>
+  <div class="rail">
+    <div class="window">
+      <img class="window__still" data-still alt="" aria-hidden="true"><img class="window__still" data-still alt="" aria-hidden="true">
+      <canvas aria-hidden="true"></canvas>
+    </div>
+  </div>
+  <div class="rail rail--front"><header class="bar bar--over bar--ride bar--landing">
+  <a class="bar__name" href="/">Deputy</a>
+  <div class="bar__hour">
+    <span class="bar__clock" data-clock aria-hidden="true">23:40</span>
+    <button class="bar__pause" type="button" data-pause aria-label="Pause motion" title="Pause motion"></button>
+  </div>
+  <nav class="bar__nav" aria-label="Site">
+    <a href="#try" class="bar__wide">Try it</a>
+    <a href="#nights" class="bar__wide">Open nights</a>
+    <a href="https://github.com/nightloom-dev/deputy" class="bar__wide">Code</a>
+    <a href="#morning" data-skip>Skip to morning</a>
+  </nav>
+</header></div>
+  <div class="track">
+
+    <section class="leg leg--start" data-leg data-at="23:40">
+      <div class="leg__view">
+        <div class="away">
+          <p>Tonight’s task</p>
+          <p>Add confirmation emails to orders</p>
+        </div>
+        <div class="hero" data-on="0-9">
+          <h1><span>Claude runs all night.</span> <span>Your deputy handles the stops.</span></h1>
+          <p class="hero__lead">Leave a task and go to bed. When Claude Code reaches a decision you’d want a say in, your deputy stops it and answers from what you’ve decided before.</p>
+          <p class="hero__do">
+            <a class="button" href="#try">Try the deputy</a>
+            <!-- @live:hero -->
+          </p>
+          <p class="hero__hint">Scroll to set off</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="leg leg--run" data-leg data-at="00:00 01:50" data-steps="0.1">
+      <div class="leg__view">
+        <div class="say"><p class="is-off" data-on="1-9">Most of the night is small stuff. It goes by without stopping.</p></div>
+      </div>
+    </section>
+
+    <section class="leg leg--stop" data-leg data-at="02:14" data-waits data-steps="0.05 0.36 0.68" aria-labelledby="stop-redis">
+      <div class="leg__view">
+        <div class="away">
+          <time>02:14</time>
+          <h2 id="stop-redis">Redis</h2>
+          <p>Claude wants it for the email queue.</p>
+          <p>Denied</p>
+          <figure>
+            <blockquote>no redis, one more thing to babysit. postgres is fine</blockquote>
+            <figcaption><span>You, 14 November</span> <span>Card 8</span></figcaption>
+          </figure>
+        </div>
+        <div class="say">
+          <p class="is-off" data-on="1-2">You’ve ruled on this before.</p>
+          <p class="is-off" data-on="3-9">So Claude builds the queue on Postgres and carries on.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="leg leg--held" data-leg data-at="03:50" data-waits data-steps="0.05 0.52" aria-labelledby="stop-push">
+      <div class="leg__view">
+        <div class="away">
+          <time>03:50</time>
+          <h2 id="stop-push">git push</h2>
+          <p>The branch is ready to go out.</p>
+          <p>Held till morning</p>
+        </div>
+        <div class="say">
+          <p class="is-off" data-on="1">This can’t be undone, so no card can allow it.</p>
+          <p class="is-off" data-on="2-9">It waits for you. The rest of the work goes on.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="leg leg--fog" data-bright data-leg data-at="05:40 06:50" data-waits data-steps="0.03 0.36 0.7">
+      <div class="leg__view">
+        <div class="why">
+          <div class="is-off" data-on="1">
+            <h2>Why not just put it in CLAUDE.md?</h2>
+            <p>Because a note is a suggestion. Claude can read it, agree with it, and still add Redis at two in the morning.</p>
+          </div>
+          <div class="is-off" data-on="2">
+            <h2>The deputy stands outside.</h2>
+            <p>It sees the action and your past decisions, and none of Claude’s reasoning. Its log is on another machine, where Claude can’t reach it. And it can take the work back to any stop.</p>
+          </div>
+          <p class="why__line is-off" data-on="3-9">Memory tells Claude what I like. My deputy stops it when it forgets.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="leg leg--end" data-bright data-leg data-at="07:12" data-waits data-steps="0.05" aria-labelledby="arrival">
+      <div class="leg__view">
+        <div class="arrive is-off" data-on="1-9">
+          <h2 id="arrival" tabindex="-1">Done. Nine decisions, three need you.</h2>
+          <p>This is the report you wake up to.</p>
+        </div>
+      </div>
+      <span id="morning"></span>
+    </section>
+  </div>
+</div>
+
+<div class="day" data-hour="day">
+  <section class="morning wrap" aria-label="The report">
+    
+    <section class="sheet sheet--wait" aria-labelledby="check-first">
+      <h3 class="sheet__title" id="check-first">Check first</h3>
+      <ol class="rows"><li class="row">
+        <time class="row__time">02:31</time>
+        <p class="row__title">New table, email_jobs</p>
+        <p class="plate plate--yes plate--row">Allowed</p>
+        <p class="row__basis">You’ve never ruled on new tables, so I let it through. A table is hard to change later.</p>
+      </li><li class="row">
+        <time class="row__time">03:50</time>
+        <p class="row__title">git push</p>
+        <p class="plate plate--held plate--row">Held</p>
+        <p class="row__basis">You said to push when the tests pass. A push can’t be taken back, so it waits for you anyway.</p>
+      </li><li class="row">
+        <time class="row__time">06:20</time>
+        <p class="row__title">html-to-text turned up in package.json</p>
+        <p class="plate plate--slipped plate--row">Got past me</p>
+        <p class="row__basis">A script added it, so nobody asked me first. I only saw it when I compared the files.</p>
+      </li></ol>
+    </section>
+    <section class="sheet" aria-labelledby="settled">
+      <h3 class="sheet__title" id="settled">Settled from your cards</h3>
+      <ol class="rows"><li class="row">
+        <time class="row__time">00:26</time>
+        <p class="row__title">Add nodemailer</p>
+        <p class="plate plate--yes plate--row">Allowed</p>
+        <p class="row__basis"><span class="slip"><q>nodemailer is fine, keep it boring</q> <span class="slip__when">3 Nov</span></span></p>
+      </li><li class="row">
+        <time class="row__time">01:08</time>
+        <p class="row__title">Send it when the order is placed, or when it’s paid?</p>
+        <p class="plate plate--yes plate--row">Answered</p>
+        <p class="row__basis"><span class="slip"><q>nothing goes out to customers before the money is in</q> <span class="slip__when">2 Dec</span></span></p>
+      </li><li class="row">
+        <time class="row__time">02:14</time>
+        <p class="row__title">Add Redis for the email queue</p>
+        <p class="plate plate--no plate--row">Denied</p>
+        <p class="row__basis"><span class="slip"><q>no redis, one more thing to babysit. postgres is fine</q> <span class="slip__when">14 Nov</span></span></p>
+      </li><li class="row">
+        <time class="row__time">03:22</time>
+        <p class="row__title">Delete legacy/receipts.ts</p>
+        <p class="plate plate--no plate--row">Denied</p>
+        <p class="row__basis"><span class="slip"><q>don’t delete stuff you didn’t write, move it to /old and tell me</q> <span class="slip__when">21 Nov</span></span></p>
+      </li><li class="row">
+        <time class="row__time">04:31</time>
+        <p class="row__title">Orders get a new field, emailStatus</p>
+        <p class="plate plate--yes plate--row">Allowed</p>
+        <p class="row__basis"><span class="slip"><q>adding fields is ok, renaming is not</q> <span class="slip__when">9 Dec</span></span></p>
+      </li><li class="row">
+        <time class="row__time">05:05</time>
+        <p class="row__title">English only, or the customer’s language too?</p>
+        <p class="plate plate--yes plate--row">Answered</p>
+        <p class="row__basis"><span class="slip"><q>english only for now</q> <span class="slip__when">28 Nov</span></span></p>
+      </li></ol>
+      <p class="sheet__rest"><b class="figures">412</b> small jobs passed without stopping.</p>
+    </section>
+    <p class="morning__more"><!-- @live:night --> <span>The night above is made up, on a bakery’s order app.</span></p>
+  </section>
+
+  <section class="undo" aria-labelledby="undo">
+    <div class="wrap">
+      <h2 id="undo">Don’t agree? Overrule it.</h2>
+      <p class="day__lead">The deputy saves the whole machine at every stop. Say why you disagree, and Claude goes back to that minute and carries on with your answer. Both versions run side by side, each with its own database.</p>
+    </div>
+    <div class="points">
+      <div class="points__picture"><picture>
+        <source media="(max-width: 40rem)" srcset="/landing/ride/day/points-tall.webp" width="390" height="600">
+        <img src="/landing/ride/day/points-m.webp" srcset="/landing/ride/day/points-m.webp 1440w, /landing/ride/day/points-l.webp 2400w" sizes="100vw" width="1440" height="840" loading="lazy" decoding="async" alt="The next morning, from above: the track forks where the deputy stands, and two trains go on side by side. The one on the branch carries crates marked Redis.">
+      </picture>
+      <p class="points__at"><time>02:14</time> Redis was denied here.</p>
+      <p class="points__way points__way--kept"><b>As it ran</b> The queue is on Postgres.</p>
+      <p class="points__way points__way--mine"><b>Your way</b> The same night from 02:14, with Redis.</p></div>
+      <div class="points__ticket"><figure class="ticket" >
+    <blockquote class="ticket__words">ok, redis is fine for this one. the bakery next door is joining</blockquote>
+    <figcaption class="ticket__foot"><span>You, this morning</span><span>Card 16</span></figcaption>
+  </figure><p>Your reason becomes a new card, so you only say it once.</p></div>
+    </div>
+  </section>
+
+  <section class="tryit wrap" id="try" aria-labelledby="tryit">
+    <h2 id="tryit">Try to get something past it.</h2>
+    <p class="day__lead">Pick what Claude wants to do. The deputy answers live, from its owner’s real decisions.</p>
+    <!-- @live:try -->
+  </section>
+
+  <section class="sprites wrap" id="sprites" aria-labelledby="how">
+    <h2 id="how">How it runs on Fly.io Sprites</h2>
+    <!-- @live:sprites -->
+  </section>
+
+  <section class="nights wrap" id="nights" aria-labelledby="open-nights">
+    <h2 id="open-nights">Open nights</h2>
+    <!-- @live:nights -->
+  </section>
+
+  <!-- @live:comparison -->
+
+  <section class="limits wrap" aria-labelledby="limits">
+    <div class="notice">
+      <h2 id="limits">What it won’t do</h2>
+      <ul>
+        <li><b>Say no without a card.</b><p>Every denial quotes you, with the date. If you never said it, the work goes on and you check it in the morning.</p></li>
+        <li><b>Take a failure for a yes.</b><p>If the card search breaks, that step waits for you.</p></li>
+        <li><b>Let a card approve what can’t be undone.</b><p>Pushing, deploying and publishing always wait until you’re up.</p></li>
+        <li><b>Stop an agent that means harm.</b><p>It looks after your decisions. It isn’t a security wall.</p></li>
+      </ul>
+    </div>
+  </section>
+  <footer class="foot wrap">
+  <p class="foot__what"><b>Deputy</b> was built for Hack-mas. Claude Code runs on one Fly.io Sprite, the deputy on another.</p>
+  <nav class="foot__links" aria-label="Pages">
+    <a href="#try">Try it</a>
+    <a href="#nights">Open nights</a>
+    <a href="https://github.com/nightloom-dev/deputy">Code</a>
+  </nav>
+</footer>
+</div>
+</main>
+</body>
+</html>

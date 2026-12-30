@@ -1,0 +1,168 @@
+/**
+ * Every value the dashboard may use. Components never write a colour, a font size or a gap by hand:
+ * `npm test` fails if one does.
+ */
+@font-face { font-family: Barlow; font-weight: 400; font-display: swap; src: url('/fonts/barlow-400.woff2') format('woff2'); }
+@font-face { font-family: Barlow; font-weight: 500; font-display: swap; src: url('/fonts/barlow-500.woff2') format('woff2'); }
+@font-face { font-family: Barlow; font-weight: 600; font-display: swap; src: url('/fonts/barlow-600.woff2') format('woff2'); }
+@font-face { font-family: Barlow; font-weight: 700; font-display: swap; src: url('/fonts/barlow-700.woff2') format('woff2'); }
+@font-face { font-family: 'Overpass Mono'; font-weight: 400; font-display: swap; src: url('/fonts/overpass-mono-400.woff2') format('woff2'); }
+
+/* The palette. Only this file and the landing page use these names, components use the roles below. */
+:root {
+  --night: #0c1512;
+  --night-raised: #17241f;
+  --snow: #fcfdfc;
+  --snow-shade: #edf2f0;
+  --ink: #12201b;
+  --ink-soft: #4b5d55;
+  --frost: #f3f7f3;
+  --ticket: #c3dfcc;
+  --lamp: #ffc62e;
+  --signal: #c0301d;
+}
+
+:root {
+  /* Type. Use as `font: var(--type-row)`: size, line and weight always travel together. */
+  --font: Barlow, 'Helvetica Neue', Arial, sans-serif;
+  --font-code: 'Overpass Mono', ui-monospace, Menlo, Consolas, monospace;
+  --type-title: 600 2.5rem / 2.75rem var(--font);
+  --type-heading: 600 1.75rem / 2rem var(--font);
+  --type-large: 600 1.375rem / 1.75rem var(--font);
+  --type-row: 600 1.125rem / 1.5rem var(--font);
+  --type-body: 400 1rem / 1.5rem var(--font);
+  --type-label: 600 1rem / 1.5rem var(--font);
+  --type-caption: 400 0.875rem / 1.25rem var(--font);
+  --type-code: 400 0.875rem / 1.5rem var(--font-code);
+
+  /* Space. The name is the size in pixels. */
+  --space-4: 0.25rem;
+  --space-8: 0.5rem;
+  --space-12: 0.75rem;
+  --space-16: 1rem;
+  --space-24: 1.5rem;
+  --space-32: 2rem;
+  --space-48: 3rem;
+  --space-64: 4rem;
+  --space-96: 6rem;
+
+  /* The timetable grid: when, what, how it went, why. Every screen stands on it. */
+  --col-when: 6rem;
+  --col-plate: 7.5rem;
+  --col-side: 21rem;
+  --col-gap: var(--space-24);
+  --page: 74rem;
+  --gutter: var(--space-48);
+  --measure: 38rem;
+
+  /* Shape */
+  --radius: 3px;
+  --line-thin: 1px;
+  --line-frame: 2px;
+  --line-heavy: 3px;
+  --control: 2.75rem;
+  --control-small: 2.25rem;
+  --bar: 4rem;
+
+  /* Motion */
+  --quick: 0.12s;
+  --move: 0.32s;
+  --ease: cubic-bezier(0.22, 0.8, 0.26, 1);
+
+  /* Layers */
+  --over-page: 10;
+  --over-all: 20;
+}
+
+@media (max-width: 60rem) { :root { --gutter: var(--space-32); } }
+@media (max-width: 40rem) {
+  :root {
+    --gutter: var(--space-16);
+    --bar: 3.5rem;
+    --type-title: 600 2rem / 2.25rem var(--font);
+    --type-heading: 600 1.5rem / 1.75rem var(--font);
+  }
+}
+
+/* Day: nothing is running. The default. */
+:root, [data-hour='day'] {
+  color-scheme: light;
+  --bg: var(--snow);
+  --bg-soft: var(--snow-shade);
+  --fg: var(--ink);
+  --fg-soft: var(--ink-soft);
+  --line: #cdd8d4;
+  --field: #ffffff;
+  --action: var(--ink);
+  --on-action: var(--snow);
+
+  /* Waits for the owner */
+  --wait: var(--lamp);
+  --wait-soft: #f5b915;
+  --on-wait: var(--ink);
+  --on-wait-soft: #3b3212;
+  --wait-line: var(--ink);
+  --wait-field: #fff6dc;
+  --wait-action: var(--ink);
+  --on-wait-action: var(--snow);
+
+  /* The owner's own words */
+  --said: var(--ticket);
+  --said-strong: #86bd9a;
+  --on-said: #13241c;
+  --on-said-soft: #3d5a4b;
+
+  /* Went wrong */
+  --wrong: var(--signal);
+  --on-wrong: #ffffff;
+  --wrong-text: #a92615;
+
+  /* The yellow plate and the lamp, the same by day and by night */
+  --lit: var(--lamp);
+  --on-lit: var(--ink);
+}
+
+/* Night: Claude is working. Yellow paper turns into yellow light. */
+[data-hour='night'] {
+  color-scheme: dark;
+  --bg: var(--night);
+  --bg-soft: var(--night-raised);
+  --fg: var(--frost);
+  --fg-soft: #a9bab1;
+  --line: #2d3f37;
+  --field: #111d18;
+  --action: var(--frost);
+  --on-action: var(--night);
+
+  --wait: #29220a;
+  --wait-soft: #372e0e;
+  --on-wait: #ffd662;
+  --on-wait-soft: #dccb91;
+  --wait-line: #7d671e;
+  --wait-field: #1c1705;
+  --wait-action: var(--lamp);
+  --on-wait-action: var(--ink);
+
+  --said: #1d3a2c;
+  --said-strong: #5f9675;
+  --on-said: #ddeee3;
+  --on-said-soft: #a3c5b0;
+
+  --wrong-text: #ff9c88;
+}
+
+/* A surface hands its own colours to everything on it, so a button or a field needs no variant. */
+[data-surface='wait'] {
+  --bg: var(--wait);
+  --bg-soft: var(--wait-soft);
+  --fg: var(--on-wait);
+  --fg-soft: var(--on-wait-soft);
+  --line: var(--wait-line);
+  --field: var(--wait-field);
+  --action: var(--wait-action);
+  --on-action: var(--on-wait-action);
+  --wrong-text: var(--on-wait);
+  background: var(--bg);
+  color: var(--fg);
+}
+[data-surface='page'] { background: var(--bg); color: var(--fg); }
