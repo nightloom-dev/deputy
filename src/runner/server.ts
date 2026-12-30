@@ -48,12 +48,12 @@ async function* noPrompt(): AsyncGenerator<SDKUserMessage> {}
 
 /** Текст продолжения (ADR-0025). Разрешение в нём не повторяем: Claude мог бы сделать уже выполненное ещё раз. */
 const CONTINUE =
-  "Работа прервалась из-за перезапуска машины. Проверь, что уже сделано, и продолжай задачу с места остановки";
+  "The work was interrupted by a machine restart. Check what is already done and continue the task from where it stopped";
 
 function continueText(verdict?: Verdict): string {
   if (!verdict || verdict.kind === "allow") return CONTINUE;
   const answers = Object.entries(verdict.answers ?? {}).map(([asked, chosen]) => `${asked} — ${[chosen].flat().join(", ")}`);
-  const title = verdict.kind === "answer" ? "Ответ на прерванный вопрос" : "Прерванный вызов отклонён";
+  const title = verdict.kind === "answer" ? "Answer to the interrupted question" : "The interrupted call was denied";
   return `${CONTINUE}.\n${title}: ${[...answers, verdict.reason].filter(Boolean).join("\n")}`;
 }
 
