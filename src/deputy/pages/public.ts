@@ -83,7 +83,7 @@ function example(nights: Report[], translations: Translations): Html | string {
 
 const CODE_URL = "https://github.com/nightloom-dev/deputy";
 const STEPS: [when: string, title: string, text: string][] = [
-  ["Two Sprites", "Claude Code works on one, Deputy runs on the other", "Deputy starts the night and watches it. Claude has no way back to Deputy or its records."],
+  ["Two Sprites", "Claude Code works on one, Deputy runs on the other", "Deputy starts the night and watches it. Its decisions stay on its own Sprite, and Claude cannot sign in there."],
   ["Checkpoint", "Claude’s Sprite is saved while a decision is made", "So the owner can come back to that moment in the morning."],
   ["Fork", "Redo opens that checkpoint as a new Sprite", "The same Claude session goes on with the owner’s answer. Both versions run side by side, each with its own database."],
   ["Connector", "Both reach Claude through the Sprites connector", "There is no model key on either Sprite."],
