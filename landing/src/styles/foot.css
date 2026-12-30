@@ -1,0 +1,6 @@
+.foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1.25rem 3rem; padding-block: clamp(5rem, 12vh, 8rem) 2.5rem; color: var(--fg-soft); }
+.foot__what { max-width: 32rem; }
+.foot__what b { color: var(--fg); }
+.foot__links { display: flex; flex-wrap: wrap; gap: 0.25rem 1.6rem; }
+.foot__links a { padding-block: 0.6rem; color: var(--fg); font-weight: 500; text-decoration: none; }
+.foot__links a:hover { text-decoration: underline; text-decoration-thickness: 2px; }

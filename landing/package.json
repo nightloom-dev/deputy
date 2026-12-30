@@ -1,0 +1,18 @@
+{
+  "name": "deputy-landing",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && rm -rf ../src/deputy/pages/landing/assets && vite build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  },
+  "dependencies": {
+    "@jsquash/webp": "^1.5.0",
+    "three": "0.188.0"
+  }
+}

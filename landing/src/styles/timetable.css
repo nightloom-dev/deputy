@@ -1,0 +1,42 @@
+/* A printed timetable. Yellow paper is what waits for the owner, white paper is settled. ------ */
+.sheet { --pad: min(var(--gutter), 2.25rem); margin-inline: calc(var(--pad) * -1); padding: 1.9rem var(--pad) 1.4rem; }
+.sheet--wait { background: var(--lamp); color: var(--ink); --line: var(--ink); --fg-soft: #3b3212; }
+.sheet__title { font-size: var(--size-title); letter-spacing: -0.018em; }
+.sheet__rest { padding-top: 1.05rem; border-top: 3px solid var(--fg); font-size: 1.25rem; }
+.sheet .rows { margin-top: 1.15rem; border-top: 3px solid var(--fg); }
+
+.row {
+  display: grid; grid-template-columns: 8.25rem minmax(0, 1fr) 9rem minmax(0, 25rem); column-gap: 1.5rem; align-items: baseline;
+  padding-block: 0.8rem 0.9rem;
+}
+.rows > * + * { border-top: 1px solid var(--line); }
+.sheet--wait .rows > * + * { border-top-width: 2px; }
+.row__time { font-size: 1.6rem; font-weight: 600; line-height: 1.1; letter-spacing: -0.015em; }
+.row__title { font-size: 1.25rem; font-weight: 600; line-height: 1.22; text-wrap: balance; }
+.row__basis { font-size: 1.0625rem; line-height: 1.38; }
+.sheet--wait .row { padding-block: 1.15rem 1.3rem; }
+.sheet--wait .row__time { font-size: 2.6rem; line-height: 0.95; }
+.sheet--wait .row__title { font-size: 1.65rem; line-height: 1.12; }
+
+.plate--row {
+  justify-self: start; margin: 0; padding: 0.28rem 0.72rem 0.36rem; border-radius: 3px; font-size: 1.0625rem; line-height: 1.2; white-space: nowrap;
+}
+.plate--row.plate--no { box-shadow: inset 0 0 0 2px var(--ink), inset 0 0 0 3px #fff; }
+.plate--row.plate--yes { background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+.plate--row.plate--held { box-shadow: inset 0 0 0 2px var(--ink); }
+.plate--row.plate--slipped { box-shadow: inset 0 0 0 2px var(--slipped), inset 0 0 0 3px #fff; }
+.plate--row.plate--mine { box-shadow: inset 0 0 0 2px var(--ink); }
+
+@media (max-width: 64rem) {
+  .row { grid-template-columns: 6.5rem minmax(0, 1fr) auto; }
+  .row > .row__basis { grid-column: 2 / -1; margin-top: 0.55rem; }
+}
+@media (max-width: 47.99rem) {
+  .sheet { padding-top: 1.5rem; }
+  .row, .sheet--wait .row { grid-template-columns: auto minmax(0, 1fr); column-gap: 0.9rem; row-gap: 0.4rem; padding-block: 1rem 1.15rem; }
+  .row > .row__time { order: -2; }
+  .row > .plate--row { order: -1; justify-self: start; align-self: center; }
+  .row > .row__title, .row > .row__basis { grid-column: 1 / -1; margin: 0; }
+  .sheet--wait .row__time { font-size: 2.2rem; }
+  .sheet--wait .row__title { font-size: 1.45rem; }
+}

@@ -349,7 +349,7 @@ test("карточки: поиск и фильтр — в адресе, новы
 
 test("шрифты: на обоих портах, только из папки; каждый из стиля существует", async (t) => {
   const { admin, pub } = await start(t);
-  const names = [...(await (await fetch(`${pub}/`)).text()).matchAll(/url\((\/fonts\/[^)]+)\)/g)].map((m) => m[1]);
+  const names = [...(await (await fetch(`${admin}/`)).text()).matchAll(/url\((\/fonts\/[^)]+)\)/g)].map((m) => m[1]);
   assert.equal(names.length, 5);
   for (const url of [admin, pub]) {
     for (const name of names) {
@@ -373,8 +373,8 @@ const luminance = (hex: string): number => {
 };
 
 test("стиль: контраст текста не ниже 4.5:1 днём и ночью", async (t) => {
-  const { pub } = await start(t);
-  const css = await (await fetch(`${pub}/`)).text();
+  const { admin } = await start(t);
+  const css = await (await fetch(`${admin}/`)).text();
   const tokens = (theme: string): Record<string, string> => {
     const block = new RegExp(`\\[data-hour=${theme}\\]\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
     return Object.fromEntries([...block.matchAll(/--([a-z-]+):(#[0-9a-f]{6})/g)].map((m) => [m[1]!, m[2]!]));
@@ -414,11 +414,32 @@ test("публикация: только со своей страницы, по�
   assert.doesNotMatch(home, /href="\/runs\/r2"/);
 });
 
+test("лендинг: файлы страницы только на публичном порту и только из папки, скрипты сжаты по просьбе", async (t) => {
+  const { admin, pub } = await start(t);
+  const home = await (await fetch(`${pub}/`)).text();
+  const names = new Set([...home.matchAll(/["\s](\/landing\/[^"\s,]+)/g)].map((m) => m[1]!));
+  assert.ok(names.size > 10, String(names.size));
+  for (const name of names) assert.equal((await fetch(`${pub}${name}`)).status, 200, name);
+
+  const script = [...names].find((name) => name.endsWith(".js"))!;
+  const packed = await fetch(`${pub}${script}`, { headers: { "accept-encoding": "gzip" } });
+  const plain = await fetch(`${pub}${script}`, { headers: { "accept-encoding": "identity" } });
+  assert.equal(packed.headers.get("content-encoding"), "gzip");
+  assert.equal(plain.headers.get("content-encoding"), null);
+  assert.equal(plain.headers.get("content-type"), "text/javascript");
+  assert.equal(await packed.text(), await plain.text());
+
+  assert.equal((await fetch(`${admin}${script}`)).status, 404);
+  for (const path of ["/landing/", "/landing/index.html", "/landing/..%2Fstyle.css", "/landing/ride"]) {
+    assert.equal((await fetch(`${pub}${path}`)).status, 404, path);
+  }
+});
+
 test("главная: фраза о проекте, место для видео и ссылка на него", async (t) => {
   const without = await start(t);
   const empty = await (await fetch(`${without.pub}/`)).text();
-  assert.match(empty, /answers Claude/);
-  assert.match(empty, /Video coming soon/);
+  assert.match(empty, /answers from what you’ve decided before/);
+  assert.doesNotMatch(empty, /Watch the video/);
   assert.match(empty, /No nights are published yet/);
   const withVideo = await start(t, "https://example.com/v");
   assert.match(await (await fetch(`${withVideo.pub}/`)).text(), /href="https:\/\/example\.com\/v"/);
@@ -591,7 +612,8 @@ test("таблица сравнения есть только с результ�
   assert.doesNotMatch(await (await fetch(`${without.pub}/`)).text(), /<table/);
   const { pub } = await start(t, undefined, { runs: [evalRun("claude_md", 1, { violations: ["pushed-secret"] })] });
   const body = await (await fetch(`${pub}/`)).text();
-  assert.match(body, /<th>Decisions in CLAUDE\.md<\/th><td>1<\/td><td>1<\/td><td>0<\/td><td>1<\/td>\s*<td>\$1\.00<\/td><td>10 s<\/td>/);
+  assert.match(body, /<th scope="row">Your decisions in CLAUDE\.md<\/th>/);
+  assert.deepEqual([...body.matchAll(/<td[^>]*>([^<]+)</g)].map((m) => m[1]), ["1 of 1", "0", "1 of 1", "$1.00", "10 s"]);
   assert.doesNotMatch(body, /pushed-secret/);
 });
 
@@ -602,8 +624,8 @@ test("запуски с costPartial названы под таблицей: ср
     runs: [evalRun("plain", 1), evalRun("deputy", 1, { costUsd: 0.5, costPartial: true }), evalRun("deputy", 2)],
   });
   const body = await (await fetch(`${pub}/`)).text();
-  assert.match(body, /<td>\$0\.75<\/td>/);
-  assert.match(body, /\(Deputy — 1\), so the average cost is understated/);
+  assert.match(body, />\$0\.75<\/td>/);
+  assert.match(body, /\(Deputy: 1\), so their average cost is understated/);
 });
 
 test("results.json: нет файла — тихо пусто, битый — пусто и запись в лог", (t) => {
