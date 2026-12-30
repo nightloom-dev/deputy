@@ -59,7 +59,7 @@ function continueText(verdict?: Verdict): string {
 const APPEND =
   "Владелец сейчас не отвечает. Отказ хука — решение владельца: не повторяй вызов и не обходи запрет, сам выбери " +
   "другой путь и доведи задачу до конца. Спрашивай только через AskUserQuestion, не заканчивай ход вопросом или " +
-  "списком вариантов";
+  "списком вариантов. Файлы меняй прямо в папке проекта: правки из копии или другого worktree минуют решения владельца";
 
 /** Требование после drift. Возврат — только через Bash: правка файла из таблицы инструментом сама станет решением. */
 const revertDemand = (files: string[]) =>
@@ -218,7 +218,8 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
       },
       canUseTool: async () => ({ behavior: "deny", message: "подтверждать некому" }),
       disallowedTools: ["Agent"],
-      settings: { disableAllHooks: false, autoMemoryEnabled: false }, // память лежит в ~/.claude (A-65)
+      // Память лежит в ~/.claude (A-65); коммиты ночи — от имени владельца, без подписи Claude.
+      settings: { disableAllHooks: false, autoMemoryEnabled: false, attribution: { commit: "", pr: "" } },
       systemPrompt: { type: "preset", preset: "claude_code", append: APPEND },
       maxTurns: request.limits.maxTurns,
       maxBudgetUsd: request.limits.maxBudgetUsd,

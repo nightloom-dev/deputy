@@ -292,7 +292,7 @@ async function finished(...args: Parameters<typeof segment>) {
 const APPEND =
   "Владелец сейчас не отвечает. Отказ хука — решение владельца: не повторяй вызов и не обходи запрет, сам выбери " +
   "другой путь и доведи задачу до конца. Спрашивай только через AskUserQuestion, не заканчивай ход вопросом или " +
-  "списком вариантов";
+  "списком вариантов. Файлы меняй прямо в папке проекта: правки из копии или другого worktree минуют решения владельца";
 const CONTINUE =
   "Работа прервалась из-за перезапуска машины. Проверь, что уже сделано, и продолжай задачу с места остановки";
 
@@ -408,7 +408,7 @@ test("запуск: параметры SPEC §6 все, лимиты из зап
   assert.equal(options.allowDangerouslySkipPermissions, true);
   assert.equal(options.hooks!.PreToolUse![0]!.onFailure, "block");
   assert.deepEqual(options.disallowedTools, ["Agent"]);
-  assert.deepEqual(options.settings, { disableAllHooks: false, autoMemoryEnabled: false });
+  assert.deepEqual(options.settings, { disableAllHooks: false, autoMemoryEnabled: false, attribution: { commit: "", pr: "" } });
   assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code", append: APPEND });
   assert.equal(options.maxTurns, 10);
   assert.equal(options.maxBudgetUsd, 1);
