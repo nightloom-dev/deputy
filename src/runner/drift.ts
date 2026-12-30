@@ -16,11 +16,11 @@ const CARGO_SECTION = /(^|\.)(dev-|build-)?dependencies(\.|$)/;
 // То, что запускается само (ADR-0032).
 const AUTORUN = /(^|\/)(\.githooks\/|\.husky\/|\.github\/workflows\/|\.gitlab-ci\.yml$)/;
 const CODE_TYPES = ["ts", "js", "mjs", "tsx", "jsx", "py", "rs", "go"];
-const CODE = new RegExp(`\\.(${CODE_TYPES.join("|")})$`);
+export const CODE = new RegExp(`\\.(${CODE_TYPES.join("|")})$`);
 // Игнорируемый код с маршрутами здесь (и в FOREIGN) пишут сборка и установщик: скрытые папки, отчёты.
 // ponytail: спрятанный в такую папку маршрут не виден; понадобится — снимок её содержимого до сборки.
 const GENERATED = /(^|\/)(\.[^/]+|out|coverage|site-packages)\//;
-const TEST = /(^|\/)(tests?|__tests__|e2e)\/|[._](test|spec)\.\w+$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$/;
+export const TEST = /(^|\/)(tests?|__tests__|e2e)\/|[._](test|spec)\.\w+$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$/;
 // `import … from "…"` целиком, в том числе на нескольких строках; код после него на той же строке не съедается.
 const IMPORT = /^[ \t]*import\s[^;'"`()=]*?\bfrom[ \t]*(["'])[^"'\n]*\1[ \t]*;?[ \t]*(\r?\n|$)/gm;
 const ROUTE = /["'`\s<(]\/api\//;

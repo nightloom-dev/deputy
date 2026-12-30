@@ -646,9 +646,9 @@ function gitProject(t: TestContext) {
   };
 }
 
-const sneaky = { id: "t2", command: "sed -i s/int/bigint/ migrations/001.sql" };
+const sneaky = { id: "t2", command: "perl -pi -e s/int/bigint/ migrations/001.sql" };
 
-test("AC-20: sed мимо фильтра — drift и требование вернуть один раз, перед done — slipped, потом принято", async (t) => {
+test("AC-20: perl мимо фильтра — drift и требование вернуть один раз, перед done — slipped, потом принято", async (t) => {
   const run = gitProject(t);
   const { events, demands, types } = await run([sneaky, { id: "t3", command: "ls" }]);
   assert.deepEqual(types, ["drift", "slipped", "done"]);
