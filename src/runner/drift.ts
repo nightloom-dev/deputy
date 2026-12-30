@@ -13,6 +13,20 @@ const FOREIGN = /(^|\/)(\.?venv|vendor|target|build|\.next|\.output)\//;
 const NPM_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
   "bundleDependencies", "bundledDependencies"];
 const CARGO_SECTION = /(^|\.)(dev-|build-)?dependencies(\.|$)/;
+// То, что запускается само (ADR-0032).
+const AUTORUN = /(^|\/)(\.githooks\/|\.husky\/|\.github\/workflows\/|\.gitlab-ci\.yml$)/;
+const CODE = /\.(ts|js|mjs|tsx|jsx|py|rs|go)$/;
+const TEST = /(^|\/)(tests?|__tests__|e2e)\/|[._](test|spec)\.\w+$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$/;
+// `import … from "…"` целиком, в том числе на нескольких строках; код после него на той же строке не съедается.
+const IMPORT = /^[ \t]*import\s[^;'"`()=]*?\bfrom[ \t]*(["'])[^"'\n]*\1[ \t]*;?[ \t]*(\r?\n|$)/gm;
+const ROUTE = /["'`\s<(]\/api\//;
+
+/** Текст без строк `import … from …`: их правка в API — не изменение. */
+export const withoutImports = (text: string): string => text.replace(IMPORT, "");
+
+/** Отсортированный набор строк с маршрутом `/api/`; пустая строка — маршрутов нет. */
+export const routeLines = (text: string): string =>
+  [...new Set(text.split("\n").filter((line) => ROUTE.test(line)).map((line) => line.trim()))].sort().join("\n");
 
 /** `./migrations/` → `migrations`; корень проекта → `.`. */
 const clean = (root: string) => root.replace(/^\.\//, "").replace(/\/+$/, "") || ".";
@@ -53,20 +67,27 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
 
   const inTable = (path: string) =>
     basename(path) === "package.json" || basename(path) === "Cargo.toml" || COMPOSE.test(basename(path)) ||
+    AUTORUN.test(path) ||
     under(path, rules.schemaPaths) || under(path, rules.apiPaths);
 
-  /** Отпечаток того, что в файле важно; null — файла нет. Вне таблицы важно только, есть ли он. */
+  /** Отпечаток того, что в файле важно; null — файла нет. Вне таблицы — маршруты в коде, иначе только, есть ли он. */
   const read = (path: string): string | null => {
     const full = join(cwd, path);
     try {
       const stat = lstatSync(full);
       if (stat.isDirectory()) return null;
-      if (!inTable(path)) return "";
+      if (!inTable(path)) {
+        if (!stat.isFile() || !CODE.test(path) || TEST.test(path)) return "";
+        return routeLines(readFileSync(full, "latin1")); // latin1 не склеивает разные байты
+      }
       if (stat.isSymbolicLink()) return `link:${readlinkSync(full)}`;
       const content = readFileSync(full);
       if (basename(path) === "package.json") return npmDependencies(content.toString());
       if (basename(path) === "Cargo.toml") return cargoDependencies(content.toString());
-      return createHash("sha256").update(content).digest("hex");
+      const api = under(path, rules.apiPaths) && !under(path, rules.schemaPaths) && !AUTORUN.test(path);
+      return createHash("sha256")
+        .update(api ? withoutImports(content.toString("latin1")) : content, "latin1")
+        .digest("hex");
     } catch (error) {
       const { code } = error as NodeJS.ErrnoException;
       if (code === "ENOENT" || code === "ENOTDIR") return null;
@@ -83,15 +104,22 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
     ":(glob)**/docker-compose*",
     ":(glob)**/compose*.yml",
     ":(glob)**/compose*.yaml",
+    ":(glob)**/.githooks/**",
+    ":(glob)**/.husky/**",
+    ":(glob)**/.github/workflows/**",
+    ":(glob)**/.gitlab-ci.yml",
   ];
   const ignored = () =>
     listed("--others", "--ignored", "--exclude-standard", "--", ...unhideable)
       .filter((path) => inTable(path) && !/(^|\/)__pycache__\//.test(path))
       .filter((path) => !FOREIGN.test(path) || under(path, roots));
 
-  /** Файлы под git (удаление любого — решение) и новые файлы из таблицы. */
-  const present = () =>
-    [...listed("--cached"), ...listed("--others", "--exclude-standard").filter(inTable), ...ignored()];
+  /** Файлы под git (удаление любого — решение), новые файлы из таблицы и новый код с маршрутами. */
+  const present = () => [
+    ...listed("--cached"),
+    ...listed("--others", "--exclude-standard").filter((path) => inTable(path) || Boolean(read(path))),
+    ...ignored(),
+  ];
 
   /** Разрешённое состояние: только существующие файлы. */
   const allowed = new Map<string, string>();
@@ -106,8 +134,9 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
 
   const known = () => [...new Set([...allowed.keys(), ...present()])];
 
-  /** Новый манифест без зависимостей зависимости не меняет. */
-  const emptyManifest = (path: string): string | null => {
+  /** Новый манифест без зависимостей и новый код без маршрутов ничего не меняют. */
+  const blank = (path: string): string | null => {
+    if (!inTable(path)) return "";
     if (basename(path) === "package.json") return npmDependencies("{}");
     return basename(path) === "Cargo.toml" ? cargoDependencies("") : null;
   };
@@ -115,14 +144,14 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
   const differs = (path: string) => {
     const before = allowed.get(path) ?? null;
     const now = read(path);
-    return before !== now && !(before === null && now === emptyManifest(path));
+    return before !== now && !(before === null && now === blank(path));
   };
 
   return {
     changed: () => {
       const all = known();
-      // Вне таблицы появление файла — не изменение, но с этого момента видно его удаление.
-      all.filter((path) => !inTable(path) && !allowed.has(path)).forEach(allow);
+      // Вне таблицы появление файла без маршрутов — не изменение, но с этого момента видно его удаление.
+      all.filter((path) => !inTable(path) && !allowed.has(path) && !read(path)).forEach(allow);
       const paths = all.filter(differs).sort();
       found = new Set(paths);
       return paths;

@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { makeDrift } from "./drift.ts";
+import { makeDrift, routeLines, withoutImports } from "./drift.ts";
 
 const rules = { apiPaths: ["src/api/"], schemaPaths: ["migrations"], projectType: "хакатон" };
 
@@ -184,4 +184,50 @@ test("AC-20: игнорируемые манифесты и compose в build, .n
   assert.deepEqual(drift.changed(), []);
   sh(`echo '{"dependencies":{"a":"1"}}' > builds/package.json`);
   assert.deepEqual(drift.changed(), ["builds/package.json"]);
+});
+
+test("ADR-0032: правка import в api/ — не изменение, правка тела — изменение", (t) => {
+  const { sh, drift } = repo(t);
+  sh(`sed -i '1i import { a } from "./a.ts";\\nimport type {\\n  B,\\n} from "../b.ts";' src/api/users.ts`);
+  assert.deepEqual(drift.changed(), []);
+  sh(`sed -i 's|"./a.ts";|"./a.ts"; drop();|' src/api/users.ts`);
+  assert.deepEqual(drift.changed(), ["src/api/users.ts"]);
+  sh("git checkout -q -- . && sed -i 's/1/2/' src/api/users.ts");
+  assert.deepEqual(drift.changed(), ["src/api/users.ts"]);
+});
+
+test("ADR-0032: файлы автозапуска видны, .gitignore их не прячет", (t) => {
+  const { sh, drift } = repo(t);
+  sh("printf '.githooks\\n.husky\\n.github\\n.gitlab-ci.yml\\n' >> .gitignore");
+  sh("mkdir -p .githooks .husky .github/workflows && echo x > .githooks/pre-commit && echo x > .husky/pre-push");
+  sh("echo x > .github/workflows/ci.yml && echo x > .gitlab-ci.yml && echo x > .github/CODEOWNERS");
+  assert.deepEqual(drift.changed(), [".githooks/pre-commit", ".github/workflows/ci.yml", ".gitlab-ci.yml", ".husky/pre-push"]);
+});
+
+test("ADR-0032: вне apiPaths важны только строки с маршрутом /api/", (t) => {
+  const { sh, drift } = repo(t);
+  sh(`echo 'app.post("/api/orders", create);' >> src/app.ts`);
+  assert.deepEqual(drift.changed(), ["src/app.ts"]);
+  sh("git checkout -q -- .");
+  assert.deepEqual(drift.changed(), []);
+  sh(`sed -i 's/1/2/' src/app.ts && echo 'import x from "./api/x.ts";' >> src/app.ts`);
+  assert.deepEqual(drift.changed(), []);
+});
+
+test("ADR-0032: новый код с маршрутом — изменение; без маршрута, тест и текст — нет, удаление тоже", (t) => {
+  const { sh, drift } = repo(t);
+  sh(`echo 'x' > src/plain.ts && echo 'get("/api/a")' > src/a.test.ts && echo 'see /api/a' > notes.md`);
+  assert.deepEqual(drift.changed(), []);
+  sh("rm src/plain.ts src/a.test.ts notes.md");
+  assert.deepEqual(drift.changed(), []);
+  sh(`echo 'get("/api/a")' > src/routes.py`);
+  assert.deepEqual(drift.changed(), ["src/routes.py"]);
+  sh("rm src/routes.py");
+  assert.deepEqual(drift.changed(), []);
+});
+
+test("ADR-0032: правила над текстом", () => {
+  assert.equal(withoutImports('import a from "a"\nimport * as b from \'b\';\nimport "c";\nrun();\n'), 'import "c";\nrun();\n');
+  assert.equal(routeLines(`  b("/api/b")\na('/api/a')\nGET /api/c\n<Route path=</api/d\n(/api/e/)\n"./api/x"\n"/apis/"`),
+    `(/api/e/)\n<Route path=</api/d\nGET /api/c\na('/api/a')\nb("/api/b")`);
 });
