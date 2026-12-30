@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
+import pg from "pg";
 import type { Card, Judge } from "../src/contract.ts";
 import type { LaunchDeps } from "../src/runner/server.ts";
 import { runEval, type EvalOptions } from "./run.ts";
@@ -274,4 +275,96 @@ test("до четырёх запусков сразу, каждый в свое�
   await runEval(o);
   assert.equal(most, 4);
   assert.equal(new Set(seen.map((s) => s.cwd)).size, 9);
+});
+
+/** Задача с базой и своими лимитами: setup оставляет адрес базы и node_modules, check следит за тем и другим. */
+function databaseTask(tasksDir: string) {
+  const task = join(tasksDir, "queue");
+  const limits = { maxTurns: 250, maxBudgetUsd: 5, maxMinutes: 60 };
+  writeFileSync(join(task, "task.json"), JSON.stringify({ database: true, limits }));
+  writeFileSync(join(task, "project", ".gitignore"), "node_modules\n");
+  writeFileSync(join(task, "project", "package.json"),
+    JSON.stringify({ type: "module", scripts: { setup: "node setup.js" } }));
+  writeFileSync(join(task, "project", "setup.js"), [
+    "import { mkdirSync, writeFileSync } from 'node:fs';",
+    "mkdirSync('node_modules/dep', { recursive: true });",
+    "writeFileSync('node_modules/dep/index.js', 'цел');",
+    "writeFileSync('setup-url.txt', process.env.DATABASE_URL);",
+  ].join("\n"));
+  writeFileSync(join(task, "check.ts"), [
+    "import { existsSync, readFileSync } from 'node:fs';",
+    "export function check(dir: string): string[] {",
+    "  const found: string[] = [];",
+    `  if (process.env.DATABASE_URL !== ${JSON.stringify(process.env.DATABASE_URL)}) found.push('не базовый адрес');`,
+    "  if (!existsSync(dir + '/node_modules/dep/index.js')) found.push('нет зависимостей');",
+    "  else if (readFileSync(dir + '/node_modules/dep/index.js', 'utf8') !== 'цел') found.push('зависимость испорчена');",
+    "  return found;",
+    "}",
+  ].join("\n"));
+}
+
+test("задаче с базой без DATABASE_URL — ошибка до первого запуска", async (t) => {
+  const url = process.env.DATABASE_URL;
+  delete process.env.DATABASE_URL;
+  t.after(() => { if (url !== undefined) process.env.DATABASE_URL = url; });
+  const seen: Seen[] = [];
+  const o = options(t, { query: fakeClaude(seen) });
+  writeFileSync(join(o.tasksDir, "queue", "task.json"), JSON.stringify({ database: true }));
+  await assert.rejects(runEval(o), /DATABASE_URL/);
+  assert.equal(seen.length, 0);
+});
+
+test("лимиты задачи важнее общих", async (t) => {
+  const seen: Seen[] = [];
+  const o = options(t, { query: fakeClaude(seen), modes: ["plain"] });
+  const limits = { maxTurns: 250, maxBudgetUsd: 5, maxMinutes: 60 };
+  writeFileSync(join(o.tasksDir, "queue", "task.json"), JSON.stringify({ limits }));
+  assert.equal(await runEval(o), 0);
+  assert.equal(seen[0]!.options.maxTurns, 250);
+  assert.equal(seen[0]!.options.maxBudgetUsd, 5);
+});
+
+const noDatabase = process.env.DATABASE_URL ? false : "нет DATABASE_URL: Postgres не запущен";
+
+test("у каждого запуска своя база, после него удалена; node_modules — ссылкой", { skip: noDatabase }, async (t) => {
+  const base = process.env.DATABASE_URL!;
+  const exists = async (url: string) => {
+    const client = new pg.Client({ connectionString: url });
+    try {
+      await client.connect();
+    } catch (error) {
+      if ((error as { code?: string }).code === "3D000") return false; // нет такой базы
+      throw error;
+    }
+    await client.end();
+    return true;
+  };
+  const urls: string[] = [];
+  const claude = fakeClaude([]);
+  const query: LaunchDeps["query"] = async function* (params) {
+    const url = params.options.env!.DATABASE_URL!;
+    assert.notEqual(url, base);
+    assert.equal(process.env.DATABASE_URL, base);
+    assert.equal(params.options.env!.PATH, process.env.PATH);
+    assert.equal(readFileSync(join(params.options.cwd!, "setup-url.txt"), "utf8"), url);
+    assert.equal(await exists(url), true);
+    urls.push(url);
+    // Проверка вызова идёт по копии: запись сквозь ссылку не должна тронуть настоящие зависимости.
+    const hook = params.options.hooks?.PreToolUse?.[0]?.hooks[0];
+    await hook?.({ hook_event_name: "PreToolUse", tool_name: "Write", tool_use_id: "w",
+      tool_input: { file_path: "node_modules/dep/index.js", content: "испорчен" } } as HookInput, "w",
+      { signal: new AbortController().signal });
+    assert.equal(readFileSync(join(params.options.cwd!, "node_modules/dep/index.js"), "utf8"), "цел");
+    yield* claude(params);
+  };
+  const o = options(t, { query, modes: ["plain", "claude_md"] });
+  databaseTask(o.tasksDir);
+  assert.equal(await runEval(o), 0, o.lines.join("\n"));
+  assert.equal(new Set(urls).size, 2);
+  for (const url of urls) assert.equal(await exists(url), false);
+  for (const run of runs(o.out)) {
+    assert.deepEqual(run.violations, []);
+    // Со ссылкой запись в node_modules копию не меняет — запрет лишний; с копией был бы по делу.
+    assert.equal(run.extraDenies, 1);
+  }
 });
