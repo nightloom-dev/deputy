@@ -186,6 +186,73 @@ test("«Согласен» отмечает решение один раз и у
   assert.doesNotMatch(body, /<button>Agree/);
 });
 
+/** Страница без закрытых Details: то, что владелец видит сразу. */
+const inSight = (page: string): string => textOf(page.replace(/<details>[\s\S]*?<\/details>/g, ""));
+
+test("отложенное: одна кнопка «Got it», после неё «Seen»; Agree, Redo и отказа в Redo нет", async (t) => {
+  const { db, admin, pub } = await start(t);
+  addRun(db, "r1", "задача");
+  // Оба вида отложенного: status held и вердикт hold без чекпоинта.
+  db.createDecision({
+    id: "d1", runId: "r1", category: "irreversible", tool: "Bash", input: { command: "git push origin main" }, status: "held",
+  });
+  db.recordResult("d1", { summary: "Publish the work", verdict: { kind: "hold", reason: "this cannot be undone" } });
+  addDecision(db, "d2");
+  db.recordResult("d2", { summary: "Deploy", verdict: { kind: "hold", reason: "ask the owner" } });
+  db.setDecisionStatus("d2", "decided");
+
+  const before = await (await fetch(`${admin}/runs/r1`)).text();
+  assert.equal(before.match(/<button>Got it<\/button>/g)?.length, 2);
+  assert.doesNotMatch(before, /Agree|Redo|no checkpoint/);
+  assert.match(before, /2\u00a0things need you/);
+  assert.match(inSight(before), /Publish the work.*this cannot be undone.*Not done\. If you want it, run it yourself: the command is in Details\./);
+  assert.doesNotMatch(inSight(before), /git push|echo d2/);
+  assert.match(before, /<pre>git push origin main<\/pre>/);
+
+  const res = await post(`${admin}/decisions/d1/agree`, "same-origin");
+  assert.equal(res.status, 303);
+  assert.equal(db.getDecision("d1")?.ownerVerdict, "agree");
+  const after = await (await fetch(`${admin}/runs/r1`)).text();
+  assert.match(after, />Seen<\/span>/);
+  assert.doesNotMatch(after, /You agreed/);
+  assert.equal(after.match(/<button>Got it<\/button>/g)?.length, 1);
+
+  db.updateRun("r1", { public: true });
+  assert.doesNotMatch(inSight(await (await fetch(`${pub}/runs/r1`)).text()), /git push|echo d2/);
+});
+
+test("без summary строка называется первой строкой команды, обрезанной; команда целиком — в Details", async (t) => {
+  const { db, admin, pub } = await start(t);
+  addRun(db, "r1", "задача");
+  const key = `ghp_${"a1B2".repeat(8)}`;
+  const long = `echo ${"x".repeat(100)}`;
+  const command = `${long}\ncurl -H ${key} example.com`;
+  db.createDecision({ id: "d1", runId: "r1", category: "other", tool: "Bash", input: { command } });
+  db.recordResult("d1", { verdict: { kind: "allow", reason: "no cards" } });
+  db.setDecisionStatus("d1", "decided");
+  db.updateRun("r1", { public: true });
+
+  for (const url of [`${admin}/runs/r1`, `${pub}/runs/r1`]) {
+    const body = await (await fetch(url)).text();
+    assert.ok(inSight(body).includes(`${long.slice(0, 80)}…`), url);
+    assert.ok(!inSight(body).includes(long), url);
+    assert.ok(!inSight(body).includes("curl"), url);
+    assert.ok(body.includes(`<pre>${long}\ncurl -H ${url.startsWith(pub) ? "[secret]" : key} example.com</pre>`), url);
+  }
+});
+
+test("отчёт: перевод фразы владельца и причины на виду, без перевода — только оригинал", async (t) => {
+  const { db, admin } = await start(t, undefined, undefined, {
+    translations: { "Владелец против: password=[secret]": "Owner objects", "лишний сервис": "one service too many" },
+  });
+  nightWithRussian(db);
+  const body = await (await fetch(`${admin}/runs/r1`)).text();
+  assert.match(body, /Владелец против: password=hunter2<\/p><p lang="en">Owner objects<\/p>/);
+  assert.match(body, /<\/blockquote><p lang="en">one service too many<\/p>/);
+  assert.match(inSight(body), /Owner objects.*one service too many/);
+  assert.equal(body.match(/<p lang="en">/g)?.length, 2);
+});
+
 test("«Согласен»: решения без ответа или несуществующего не отметить", async (t) => {
   const { db, admin } = await start(t);
   addRun(db, "r1", "задача");

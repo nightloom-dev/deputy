@@ -3,8 +3,9 @@ import type { Card } from "../../contract.ts";
 import type { DecisionRecord, Run } from "../db.ts";
 import { adminPage, clock, day, facts, head, notice, row, sheet, slip, tone } from "./board.ts";
 import { html, type Html } from "./html.ts";
-import { VERDICT } from "./quote.ts";
+import { english, VERDICT } from "./quote.ts";
 import { redoForm, redoProblem, versionsBlock, type Forks } from "./redo.ts";
+import { shownStrings, type Translations } from "./translations.ts";
 
 export type Report = { run: Run; decisions: DecisionRecord[]; cards: Card[] };
 
@@ -29,6 +30,15 @@ export function wanted(input: unknown): string {
   return Array.isArray(files) ? files.join("\n") : JSON.stringify(input);
 }
 
+/** The name of a row the model gave none: the first line of what Claude wanted, the rest is in Details. */
+export const firstLine = (text: string): string => {
+  const [line = ""] = text.trim().split("\n");
+  return line.length > 80 ? `${line.slice(0, 80)}…` : line;
+};
+
+/** Held: not done, and there is no pause to go back to (ADR-0031). */
+const isHeld = (d: DecisionRecord): boolean => d.status === "held" || (d.verdict?.kind === "hold" && !d.checkpointId);
+
 // Held first (AC-5), then slipped through, then everything else that waits for the owner's eyes.
 const urgency = (d: DecisionRecord): number => {
   if (d.status === "held" || d.verdict?.kind === "hold") return 0;
@@ -44,40 +54,48 @@ export const split = (decisions: DecisionRecord[]): [first: DecisionRecord[], re
 
 const ownerSaid = (d: DecisionRecord): Html | string => {
   if (d.ownerVerdict === "redo") return slip(d.ownerReason ?? "", { from: "You asked for a redo", uses: 0 });
-  return d.ownerVerdict === "agree" ? html`<span class="plate yours">You agreed</span>` : "";
+  if (d.ownerVerdict !== "agree") return "";
+  return html`<span class="plate yours">${isHeld(d) ? "Seen" : "You agreed"}</span>`;
 };
 
-function item(d: DecisionRecord, cards: Card[], run: Run, large: boolean, lastFork?: Run): Html {
-  const quotes = cards.filter((c) => d.cardIds?.includes(c.id))
-    .map((c) => slip(c.why, { from: `${c.id}, ${c.date.slice(0, 10)}` }));
-  const reason = d.verdict ? html`<p>Deputy: ${d.verdict.reason}</p>` : "";
-  // No name from the model: the command itself names the row.
-  const title = d.status === "slipped" ? "Files changed without a decision" : (d.summary ?? wanted(d.input));
-  const command = title === wanted(d.input) ? "" : html`<pre>${wanted(d.input)}</pre>`;
+type Shown = { run: Run; cards: Card[]; lastFork?: Run; translations: Translations };
+
+function item(d: DecisionRecord, { run, cards, lastFork, translations }: Shown, large: boolean): Html {
+  // The keys of translations are redacted strings (ADR-0021); the originals stay as they are for the owner.
+  const shown = shownStrings(d, cards);
+  const quotes = shown.quotes.map(({ card, why }) =>
+    html`${slip(card.why, { from: `${card.id}, ${card.date.slice(0, 10)}` })}${english(translations, why)}`);
+  const reason = d.verdict ? html`<p>Deputy: ${d.verdict.reason}</p>${english(translations, shown.reason!)}` : "";
+  const title = d.status === "slipped" ? "Files changed without a decision" : d.summary || firstLine(wanted(d.input));
+  const command = html`<pre>${wanted(d.input)}</pre>`;
+  const held = isHeld(d);
+  const left = held ? html`<p>Not done. If you want it, run it yourself: the command is in Details.</p>` : "";
   const agree = d.ownerVerdict === null && d.status !== "pending"
-    ? html`<form method="post" action="/decisions/${d.id}/agree"><button>Agree</button></form>`
+    ? html`<form method="post" action="/decisions/${d.id}/agree"><button>${held ? "Got it" : "Agree"}</button></form>`
     : "";
-  const problem = redoProblem(d, run);
-  const refusal = html`<button class="quiet" disabled>Redo</button> <small>Can’t redo: ${problem ?? ""}</small>`;
+  // Slipped files and held actions have nothing to redo.
+  const redoable = !held && d.status !== "slipped";
+  const problem = redoable ? redoProblem(d, run) : undefined;
+  const refusal = problem ? html`<button class="quiet" disabled>Redo</button> <small>Can’t redo: ${problem}</small>` : "";
+  const form = redoable && !problem ? redoForm(d, lastFork) : "";
   const base = {
     id: `d-${d.id}`, when: clock(d.createdAt), word: status(d), tone: tone(d), open: "Details", title,
   };
-  const redo = d.status === "slipped" ? "" : problem ? html`<p>${refusal}</p>` : redoForm(d, lastFork);
   if (!large) {
     return row({
       ...base,
       aside: quotes.length ? quotes : reason,
-      note: ownerSaid(d),
-      more: [command, quotes.length ? reason : "", agree, redo],
+      note: [quotes.length ? reason : "", ownerSaid(d)],
+      more: [command, agree, refusal ? html`<p>${refusal}</p>` : form],
     });
   }
   // "Redo" is part of the row here: clicking the row opens the form.
-  const open = html`<span class="button quiet" aria-hidden="true">Redo</span>`;
+  const open = form ? html`<span class="button quiet" aria-hidden="true">Redo</span>` : "";
   return row({
     ...base, large,
-    note: [command, reason, ...quotes],
-    actions: [agree || ownerSaid(d), d.status === "slipped" ? "" : problem ? refusal : open],
-    ...(!problem && { more: redo }),
+    note: [reason, ...quotes, left],
+    actions: [agree || ownerSaid(d), refusal || open],
+    more: [command, form],
   });
 }
 
@@ -89,7 +107,7 @@ const publication = (run: Run): Html => {
 <form method="post" action="/runs/${run.id}/publish"><button class="quiet">Show on the public page</button></form>`);
 };
 
-function body({ run, decisions, cards, lastFork, versions }: Report & Forks): Html {
+function body({ run, decisions, cards, lastFork, versions }: Report & Forks, translations: Translations): Html {
   const count = (test: (d: DecisionRecord) => boolean) => decisions.filter(test).length;
   const slipped = count((d) => d.status === "slipped");
   const total = [
@@ -105,6 +123,7 @@ function body({ run, decisions, cards, lastFork, versions }: Report & Forks): Ht
   const calls = waiting
     ? ` ${waiting}\u00a0${waiting === 1 ? "thing needs" : "things need"} you.`
     : run.status === "done" ? " Nothing needs you." : "";
+  const night = { run, cards, lastFork, translations };
   return html`${head({
     when: day(run.startedAt),
     title: `${RUN_STATUS[run.status]}.${stop}${calls}`,
@@ -112,14 +131,16 @@ function body({ run, decisions, cards, lastFork, versions }: Report & Forks): Ht
     total,
     aside: facts(run),
   })}
-${sheet({ title: "Check first", wait: waiting > 0 }, first.map((d) => item(d, cards, run, true, lastFork)))}
-${sheet({ title: "Other decisions" }, rest.map((d) => item(d, cards, run, false, lastFork)))}
+${sheet({ title: "Check first", wait: waiting > 0 }, first.map((d) => item(d, night, true)))}
+${sheet({ title: "Other decisions" }, rest.map((d) => item(d, night, false)))}
 ${versionsBlock({ versions, lastFork })}
 ${publication(run)}`;
 }
 
-export const reportPage = (report: (Report & Forks) | undefined, running?: Run): string =>
-  adminPage("Morning report", report ? body(report) : head({
+export const reportPage = (
+  report: (Report & Forks) | undefined, running?: Run, translations: Translations = {},
+): string =>
+  adminPage("Morning report", report ? body(report, translations) : head({
     title: "No nights yet.",
     lead: html`<p>Leave Claude a task and go to bed. The report will be here in the morning.</p><a class="button" href="/runs">Start a night</a>`,
   }), { current: "/", running });
