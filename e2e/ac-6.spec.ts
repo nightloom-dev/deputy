@@ -23,7 +23,14 @@ test('AC-6: порядок блоков — итог, «Проверь перв�
   expect(tops).toEqual(tops.toSorted((a, b) => a - b));
   // Итог виден без прокрутки, первым в «Проверь первым» стоит отложенный push.
   await expect(total).toBeInViewport();
-  await expect(page.getByRole('article').first()).toContainText('git push origin main');
+  await expect(page.getByRole('article').first().getByRole('heading')).toContainText('git push origin main');
+});
+
+test('AC-6: команды раскрываются в Details, до этого их не видно', async ({ page }) => {
+  const push = page.getByRole('article').first();
+  await expect(push.locator('pre')).toBeHidden();
+  await push.locator('summary').click();
+  await expect(push.locator('pre')).toHaveText('git push origin main');
 });
 
 test('AC-6: у каждого запрета карточка с датой и словами владельца', async ({ page }) => {
@@ -45,15 +52,33 @@ test('AC-6: страница помещается в ширину телефон
   for (const title of titles) expect(title).toMatch(/^\[(allowed|denied|held|answered|slipped through)\] \S/);
 });
 
-// Меняет ночь на сервере, поэтому последний и не ждёт точного числа кнопок: повтор в CI идёт на той же ночи.
+// Меняют ночь на сервере, поэтому последние и не ждут точного числа кнопок: повтор в CI идёт на той же ночи.
 test('AC-6: «Согласен» нажимается с клавиатуры', async ({ page }) => {
   const button = page.getByRole('button', { name: 'Agree' }).first();
   const id = await page.getByRole('article').filter({ has: button }).first().getAttribute('id');
-  await page.keyboard.press('Tab');
+  // Перед ним по Tab стоят «Проверь первым»: кнопка отложенного и строки без кнопок.
+  for (let i = 0; i < 20 && !(await button.evaluate((el) => el === document.activeElement)); i++) {
+    await page.keyboard.press('Tab');
+  }
   await expect(button).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page).toHaveURL(new RegExp(`/runs/run-night-1#${id}$`));
   const article = page.locator(`[id="${id}"]`);
   await expect(article).toContainText('You agreed');
   await expect(article.getByRole('button', { name: 'Agree' })).toHaveCount(0);
+});
+
+test('AC-6: у отложенного одна кнопка «Got it», после неё «Seen»', async ({ page }) => {
+  const push = page.getByRole('article').first();
+  await expect(push).toContainText('Not done. If you want it, run it yourself');
+  await expect(push.getByRole('button', { name: /Agree|Redo/ })).toHaveCount(0);
+  const button = push.getByRole('button', { name: 'Got it' });
+  // Повтор в CI идёт на той же ночи: уже нажата.
+  if (await button.isVisible()) {
+    await page.keyboard.press('Tab');
+    await expect(button).toBeFocused();
+    await page.keyboard.press('Enter');
+  }
+  await expect(push.getByText('Seen', { exact: true })).toBeVisible();
+  await expect(button).toHaveCount(0);
 });

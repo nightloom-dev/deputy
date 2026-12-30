@@ -137,8 +137,8 @@ function forks(db: Db, run: Run): Forks {
   return { lastFork: runs.find((r) => r.parentRunId), versions: original && redone && [original, redone] };
 }
 
-const report = (db: Db, run: Run | undefined): Reply =>
-  htmlPage(reportPage(run && { ...nightData(db, run), ...forks(db, run) }, db.unfinishedRuns()[0]));
+const report = (db: Db, run: Run | undefined, translations: Translations): Reply =>
+  htmlPage(reportPage(run && { ...nightData(db, run), ...forks(db, run) }, db.unfinishedRuns()[0], translations));
 
 const newNight = (db: Db): Reply =>
   htmlPage(startPage(lastValues(db.listRuns()[0]), { running: db.unfinishedRuns()[0] }));
@@ -204,13 +204,13 @@ async function redo(db: Db, night: Night, req: IncomingMessage, id: string): Pro
 }
 
 const adminRoutes = ({ db, night, translations = {} }: Deps): Route[] => [
-  { method: "GET", path: /^\/$/, handle: () => report(db, db.listRuns()[0]) },
+  { method: "GET", path: /^\/$/, handle: () => report(db, db.listRuns()[0], translations) },
   {
     method: "GET",
     path: /^\/runs\/([^/]+)$/,
     handle: (_req, id) => {
       const run = db.getRun(id);
-      return run ? report(db, run) : NOT_FOUND;
+      return run ? report(db, run, translations) : NOT_FOUND;
     },
   },
   {

@@ -6,7 +6,7 @@ import type { DecisionRecord, Run } from "../db.ts";
 import { clock, day, facts, GO, head, publicPage, row, sheet, tone } from "./board.ts";
 import { html, type Html } from "./html.ts";
 import { english, quote, reasonLine } from "./quote.ts";
-import { split, status, wanted, type Report } from "./report.ts";
+import { firstLine, split, status, wanted, type Report } from "./report.ts";
 import { modeTotals, type ModeTotals } from "./results.ts";
 import { shownStrings, type Translations } from "./translations.ts";
 import { tryForm } from "./try.ts";
@@ -59,8 +59,8 @@ function item(d: DecisionRecord, cards: Card[], translations: Translations, larg
   const translated = english(translations, summary);
   const said = reason === undefined ? "" : reasonLine(reason, translations);
   const input = redact(wanted(d.input));
-  const title = d.status === "slipped" ? "Files changed without a decision" : d.summary === null ? input : summary;
-  const command = html`${title === input ? "" : html`<pre>${input}</pre>`}
+  const title = d.status === "slipped" ? "Files changed without a decision" : d.summary ? summary : firstLine(input);
+  const command = html`<pre>${input}</pre>
 ${questions.map((text) => english(translations, text))}`;
   const tickets = quotes.map((q) => quote(q, translations));
   const base = {
@@ -68,7 +68,7 @@ ${questions.map((text) => english(translations, text))}`;
   };
   // The reason of a denial repeats the owner's words: next to the ticket it belongs inside the row.
   return large
-    ? row({ ...base, note: [translated, command, tickets.length ? "" : said], ...(tickets.length && { aside: tickets, more: said }) })
+    ? row({ ...base, note: [translated, tickets.length ? "" : said], aside: tickets.length ? tickets : "", more: [command, tickets.length ? said : ""] })
     : row({ ...base, note: translated, aside: tickets.length ? tickets : said, more: [command, tickets.length ? said : ""] });
 }
 
