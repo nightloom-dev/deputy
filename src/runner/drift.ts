@@ -15,7 +15,11 @@ const NPM_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "op
 const CARGO_SECTION = /(^|\.)(dev-|build-)?dependencies(\.|$)/;
 // То, что запускается само (ADR-0032).
 const AUTORUN = /(^|\/)(\.githooks\/|\.husky\/|\.github\/workflows\/|\.gitlab-ci\.yml$)/;
-const CODE = /\.(ts|js|mjs|tsx|jsx|py|rs|go)$/;
+const CODE_TYPES = ["ts", "js", "mjs", "tsx", "jsx", "py", "rs", "go"];
+const CODE = new RegExp(`\\.(${CODE_TYPES.join("|")})$`);
+// Игнорируемый код с маршрутами здесь (и в FOREIGN) пишут сборка и установщик: скрытые папки, отчёты.
+// ponytail: спрятанный в такую папку маршрут не виден; понадобится — снимок её содержимого до сборки.
+const GENERATED = /(^|\/)(\.[^/]+|out|coverage|site-packages)\//;
 const TEST = /(^|\/)(tests?|__tests__|e2e)\/|[._](test|spec)\.\w+$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$/;
 // `import … from "…"` целиком, в том числе на нескольких строках; код после него на той же строке не съедается.
 const IMPORT = /^[ \t]*import\s[^;'"`()=]*?\bfrom[ \t]*(["'])[^"'\n]*\1[ \t]*;?[ \t]*(\r?\n|$)/gm;
@@ -108,11 +112,13 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
     ":(glob)**/.husky/**",
     ":(glob)**/.github/workflows/**",
     ":(glob)**/.gitlab-ci.yml",
+    ...CODE_TYPES.map((type) => `:(glob)**/*.${type}`), // новый код с маршрутом вне apiPaths
   ];
   const ignored = () =>
     listed("--others", "--ignored", "--exclude-standard", "--", ...unhideable)
-      .filter((path) => inTable(path) && !/(^|\/)__pycache__\//.test(path))
-      .filter((path) => !FOREIGN.test(path) || under(path, roots));
+      .filter((path) => !/(^|\/)__pycache__\//.test(path))
+      .filter((path) => !FOREIGN.test(path) || under(path, roots))
+      .filter((path) => inTable(path) || (!GENERATED.test(path) && Boolean(read(path))));
 
   /** Файлы под git (удаление любого — решение), новые файлы из таблицы и новый код с маршрутами. */
   const present = () => [
