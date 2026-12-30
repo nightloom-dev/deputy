@@ -2,7 +2,7 @@
 // Разбор shell приблизительный: обход через скрипт ловит drift (ADR-0009).
 import { posix } from "node:path";
 import type { Category, Classify, WatchContext } from "../contract.ts";
-import { CODE, routeLines, TEST, withoutImports } from "./drift.ts";
+import { AUTORUN, CODE, routeLines, TEST, withoutImports } from "./drift.ts";
 
 /** От самой строгой категории к самой мягкой. */
 const STRICTNESS: Category[] = ["irreversible", "delete", "schema", "service", "public_api", "dependency"];
@@ -1277,9 +1277,6 @@ function writtenBy(program: string, args: string[]): string[] {
   if (folder !== undefined) return [folder];
   return rest.length > 1 ? [rest.at(-1)!] : [];
 }
-
-/** То, что запускается само: сама папка или файл в ней. */
-const AUTORUN = /(^|\/)(\.githooks|\.husky|\.git\/hooks|\.github\/workflows)(\/|$)|(^|\/)\.gitlab-ci\.yml$/;
 
 const isListed = (local: string, entries: string[]) =>
   entries.some((entry) => globToRegExp(posix.join(entry, ".")).test(local));

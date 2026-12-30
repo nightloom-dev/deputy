@@ -2,7 +2,7 @@
 // Сравниваются файлы на диске, а не коммиты, поэтому коммит самого Claude ничего не скрывает.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import type { DriftTracker, Rules } from "../contract.ts";
 
@@ -13,8 +13,14 @@ const FOREIGN = /(^|\/)(\.?venv|vendor|target|build|\.next|\.output)\//;
 const NPM_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
   "bundleDependencies", "bundledDependencies"];
 const CARGO_SECTION = /(^|\.)(dev-|build-)?dependencies(\.|$)/;
-// То, что запускается само (ADR-0032).
-const AUTORUN = /(^|\/)(\.githooks\/|\.husky\/|\.github\/workflows\/|\.gitlab-ci\.yml$)/;
+// То, что запускается само (ADR-0032): этот список общий с watch. Хуки из `.git/` git не перечисляет.
+const AUTORUN_DIRS = [".githooks", ".husky", ".github/workflows"];
+const GIT_HOOKS = ".git/hooks";
+const AUTORUN_FILE = ".gitlab-ci.yml";
+const literal = (name: string) => name.replaceAll(".", "\\.");
+/** Сама папка автозапуска или файл в ней. */
+export const AUTORUN = new RegExp(
+  `(^|/)(${[...AUTORUN_DIRS, GIT_HOOKS].map(literal).join("|")})(/|$)|(^|/)${literal(AUTORUN_FILE)}$`);
 const CODE_TYPES = ["ts", "js", "mjs", "tsx", "jsx", "py", "rs", "go"];
 export const CODE = new RegExp(`\\.(${CODE_TYPES.join("|")})$`);
 // Игнорируемый код с маршрутами здесь (и в FOREIGN) пишут сборка и установщик: скрытые папки, отчёты.
@@ -108,10 +114,8 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
     ":(glob)**/docker-compose*",
     ":(glob)**/compose*.yml",
     ":(glob)**/compose*.yaml",
-    ":(glob)**/.githooks/**",
-    ":(glob)**/.husky/**",
-    ":(glob)**/.github/workflows/**",
-    ":(glob)**/.gitlab-ci.yml",
+    ...AUTORUN_DIRS.map((dir) => `:(glob)**/${dir}/**`),
+    `:(glob)**/${AUTORUN_FILE}`,
     ...CODE_TYPES.map((type) => `:(glob)**/*.${type}`), // новый код с маршрутом вне apiPaths
   ];
   const ignored = () =>
@@ -120,11 +124,25 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
       .filter((path) => !FOREIGN.test(path) || under(path, roots))
       .filter((path) => inTable(path) || (!GENERATED.test(path) && Boolean(read(path))));
 
+  // ponytail: только `.git/` в корне проекта; в worktree и подмодуле, где `.git` — файл, хуки не видны.
+  const hooks = (): string[] => {
+    try {
+      return readdirSync(join(cwd, GIT_HOOKS), { recursive: true, encoding: "utf8" })
+        .filter((name) => !name.endsWith(".sample")) // образцы git не запускает
+        .map((name) => `${GIT_HOOKS}/${name}`);
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === "ENOENT" || code === "ENOTDIR") return [];
+      throw error;
+    }
+  };
+
   /** Файлы под git (удаление любого — решение), новые файлы из таблицы и новый код с маршрутами. */
   const present = () => [
     ...listed("--cached"),
     ...listed("--others", "--exclude-standard").filter((path) => inTable(path) || Boolean(read(path))),
     ...ignored(),
+    ...hooks(),
   ];
 
   /** Разрешённое состояние: только существующие файлы. */
