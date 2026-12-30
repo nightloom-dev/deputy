@@ -74,12 +74,24 @@ ${questions.map((text) => english(translations, text))}`;
 
 /** A denial from the latest open night with the owner's words: it explains the project faster than text. */
 function example(nights: Report[], translations: Translations): Html | string {
-  for (const { decisions, cards } of nights) {
+  for (const { run, decisions, cards } of nights) {
     const denied = decisions.find((d) => d.verdict?.kind === "deny" && d.cardIds?.length);
-    if (denied) return sheet({ title: "One decision from a real night" }, [item(denied, cards, translations, true)]);
+    if (denied) return sheet({ title: `One decision, ${nightTitle(run).toLowerCase()}` }, [item(denied, cards, translations, true)]);
   }
   return "";
 }
+
+const CODE_URL = "https://github.com/nightloom-dev/deputy";
+const STEPS: [when: string, title: string, text: string][] = [
+  ["Two Sprites", "Claude Code works on one, Deputy runs on the other", "Deputy starts the night and watches it. Claude has no way back to Deputy or its records."],
+  ["Checkpoint", "Claude’s Sprite is saved while a decision is made", "So the owner can come back to that moment in the morning."],
+  ["Fork", "Redo opens that checkpoint as a new Sprite", "The same Claude session goes on with the owner’s answer. Both versions run side by side, each with its own database."],
+  ["Connector", "Both reach Claude through the Sprites connector", "There is no model key on either Sprite."],
+];
+const howItRuns = html`<section class="sheet" id="sprites">
+<div class="top"><h2>How it runs on Fly.io Sprites</h2><p><a href="${CODE_URL}">Code on GitHub</a></p></div>
+<ol class="rows">${STEPS.map(([when, title, text]) => html`<li class="row"><div class="when">${when}</div>
+<div class="title">${title}</div><div class="wide">${text}</div></li>`)}</ol></section>`;
 
 /** nights: open ones only; videoUrl: until there is a video, a line of text stands in its place. */
 export function homePage(nights: Report[], { videoUrl, results, translations = {} }: {
@@ -88,12 +100,13 @@ export function homePage(nights: Report[], { videoUrl, results, translations = {
   const list = nights.map((n) => html`<li class="row"><div class="when">${day(n.run.startedAt)}</div>
 <div class="title"><a href="/runs/${n.run.id}">${nightTitle(n.run)}${GO}</a></div><div class="wide">${summary(n)}</div></li>`);
   return publicPage("Deputy", html`${head({
-    title: "Deputy answers Claude’s questions overnight the way you would.",
-    lead: html`<p>Claude Code works while you sleep. Before each expensive step Deputy checks what you decided before and answers in your own words. In the morning you read a short report.</p>
+    title: "Claude Code works overnight. Deputy says no when you would.",
+    lead: html`<p>Before Claude adds a service, changes the schema or deletes code, Deputy checks what you decided before. If you already said no, Claude hears it in your own words. Deputy answers Claude’s questions the same way. In the morning you read a short report.</p>
 ${videoUrl ? html`<a class="button" href="${videoUrl}">Watch the video</a>` : html`<p>Video coming soon.</p>`}`,
   })}
 ${example(nights, translations)}
 ${tryForm()}
+${howItRuns}
 <section class="sheet" id="nights"><div class="top"><h2>Open nights</h2></div>
 ${list.length ? html`<ol class="rows">${list}</ol>` : html`<p class="empty">No nights are published yet.</p>`}</section>
 ${results ? comparison(modeTotals(results.runs)) : ""}`);
