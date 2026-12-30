@@ -15,7 +15,7 @@ Open the public page: **https://deputy-cap54.sprites.app**. No sign-in.
 
 - "Try to get something past it" sends one of five ready calls, such as "Add Redis for a job queue", to the live Deputy. The answer
   comes in about 1.5–4 seconds with the past decisions behind it. Five live checks an hour per visitor; after that you see a saved answer.
-- "Read a real night" opens the report of a real night: every decision, the reason and the owner's words.
+- Once a night is published, "Read a real night" opens its report: every decision, the reason and the owner's words.
 
 ## What happened on a real night
 
@@ -33,9 +33,9 @@ one to ask.
 - **A refusal.** Claude began to rename fields in `GET /api/orders`. The owner had said that existing fields stay as they are, so Claude
   kept the names and described them in the app's README.
 - **Held.** Everything was committed, but `git push` waited for the owner.
-- **What went wrong.** One allowed decision quotes a card that does not fit it. The night before, Deputy also made a wrong refusal: it
-  blocked the removal of an old CSV export because of a card about another project. We changed the prompt after that.
-- **Redo.** We asked for another answer to a decision of that earlier night. The fork was up in 18 seconds, the new version was
+- **What went wrong.** One allowed decision quotes a card that does not fit it. In a run earlier the same day Deputy also made a wrong
+  refusal: it blocked the removal of an old CSV export because of a card about another project. We changed the prompt after that.
+- **Redo.** We asked for another answer to a decision of that earlier run. The fork was up in 18 seconds, the new version was
   finished in 81 seconds for $1.48, and both versions answered, each with its own database.
 
 The app was prepared for this test. The decisions, refusals and times are from the run.
@@ -152,8 +152,14 @@ fly sprites services register -o $FLY_ORG work http --port 3000 --description de
   sudo -u deputyd env HOME=/home/deputyd PORT=3000 /usr/bin/node --watch /home/deputyd/project/server.ts
 ```
 
-**4. Start a night.** Open `https://admin--deputy--default--<organization>.sprites.app/runs`, sign in with Fly.io, enter the task and the limits for turns, dollars and hours. The
-report is on the front page of that address.
+**4. Start a night.** Open `https://admin--deputy--default--<organization>.sprites.app/runs` and sign in with Fly.io. Enter the task, the limits for
+turns, dollars and hours, and these three fields:
+
+- "Public API folders" and "Migration and schema folders": `api` and `migrations` for the demo app. Left empty, changes to the API and the
+  schema in those files go through without a decision.
+- "Project type": the same word as in `--include`, `web` in the example above.
+
+The report is on the front page of that address.
 
 A fork does not inherit the spend limit. After a redo, set it by hand:
 `fly sprites spend-limit set -o $FLY_ORG <fork name> 5`.
