@@ -2,7 +2,7 @@
 // Разбор shell приблизительный: обход через скрипт ловит drift (ADR-0009).
 import { posix } from "node:path";
 import type { Category, Classify, WatchContext } from "../contract.ts";
-import { withoutImports } from "./drift.ts";
+import { CODE, routeLines, TEST, withoutImports } from "./drift.ts";
 
 /** От самой строгой категории к самой мягкой. */
 const STRICTNESS: Category[] = ["irreversible", "delete", "schema", "service", "public_api", "dependency"];
@@ -17,7 +17,7 @@ type Command = {
   words: string[];
   quotedAt?: number; // номер первого слова из `words`, где были кавычки или `\`
   redirects: string[];
-  writes?: boolean; // есть перенаправление вывода не в `/dev/null` и не в дескриптор
+  outputs: string[]; // цели перенаправлений вывода, кроме `/dev/null` и дескрипторов
   arrays: Set<string>; // слова вида `x=( … )`: `"(x)"` и `\(x` после разбора выглядят так же, но это скаляры
   heredocs: string[]; // и here-string: всё, что уходит команде на вход
   substitutions: string[]; // `$( … )` и обратные кавычки: выполняются в папке своей команды
@@ -30,7 +30,7 @@ type Command = {
 };
 
 function emptyCommand(): Command {
-  return { words: [], redirects: [], arrays: new Set(), heredocs: [], substitutions: [], patterns: [], open: 0, close: 0, definition: false, coproc: false, op: "" };
+  return { words: [], redirects: [], outputs: [], arrays: new Set(), heredocs: [], substitutions: [], patterns: [], open: 0, close: 0, definition: false, coproc: false, op: "" };
 }
 
 const ANSI_ESCAPES: Record<string, string> = { n: "\n", t: "\t", "'": "'", '"': '"', "\\": "\\" };
@@ -137,7 +137,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
         test = (test && !tested) || (word === "[[" && first && !redirected());
       }
       if (target === "redirects" && />/.test(operator) && word !== "/dev/null" &&
-          !(operator === ">&" && /^(\d+|-)$/.test(word))) command.writes = true;
+          !(operator === ">&" && /^(\d+|-)$/.test(word))) command.outputs.push(word);
       command[target].push(word);
     }
     const header = target === "words" && word === "in" && caseWords()?.length === 3;
@@ -1257,6 +1257,44 @@ function databaseOf(words: string[]): string | null {
   return JSON.stringify([...PG_CONNECTION.map((names) => lastValue(flags, names) ?? null), name]);
 }
 
+// --- запись в файлы проекта (ADR-0032)
+
+const SED_IN_PLACE = /^(-[nErsuz]*i|--in-place)/;
+
+/** Файлы, в которые пишет сама программа: `tee`, `sed -i` и приёмник `cp` и `mv`. Перенаправления — отдельно. */
+function writtenBy(program: string, args: string[]): string[] {
+  if (program === "tee") return positional(args);
+  if (program === "sed") {
+    if (!args.some((arg) => SED_IN_PLACE.test(arg))) return [];
+    const { flags, rest } = options(args.filter((arg) => !SED_IN_PLACE.test(arg)), "efl",
+      ["--expression", "--file", "--line-length"]);
+    const scripted = flags.some(([flag]) => ["-e", "-f", "--expression", "--file"].includes(flag));
+    return scripted ? rest : rest.slice(1); // без `-e` первое слово — сам скрипт
+  }
+  if (program !== "cp" && program !== "mv") return [];
+  const { flags, rest } = options(args, "tS", ["--target-directory", "--suffix"]);
+  const folder = lastValue(flags, ["-t", "--target-directory"]);
+  if (folder !== undefined) return [folder];
+  return rest.length > 1 ? [rest.at(-1)!] : [];
+}
+
+/** То, что запускается само: сама папка или файл в ней. */
+const AUTORUN = /(^|\/)(\.githooks|\.husky|\.git\/hooks|\.github\/workflows)(\/|$)|(^|\/)\.gitlab-ci\.yml$/;
+
+const isListed = (local: string, entries: string[]) =>
+  entries.some((entry) => globToRegExp(posix.join(entry, ".")).test(local));
+
+const inProject = (local: string) => local !== ".." && !local.startsWith("../");
+
+/** Категория записи в файл по его пути от корня проекта. */
+function placeCategory(local: string, ctx: WatchContext): Category | null {
+  return strictest([
+    isListed(local, ctx.rules.schemaPaths) ? "schema" : null,
+    inProject(local) && AUTORUN.test(local) ? "service" : null,
+    isListed(local, ctx.rules.apiPaths) ? "public_api" : null,
+  ]);
+}
+
 /** Категория по самой команде, без учёта путей. */
 function inspect(words: string[]): Category | null {
   const [program, args] = unwrap(words);
@@ -1334,6 +1372,8 @@ function inspect(words: string[]): Category | null {
       return first === "add" || first === "remove" ? "dependency" : null;
     case "twine":
       return first === "upload" ? "irreversible" : null;
+    case "crontab": // всё, кроме `-l`, меняет расписание (ADR-0032)
+      return options(args, "u", []).flags.some(([flag]) => flag === "-l") ? null : "service";
     case "claude": // `claude config set`, `claude mcp add` меняют настройки
       return first === "config" || first === "mcp" || first === "plugin" ? "irreversible" : null;
     case "mail":
@@ -1530,7 +1570,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
   let sure: string | undefined = top ? start : undefined;
   const created = new Set<string>();
   // Вывод в файл или в `>( … )` уносит имя из `.claude` дальше конвейера: `ls -d .claude > l; xargs rm < l`.
-  const writes = script.includes(">(") || commands.some((command) => command.writes);
+  const writes = script.includes(">(") || commands.some((command) => command.outputs.length > 0);
   for (const [index, command] of commands.entries()) {
     const { words, redirects, heredocs, substitutions, open, close, op } = command;
     for (let i = 0; i < open; i++) subshells.push([dirs, list]);
@@ -1576,6 +1616,12 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     const certain = words[0] === "cd" && !args.some((arg) => arg === "-" || /^~(?!\/|$)|\$(?!\{?(HOME|PWD)\b)/.test(arg));
     lost ||= program === "." || (!certain && words.some((word) => /^(cd|pushd|popd|eval|source)$/.test(word)));
     if (redirects.some((word) => isProtected(word, shellDir, ctx.cwd))) found.push("irreversible");
+    // `>` считается от папки оболочки, файлы программы — от её собственной.
+    for (const [base, targets] of [[shellDir, command.outputs], [dir, writtenBy(program, paths)]] as const) {
+      for (const target of targets.flatMap((target) => braces(target, ctx.cwd))) {
+        found.push(placeCategory(posix.relative(ctx.cwd, resolveTarget(base, target)), ctx));
+      }
+    }
     if (hitsAbove(program, paths, dir, ctx.cwd)) found.push("irreversible");
     const targets = removed(program, paths, dir, ctx.cwd);
     if (targets.some((target) => hitsTracked(target, ctx))) found.push("delete");
@@ -1802,17 +1848,31 @@ function changesOnlyImports(tool: string, input: Record<string, unknown>, path: 
   return before !== after && withoutImports(before) === withoutImports(after);
 }
 
-/** `Write`, `Edit`, `NotebookEdit`: категория по пути и по изменению зависимостей. */
+/** Правка кода вне `apiPaths` меняет набор строк с маршрутом `/api/` (ADR-0032). */
+function changesRoutes(tool: string, input: Record<string, unknown>, path: string, ctx: WatchContext): boolean {
+  if (tool === "NotebookEdit") return false;
+  const local = posix.relative(ctx.cwd, path);
+  if (!inProject(local) || !CODE.test(local) || TEST.test(local)) return false;
+  const text = ctx.readFile(path);
+  // Файла не прочитать — `Edit` сравниваем по его фрагментам.
+  const [before, after] = text === null && tool === "Edit"
+    ? [String(input.old_string ?? ""), String(input.new_string ?? "")]
+    : [text ?? "", edited(tool, input, text ?? "")];
+  return routeLines(before) !== routeLines(after);
+}
+
+/** `Write`, `Edit`, `NotebookEdit`: категория по пути, маршрутам и изменению зависимостей. */
 function classifyEdit(tool: string, input: Record<string, unknown>, ctx: WatchContext): Category | null {
   const target = tool === "NotebookEdit" ? input.notebook_path : input.file_path;
   if (typeof target !== "string") return null;
   const path = posix.resolve(ctx.cwd, target);
   const local = posix.relative(ctx.cwd, path);
-  const listed = (entries: string[]) => entries.some((entry) => globToRegExp(posix.join(entry, ".")).test(local));
+  const api = isListed(local, ctx.rules.apiPaths);
+  const place = placeCategory(local, ctx);
   return strictest([
-    listed(ctx.rules.schemaPaths) ? "schema" : null,
+    place === "public_api" ? null : place,
     /^(docker-compose|compose\.y.*ml$)/.test(posix.basename(path)) ? "service" : null,
-    listed(ctx.rules.apiPaths) && !changesOnlyImports(tool, input, path, ctx) ? "public_api" : null,
+    (api ? !changesOnlyImports(tool, input, path, ctx) : changesRoutes(tool, input, path, ctx)) ? "public_api" : null,
     changesDependencies(tool, input, path, ctx) ? "dependency" : null,
   ]);
 }

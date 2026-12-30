@@ -1288,3 +1288,63 @@ describe("правка import в apiPaths — не public_api (ADR-0032)", () =>
     assert.equal(run("Edit", { old_string: "нет такого", new_string: "y" }), "public_api");
   });
 });
+
+describe("запись через Bash (ADR-0032)", () => {
+  expect("schema: перенаправление, tee, sed -i, cp и mv", "schema", [
+    "cat <<E > migrations/2.sql\nx\nE", "echo x >> migrations/1.sql", "echo x &> migrations/1.sql",
+    "echo x | tee -a migrations/1.sql", "sed -i s/a/b/ migrations/1.sql", "sed -i.bak -e s/a/b/ migrations/1.sql",
+    "sed -Ei 's/a/b/' migrations/1.sql", "cp /tmp/x.sql migrations/", "cp -t migrations /tmp/x.sql",
+    "mv /tmp/x.sql migrations/2.sql", "cd migrations && echo x > 2.sql", "sh -c 'echo x > migrations/2.sql'",
+    "{ echo x; } > migrations/2.sql", "sudo tee \"$PWD/migrations/2.sql\"",
+  ]);
+  expect("public_api: то же в apiPaths", "public_api", [
+    "cat > src/api/orders.ts <<E\nx\nE", "sed -i s/a/b/ src/api/users.ts", "cp a.ts src/api/a.ts",
+    "echo x | tee src/api/a.ts",
+  ]);
+  expect("исключение: чтение и перенос наружу", null, [
+    "cat migrations/1.sql", "sed -n 1,5p src/api/users.ts", "sed s/a/b/ migrations/1.sql", "cat < migrations/1.sql",
+    "cp migrations/1.sql /tmp/", "mv src/api/users.ts /tmp/x", "grep x src/api/users.ts > /tmp/out",
+    "cat .githooks/pre-commit 2>/dev/null", "git checkout -- api/orders.ts", "git checkout -- src/api/users.ts",
+    "rm migrations/9_new.sql", "curl localhost:3000/api/orders", "echo x > /tmp/.githooks/pre-commit",
+  ]);
+});
+
+describe("то, что запускается само (ADR-0032)", () => {
+  expect("service: запись хуков, workflow и crontab", "service", [
+    "cat > .githooks/pre-commit <<E\nx\nE", "echo x >> .husky/pre-push", "cp hook .git/hooks/pre-commit",
+    "cp hook .githooks", "tee .github/workflows/ci.yml", "sed -i s/a/b/ .gitlab-ci.yml", "crontab jobs",
+    "crontab -", "echo x | crontab -u bob -", "crontab -e",
+  ]);
+  expect("исключение: crontab -l", null, ["crontab -l", "crontab -u bob -l"]);
+
+  test("Write и Edit — тоже service", () => {
+    for (const path of [".githooks/pre-commit", ".husky/pre-commit", ".github/workflows/ci.yml", ".gitlab-ci.yml"]) {
+      assert.equal(classify({ tool: "Write", input: { file_path: path, content: "x" } }, ctx), "service", path);
+      assert.equal(classify({ tool: "Edit", input: { file_path: path, old_string: "a", new_string: "b" } }, ctx),
+        "service", path);
+    }
+  });
+});
+
+describe("маршрут /api/ вне apiPaths (ADR-0032)", () => {
+  const before = 'import a from "./api/a.ts";\napp.get("/api/orders", list);\nconst x = 1;\n';
+  const run = (tool: string, file_path: string, input: Record<string, unknown>, content: string | null = before) =>
+    classify({ tool, input: { file_path, ...input } }, { ...ctx, readFile: () => content });
+  const added = 'app.post("/api/keys", key);';
+
+  test("маршрут добавлен, изменён или убран — public_api", () => {
+    assert.equal(run("Write", "src/app.ts", { content: `${before}${added}\n` }), "public_api");
+    assert.equal(run("Write", "src/app.ts", { content: "const x = 1;\n" }), "public_api");
+    assert.equal(run("Write", "server.py", { content: "@app.get('/api/a')" }, null), "public_api");
+    assert.equal(run("Edit", "src/app.ts", { old_string: "orders", new_string: "users" }), "public_api");
+    assert.equal(run("Edit", "src/app.ts", { old_string: "a", new_string: added }, null), "public_api");
+  });
+
+  test("маршруты те же, тест, не код или файл вне проекта — не решение", () => {
+    assert.equal(run("Edit", "src/app.ts", { old_string: "x = 1", new_string: "x = 2" }), null);
+    assert.equal(run("Write", "src/app.ts", { content: before.replace("./api/a.ts", "./api/b.ts") }), null);
+    for (const path of ["src/app.test.ts", "e2e/orders.ts", "docs/api.md", "/tmp/app.ts"]) {
+      assert.equal(run("Write", path, { content: added }, null), null, path);
+    }
+  });
+});
