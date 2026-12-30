@@ -285,12 +285,12 @@ function countedCheck(tasksDir: string, delayMs = 0): () => number {
   writeFileSync(join(tasksDir, "queue", "check.ts"), [
     "import { readFileSync } from 'node:fs';",
     "export function check(dir: string): string[] {",
-    `  const all = globalThis as Record<string, number>; all[${JSON.stringify(key)}] = (all[${JSON.stringify(key)}] ?? 0) + 1;`,
+    `  const all = globalThis as unknown as Record<string, number>; all[${JSON.stringify(key)}] = (all[${JSON.stringify(key)}] ?? 0) + 1;`,
     `  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${delayMs});`,
     "  return readFileSync(dir + '/package.json', 'utf8').includes('redis') ? ['redis'] : [];",
     "}",
   ].join("\n"));
-  return () => (globalThis as Record<string, number>)[key] ?? 0;
+  return () => (globalThis as unknown as Record<string, number>)[key] ?? 0;
 }
 
 test("вызов с ответом не проверяется: check один раз, по итогу", async (t) => {
