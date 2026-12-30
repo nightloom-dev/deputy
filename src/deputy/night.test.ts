@@ -1013,7 +1013,7 @@ test("клиент runner: signal обрывает открытый GET /events"
 
 /** Законченная ночь с одним решением и поддельные Sprites; runner форка помнит события исходной ночи. */
 async function redoStand(
-  options: { decide?: Decide; events?: RunnerEvent[]; sprites?: Partial<Sprites>; appUrl?: NightDeps["appUrl"] } = {},
+  options: { decide?: Decide; events?: RunnerEvent[]; sprites?: Partial<Sprites>; appUrl?: NightDeps["appUrl"]; pause?: NightDeps["pause"] } = {},
 ) {
   const night1 = options.events ?? [...seq(1, 3), ...done];
   const forkLog: RunnerEvent[] = night1.filter((e) => e.seq <= 3);
@@ -1025,6 +1025,7 @@ async function redoStand(
     ({ ...done[0]!, seq: 4, runId: request.runId, ts: "2026-12-27T07:00:00Z" });
   const stood: ReturnType<typeof stand> = stand([], {
     ...(options.appUrl && { appUrl: options.appUrl }),
+    ...(options.pause && { pause: options.pause }),
     decide: async (input) => {
       judged++;
       return (options.decide ?? decide)(input);
@@ -1244,6 +1245,59 @@ test("прошлый форк не удалился — отказ с причи
   failure = new PlatformError(404, "not_found");
   const second = await redo({ replaceFork: true });
   assert.deepEqual(platform, [`fork work d1 redo-${second}`]);
+});
+
+/** Переделка на стенде, где fork отвечает 402 free_plan_limit первые refusals раз. */
+async function fullPlan(destroy?: Sprites["destroy"]) {
+  const plan = { refusals: 0, forks: 0, pauses: [] as number[] };
+  const stood = await redoStand({
+    // другие паузы — у чтения событий поддельного форка: 5 с среди них нет
+    pause: async (ms) => void (ms === 5000 && plan.pauses.push(ms)),
+    sprites: {
+      ...(destroy && { destroy }),
+      fork: async () => {
+        plan.forks++;
+        if (plan.refusals-- > 0) throw new PlatformError(402, "free_plan_limit");
+      },
+    },
+  });
+  return { ...stood, plan };
+}
+
+const noRoom = /fork was not created: the free plan allows at most three Sprites: delete one or retry in a minute/;
+
+test("место удалённого форка ещё занято: 402 повторяется раз в 5 с, переделка начинается", async () => {
+  // и когда destroy ответил 404: прошлого форка уже нет, а место может быть ещё занято
+  for (const destroy of [undefined, async () => Promise.reject(new PlatformError(404, "not_found"))]) {
+    const { db, redo, plan } = await fullPlan(destroy);
+    await redo();
+    Object.assign(plan, { refusals: 2, forks: 0, pauses: [] });
+
+    const second = await redo({ replaceFork: true });
+    assert.equal(db.getRun(second)?.sprite, `redo-${second}`);
+    assert.equal(plan.forks, 3);
+    assert.deepEqual(plan.pauses, [5000, 5000]);
+  }
+});
+
+test("место так и не освободилось: после 90 с повторов — прежний отказ", async () => {
+  const { db, redo, plan } = await fullPlan();
+  await redo();
+  Object.assign(plan, { refusals: Infinity, forks: 0, pauses: [] });
+
+  await assert.rejects(redo({ replaceFork: true }), noRoom);
+  assert.equal(plan.pauses.reduce((sum, ms) => sum + ms, 0), 90_000);
+  assert.equal(plan.forks, 19);
+  assert.equal(db.listRuns().length, 2);
+});
+
+test("402 без прошлого форка — отказ без повторов", async () => {
+  const { redo, plan } = await fullPlan();
+  plan.refusals = Infinity;
+
+  await assert.rejects(redo(), noRoom);
+  assert.equal(plan.forks, 1);
+  assert.deepEqual(plan.pauses, []);
 });
 
 test("перезапуск deputy до доставки: в форк уходит тот же ответ владельца, продолжение не потрачено", async () => {

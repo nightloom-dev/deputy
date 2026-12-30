@@ -20,6 +20,8 @@ const LEASE_TIMEOUT_MS = 30_000; // зависшая команда не дол�
 const ATTEMPTS = 8; // подряд без толку: с паузами это около двух минут
 const backoff = (attempt: number) => Math.min(1000 * 2 ** (attempt - 1), 30_000);
 const STOP_RETRY_MS = 30_000;
+const SLOT_RETRY_MS = 5_000; // платформа держит место удалённого Sprite около 30 с (H-11)
+const SLOT_RETRIES = 90_000 / SLOT_RETRY_MS;
 const MAX_TIMER_MS = 2 ** 31 - 1; // дольше setTimeout не умеет
 // после голого отказа Claude заканчивает вопросом владельцу (H-3): ночью отвечать некому
 const CARRY_ON = "Сам выбери замену и продолжай задачу";
@@ -555,6 +557,19 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     }
   }
 
+  /** Сразу после удаления прошлого форка его место ещё занято: free_plan_limit тогда повторяем. */
+  async function forkIntoFreed(...args: Parameters<Sprites["fork"]>) {
+    for (let retry = 0; ; retry++) {
+      try {
+        return await sprites.fork(...args);
+      } catch (error) {
+        const held = error instanceof PlatformError && error.status === 402 && error.code === "free_plan_limit";
+        if (!held || retry === SLOT_RETRIES) throw error;
+        await pause(SLOT_RETRY_MS);
+      }
+    }
+  }
+
   /** Форк с чекпоинта решения. Прошлый форк сначала удаляется: на Free три Sprite. */
   async function makeFork(checkpointId: string, source: string, name: string, replaceFork: boolean) {
     const previous = db.listRuns().find((run) => run.parentRunId);
@@ -567,7 +582,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       });
     }
     try {
-      await sprites.fork(source, checkpointId, name);
+      await (previous ? forkIntoFreed : sprites.fork)(source, checkpointId, name);
       return await forkSeq(name);
     } catch (error) {
       await sprites.destroy(name).catch(() => {}); // недоделанный форк не должен занимать место
