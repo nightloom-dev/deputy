@@ -125,6 +125,18 @@ test("правило 6: сумма меньше нуля — deny с двумя 
   assert.deepEqual(d.cardIds, ["d-0042", "d-0050"]);
 });
 
+test("отказ называет выбор владельца и не выдаёт его за запрет (A-67)", () => {
+  const cards = [
+    card("d-1", { chosen: "Удалить сразу", why: "Удалить сразу" }), // ответ на вопрос: фраза и есть выбор
+    card("d-2", { chosen: "Postgres" }),
+  ];
+  assert.equal(
+    applyRules(action("schema"), cards, judged([no("d-1"), no("d-2")]), NOW).verdict.reason,
+    "The owner already said no to this: d-1 (2026-12-20), the owner chose: “Удалить сразу”, " +
+      "d-2 (2026-12-20) “не хочу ещё один сервис”, the owner chose: “Postgres”. Pick another way",
+  );
+});
+
 test("правило 6 для вопроса: лучший из остальных; равные — первый и «проверь первым»", () => {
   const cards = [card("d-1"), card("d-2")];
   const tie = applyRules(question(), cards, judged([no("d-1", "Redis")]), NOW);
