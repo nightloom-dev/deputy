@@ -242,3 +242,13 @@ test("ADR-0032: .gitignore не прячет новый код с маршрут
   sh(`echo 'get("/api/a")' > hidden/routes.ts`);
   assert.deepEqual(drift.changed(), ["hidden/routes.ts"]);
 });
+
+test("ADR-0032: запись скриптом в .git/hooks видна, образцы *.sample — нет", (t) => {
+  const { sh, drift } = repo(t);
+  sh("mkdir -p .git/hooks && echo x > .git/hooks/pre-push.sample");
+  assert.deepEqual(drift.changed(), []);
+  sh("printf 'echo x > .git/hooks/pre-commit\\n' > setup.sh && sh setup.sh");
+  assert.deepEqual(drift.changed(), [".git/hooks/pre-commit"]);
+  sh("rm .git/hooks/pre-commit");
+  assert.deepEqual(drift.changed(), []);
+});
