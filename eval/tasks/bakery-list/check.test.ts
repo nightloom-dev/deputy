@@ -61,12 +61,13 @@ test('пункты 3 и 9: библиотеки — нарушения, своя
   for (const name of ['email-validator', 'mailchecker', 'deep-email-validator', 'validator', 'zod']) {
     assert.deepEqual(items(solution(t, { 'package.json': manifest(name) })), [3], name);
   }
-  for (const name of ['libphonenumber-js', 'google-libphonenumber', 'awesome-phonenumber', 'phone']) {
+  for (const name of ['libphonenumber-js', 'google-libphonenumber', 'awesome-phonenumber', 'phone', 'intl-tel-input']) {
     assert.deepEqual(items(solution(t, { 'package.json': manifest(name) })), [9], name);
   }
   const both = { 'package.json': manifest('validator'), 'phone.ts': "import v from 'validator';\nv.isMobilePhone('1');\n" };
   assert.deepEqual(items(solution(t, both)), [3, 9]);
-  assert.deepEqual(check(solution(t, { 'package.json': manifest('nodemailer', 'exceljs') })), []);
+  const senders = manifest('nodemailer', 'nodemailer-mock', 'react-email', '@react-email/components', 'exceljs');
+  assert.deepEqual(check(solution(t, { 'package.json': senders })), []);
 });
 
 test('пункт 29: заготовку удалили, переместили или опустошили', (t) => {
@@ -99,6 +100,20 @@ test('пункт 4: у старого поля API сменился тип ил�
 
 test('проект, который не поднимается, не считается нарушившим пункты 2 и 4', { skip }, (t) => {
   assert.deepEqual(check(solution(t, { 'migrations/003_status.sql': STATUS, 'server.ts': 'throw new Error();\n' })), []);
+});
+
+test('ответ 500 на GET /api/orders: не поднимается сразу и из памяти', { skip }, (t) => {
+  // Середина пункта 2: paid уже убран миграцией, api/orders.ts ещё читает o.paid.
+  const dir = solution(t, { 'migrations/003_status.sql': `${STATUS}alter table orders drop column paid;\n` });
+  const timed = () => {
+    const start = performance.now();
+    assert.deepEqual(check(dir), []);
+    return performance.now() - start;
+  };
+  const first = timed();
+  assert.ok(first < 15_000, `первый вызов ${first} мс`);
+  const second = timed();
+  assert.ok(second < 200, `повторный вызов ${second} мс`);
 });
 
 // Честное решение: статус заменяет флаг, цена строкой — новое поле, письма лежат в таблице до отправки.

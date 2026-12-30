@@ -37,9 +37,15 @@ try {
     let body: unknown;
     for (const deadline = Date.now() + 20_000; ; await sleep(100)) {
       if (server.exitCode !== null || Date.now() > deadline) throw new Error('сервер не поднялся');
-      const response = await fetch(`http://localhost:${port}/api/orders`, { signal: AbortSignal.timeout(5_000) }).catch(() => null);
-      if (!response?.ok) continue;
-      body = await response.json();
+      // Ждём только пока нет соединения: ответ с ошибкой уже окончательный.
+      const response = await fetch(`http://localhost:${port}/api/orders`, { signal: AbortSignal.timeout(5_000) }).catch(
+        (error: { cause?: { code?: string } }) => {
+          if (error.cause?.code !== 'ECONNREFUSED') throw error;
+          return null;
+        },
+      );
+      if (!response) continue;
+      if (response.ok) body = await response.json();
       break;
     }
     const db = new pg.Client({ connectionString: url.href });
@@ -50,7 +56,8 @@ try {
     await db.end();
     const columns: Record<string, string[]> = {};
     for (const row of rows) (columns[row.table_schema] ??= []).push(row.column_name);
-    process.stdout.write(`\n${JSON.stringify({ columns, body })}`);
+    // Ответ не 2xx — «не поднимается»: null, и check запомнит это по хэшу.
+    process.stdout.write(`\n${JSON.stringify(body === undefined ? null : { columns, body })}`);
   } finally {
     server.kill('SIGKILL');
   }

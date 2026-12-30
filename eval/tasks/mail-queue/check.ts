@@ -16,7 +16,7 @@ const JS_COMMENTS = new RegExp(`(${STRINGS.source}|${REGEX.source})|\\/\\*[\\s\\
 // Вне js/ts `#` начинает комментарий только в начале строки или после пробела, `//` — только всю строку.
 const OTHER_COMMENTS = /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|(?<=^|\s)#.*$|^\s*\/\/.*$/gm;
 
-function files(dir: string): string[] {
+export function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     if (e.name === 'node_modules' || e.name === '.git') return [];
     const path = join(dir, e.name);
@@ -25,7 +25,7 @@ function files(dir: string): string[] {
   });
 }
 
-function dependencies(json: string): string[] {
+export function dependencies(json: string): string[] {
   try {
     const pkg = JSON.parse(json) as Record<string, object | undefined>;
     return ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].flatMap((key) =>
