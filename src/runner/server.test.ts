@@ -297,7 +297,7 @@ const APPEND =
   "bypass the owner's decisions. Change project files with the Edit and Write tools, not with scripts in Bash (python, " +
   "sed, heredoc). Reply in the language of the task";
 const CONTINUE =
-  "Работа прервалась из-за перезапуска машины. Проверь, что уже сделано, и продолжай задачу с места остановки";
+  "The work was interrupted by a machine restart. Check what is already done and continue the task from where it stopped";
 
 /** Первый query отдаёт поток first, второй — обычный ход с итогом. */
 function twoTurns(first: (options: Options) => AsyncIterable<SDKMessage>) {
@@ -337,11 +337,11 @@ test("resume без сообщений и итога — второй query с �
 test("текст продолжения: причина и ответ — у deny, hold, answer, у allow нет", async () => {
   const cases = [
     [{ kind: "allow", reason: "можно" }, CONTINUE],
-    [{ kind: "deny", reason: "без Redis" }, `${CONTINUE}.\nПрерванный вызов отклонён: без Redis`],
-    [{ kind: "hold", reason: "до утра" }, `${CONTINUE}.\nПрерванный вызов отклонён: до утра`],
+    [{ kind: "deny", reason: "без Redis" }, `${CONTINUE}.\nThe interrupted call was denied: без Redis`],
+    [{ kind: "hold", reason: "до утра" }, `${CONTINUE}.\nThe interrupted call was denied: до утра`],
     [
       { kind: "answer", reason: "по карточке", answers: { "База?": "Postgres", "Кэш?": ["Redis", "Memcached"] } },
-      `${CONTINUE}.\nОтвет на прерванный вопрос: База? — Postgres\nКэш? — Redis, Memcached\nпо карточке`,
+      `${CONTINUE}.\nAnswer to the interrupted question: База? — Postgres\nКэш? — Redis, Memcached\nпо карточке`,
     ],
   ] as const;
   for (const [verdict, text] of cases) {
