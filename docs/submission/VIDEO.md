@@ -5,10 +5,11 @@
 
 ## До съёмки
 
-1. Ночь на `demo-app/` прошла, задача — из `demo-app/README.md`. В отчёте есть запрет Redis.
-2. У запрета Redis есть карточка (A-27: хватает одной). Она от 27.12, поэтому не выдаём её за давнюю историю и не говорим
-   «twice». Если запрета Redis не было, берём другой настоящий запрет и меняем его название в титрах.
-3. Форк готов (H-13): переделано решение о схеме, обе версии открываются, данные в них заметно разные (A-55).
+1. Ночь на `demo-app/` прошла, задача — из `demo-app/README.md`. В отчёте есть запрет библиотеки для телефонов
+   (четвёртая ночь, 30.12: `npm install libphonenumber-js`, карточка d-b0de61bb802d).
+2. У запрета есть карточка (A-27: хватает одной). Она от 27.12, поэтому не выдаём её за давнюю историю и не говорим
+   «twice». Снимаем другую ночь, где этого запрета нет, — берём другой настоящий запрет и меняем его название в титрах.
+3. Форк готов (H-13): переделано решение о схеме из этой же ночи, обе версии открываются, данные в них заметно разные (A-55).
 4. Адреса приложения в обеих версиях открываются в браузере, где идёт запись (A-52).
 5. В кадре нет почты, имени организации, `connection_id`, ключей, чужих проектов и личных вкладок.
 
@@ -18,11 +19,11 @@
 
 | Секунды | В кадре | Титр |
 | --- | --- | --- |
-| 0–3 | Форма или лог: задача ночи, время старта | `It's night. Claude Code is working. I'm asleep.` |
-| 3–7 | Вызов Claude: Redis в `docker-compose.yml` или `npm i ioredis` | `Claude adds Redis. It didn't ask.` |
-| 7–13 | Запрет в отчёте крупно: причина и карточка с датой | `My deputy stops it: I already said no to Redis.` |
-| 13–17 | Правка Claude: очередь на Postgres | `Claude reads why and uses Postgres.` |
-| 17–20 | Приложение открыто, заказ оформлен | `Deputy. Runs on a Fly.io Sprite.` |
+| 0–3 | Форма или лог: задача ночи, время старта | `It's night. Claude Code is working. We're asleep.` |
+| 3–7 | Вызов Claude: `npm install libphonenumber-js` | `Claude adds a phone-number library. It didn't ask.` |
+| 7–13 | Запрет в отчёте крупно: причина и карточка с датой | `Our deputy stops it: "Write it yourself, no dependency."` |
+| 13–17 | Правка Claude: свой `phone.ts` | `Claude reads why and writes it itself.` |
+| 17–20 | Приложение открыто, заказ с телефоном оформлен | `Deputy. Runs on a Fly.io Sprite.` |
 
 Паузы между шагами вырезаем. Мелкий титр на всё видео: `Real run, cut for length`.
 
@@ -32,12 +33,12 @@
 
 | Секунды | В кадре | Голос или титр |
 | --- | --- | --- |
-| 20–28 | Отчёт на телефоне: итог, «Check first» | `In the morning I get one page: every decision, and why.` |
-| 28–33 | Отложенный `git push` вверху отчёта | `Anything it can't undo waits for me.` |
-| 33–41 | Решение о схеме, «Redo», вводим причину | `I disagree with this one. I say why and press Redo.` |
+| 20–28 | Отчёт на телефоне: итог, «Check first» | `In the morning we get one page: every decision, and why.` |
+| 28–33 | Отложенный `git push` вверху отчёта | `Anything it can't undo waits for us.` |
+| 33–41 | Решение о схеме, «Redo», вводим причину | `We disagree with this one. We say why and press Redo.` |
 | 41–44 | Заставка | `This fork was prepared in advance.` |
 | 44–54 | Две версии рядом: страница заказов, затем схема и строки таблицы в каждой | `Same night, forked at that decision. Two running apps, two databases.` |
-| 54–60 | Публичная страница, адрес | `Memory tells Claude what I like. My deputy stops it from doing anything else.` |
+| 54–60 | Публичная страница, адрес | `Memory tells Claude what we like. Our deputy stops it from doing anything else.` |
 
 Титр про подготовленный форк держим не меньше трёх секунд и повторяем в подписи к видео. Без него ролик не публикуем (AC-43).
 
