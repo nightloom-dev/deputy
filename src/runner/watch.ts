@@ -634,6 +634,43 @@ function isProtected(word: string, dir: string, root: string): boolean {
     atProtected(resolveTarget(dir, variant), root));
 }
 
+// --- чтение .claude самого проекта (ADR-0031)
+
+/** Только эти программы и инструменты читают: всё, что может и писать (sed, tee, sort -o, git), сюда не входит. */
+const READERS = /^(ls|cat|head|tail|wc|stat|grep|rg)$/;
+const READING_TOOLS = ["Read", "Glob", "Grep"];
+
+/** Читатель без обёрток, присваиваний и пути к программе; `rg --pre` запускает чужую команду. */
+function reads(words: string[]): boolean {
+  return READERS.test(words[0] ?? "") && !words.some((word) => /^--(pre|hostname-bin)(=|$)/.test(word));
+}
+
+/** Весь конвейер от команды `from` — читатели: имя из `.claude` не уходит в `xargs rm`. */
+function readingPipeline(commands: Command[], from: number): boolean {
+  for (let i = from; i < commands.length; i++) {
+    if (!reads(commands[i]!.words)) return false;
+    if (commands[i]!.op !== "|") break;
+  }
+  return true;
+}
+
+/** Слово защищено только тем, что называет `.claude` внутри проекта. Сомнение — нет. */
+function ownClaude(word: string, dir: string, root: string): boolean {
+  // Домашняя папка или выше: `.claude` в ней — личные настройки.
+  if (isAbove(root, ABOVE_PROTECTED.opt) || isAbove(root, ABOVE_PROTECTED.home) || root.endsWith("/.claude")) return false;
+  // `~` — домашняя папка, в которой лежит проект.
+  const home = /^\/(home\/[^/]+|root)(?=\/)/.exec(root)?.[0] ?? "/~";
+  const rest = word.split(root).map((part) => part.replace(/(^|[/=])\.claude(?=\/|$)/g, "$1_claude")).join(root);
+  if (isProtected(rest, dir, root)) return false;
+  const value = word.replaceAll(root, masked(root));
+  return braces(value.slice(value.indexOf("=") + 1), root).every((variant) => {
+    // Чужая переменная и скрытое имя по glob (`.*` берёт и `..`) могут увести куда угодно.
+    if (/\$(?!\{?(HOME|PWD)\b)|`/.test(variant) || variant.split("/").some((part) => /^\..*[*?[]/.test(part))) return false;
+    const path = resolveTarget(dir, variant).replace(/^\/~(?=\/|$)/, home);
+    return path === root || path.startsWith(`${root}/`);
+  });
+}
+
 /** Удаляют файл; вторые ещё и уносят его или отбирают доступ (важно над защищённым). */
 const REMOVERS = ["rm", "shred", "unlink"];
 const CHANGERS = [...REMOVERS, "mv", "chmod", "chown"];
@@ -1402,7 +1439,7 @@ function closersOf(commands: Command[]): (Command | undefined)[] {
  * `stdin` — `find`, чей вывод приходит скрипту на вход: `find … | sh -c 'xargs rm'`.
  */
 function classifyScript(script: string, ctx: WatchContext, start: string, searches: Search[] = [],
-  variables: Variables = new Map(), stdin: Search[] = []): Category | null {
+  variables: Variables = new Map(), stdin: Search[] = [], top = false): Category | null {
   const found: (Category | null)[] = [];
   let dirs = [start];
   let list = dirs; // папки в начале списка `a && b`: в них вернёт `&`
@@ -1419,7 +1456,8 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
   const commands = parse(script);
   const closers = closersOf(commands);
   let opened = 0;
-  for (const command of commands) {
+  let lost = false; // папка оболочки дальше неизвестна
+  for (const [index, command] of commands.entries()) {
     const { words, redirects, heredocs, substitutions, open, close, op } = command;
     for (let i = 0; i < open; i++) subshells.push([dirs, list]);
     if (open) list = dirs;
@@ -1448,7 +1486,12 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     assign(program === "" ? words : /^(export|local|declare|typeset|readonly)$/.test(program) ? args : [],
       command.arrays, substituted, variables);
     // `code` и `args` — ещё и с разобранным значением `env -S`: в `words` оно одно слово.
-    if (expanded([...words, ...code, ...args, ...command.patterns]).some((word) => isProtected(word, dir, ctx.cwd))) found.push("irreversible");
+    // Только сам скрипт вызова, вне скобок и составных: в `sh -c`, `$( … )` и прочих вложенных `.claude` не читаем.
+    const reading = top && !lost && !open && !groups.length && readingPipeline(commands, index);
+    if (expanded([...words, ...code, ...args, ...command.patterns]).some((word) =>
+      isProtected(word, dir, ctx.cwd) && !(reading && ownClaude(word, dir, ctx.cwd)))) found.push("irreversible");
+    const certain = words[0] === "cd" && !args.some((arg) => arg === "-" || /\$(?!\{?(HOME|PWD)\b)/.test(arg));
+    lost ||= program === "." || (!certain && words.some((word) => /^(cd|pushd|popd|eval|source)$/.test(word)));
     if (redirects.some((word) => isProtected(word, shellDir, ctx.cwd))) found.push("irreversible");
     if (hitsAbove(program, paths, dir, ctx.cwd)) found.push("irreversible");
     const targets = removed(program, paths, dir, ctx.cwd);
@@ -1565,7 +1608,7 @@ function classifyCommand(script: string, ctx: WatchContext): Category | null {
   const read = () => {
     scriptRuns.running.clear();
     scriptRuns.done.clear();
-    return classifyScript(script, ctx, ctx.cwd);
+    return classifyScript(script, ctx, ctx.cwd, [], new Map(), [], true);
   };
   const written = read();
   if (!envReading.seen) return written;
@@ -1687,8 +1730,11 @@ export const classify: Classify = ({ tool, input }, ctx) => {
     return typeof fields.command === "string" ? classifyCommand(fields.command, ctx) : null;
   }
   if (tool === "AskUserQuestion") return "question";
+  // `..` после glob в шаблоне схлопывается не так, как его обходят на диске.
+  const reading = READING_TOOLS.includes(tool) && !(tool === "Glob" && String(fields.pattern).includes(".."));
   const hitsProtected = toolPaths(tool, fields, ctx.cwd).some((path) =>
-    braces(path, ctx.cwd).some((variant) => atProtected(resolveTarget(ctx.cwd, variant), ctx.cwd)));
+    braces(path, ctx.cwd).some((variant) => atProtected(resolveTarget(ctx.cwd, variant), ctx.cwd)) &&
+    !(reading && ownClaude(path, ctx.cwd, ctx.cwd)));
   if (hitsProtected) return "irreversible";
   return ["Write", "Edit", "NotebookEdit"].includes(tool) ? classifyEdit(tool, fields, ctx) : null;
 };
