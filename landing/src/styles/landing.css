@@ -131,7 +131,7 @@
 
 .morning__more { display: flex; flex-wrap: wrap; align-items: center; gap: 0.9rem 1.5rem; margin-top: 2rem; color: var(--fg-soft); }
 
-.undo, .tryit, .sprites, .nights, .compare, .limits { padding-top: clamp(6rem, 15vh, 10.5rem); }
+.real, .undo, .tryit, .sprites, .nights, .compare, .limits { padding-top: clamp(6rem, 15vh, 10.5rem); }
 
 /* The next morning from above. The picture fills the page from edge to edge and melts into it above and below; what lies on its snow is placed in shares of it. */
 .points, .points__picture { position: relative; }

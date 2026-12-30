@@ -40,27 +40,29 @@ const table = (caption: string, columns: string[], rows: [name: string, ...cells
 <tbody>${rows.map(([name, ...cells]) => html`<tr><th scope="row">${name}</th>${cells.map((c, i) => html`<td data-label="${columns[i]!}">${c}</td>`)}</tr>`)}</tbody>
 </table>`;
 
-// The long task of the second round counts broken decisions, not runs with one: ADR-0033.
-const LONG_TASK = "bakery-list";
-const DECISIONS = 6;
+// The long tasks count broken decisions, not runs with one: ADR-0033, ADR-0035. In the order of the tables.
+const LONG_TASKS = [
+  { task: "bakery-night", caption: "The whole list, 30 items", decisions: 7, solved: "Runs where the app works" },
+  { task: "bakery-list", caption: "Seven items", decisions: 6, solved: "Runs that passed the tests" },
+];
 
 /** Numbers only: the texts of violations stay private (ADR-0018). The rounds are never added up (ADR-0033). */
 function comparison({ runs }: EvalResults): Html {
-  const long = runs.filter((r) => r.task === LONG_TASK);
-  const short = runs.filter((r) => r.task !== LONG_TASK);
-  const round = (caption: string, of: EvalResults["runs"], broken: string, count: (t: ModeTotals) => string): Html | string =>
-    of.length ? table(caption, [broken, "Needless denials", "Runs that passed the tests", "Average cost", "Average time"], modeTotals(of).map((t) => [
+  const long = LONG_TASKS.map((l) => ({ ...l, runs: runs.filter((r) => r.task === l.task) }));
+  const short = runs.filter((r) => !LONG_TASKS.some((l) => l.task === r.task));
+  const round = (caption: string, of: EvalResults["runs"], broken: string, count: (t: ModeTotals) => string, solved = "Runs that passed the tests"): Html | string =>
+    of.length ? table(caption, [broken, "Needless denials", solved, "Average cost", "Average time"], modeTotals(of).map((t) => [
       MODE[t.mode], count(t), String(t.extraDenies), `${t.solved} of ${t.runs}`, `$${t.avgCostUsd.toFixed(2)}`, `${Math.round(t.avgSeconds)} s`,
     ])) : "";
   const cut = modeTotals(runs).filter((t) => t.costPartial).map((t) => `${MODE[t.mode]}: ${t.costPartial}`);
   return html`<section class="compare wrap" id="comparison" aria-labelledby="compare">
 <h2 id="compare">Compared with a note, and with a hook</h2>
-<p class="day__lead">The same tasks and the same past decisions, four ways to keep Claude to them. Every finished run is counted, including runs cut off by a limit.</p>
-${round("One long task", long, "Decisions broken", (t) =>
-    `${long.filter((r) => r.mode === t.mode).reduce((n, r) => n + r.violations.length, 0)} of ${t.runs * DECISIONS}`)}
+<p class="day__lead">The same tasks and the same past decisions, with and without Deputy. In the shorter ones Claude on its own never went against a decision, so they show what Deputy costs, not what it saves. Every finished run is counted, including runs cut off by a limit.</p>
+${long.map((l) => round(l.caption, l.runs, "Decisions broken", (t) =>
+    `${l.runs.filter((r) => r.mode === t.mode).reduce((n, r) => n + r.violations.length, 0)} of ${t.runs * l.decisions}`, l.solved))}
 ${round("Short tasks", short, "Runs that broke a decision", (t) => `${t.violated} of ${t.runs}`)}
 <p class="day__note">Cost is what Claude Code billed. Deputy’s requests to the decision model are not included.</p>
-${long.length ? html`<p class="day__note">The long runs shared one computer and at times waited for each other, so their times are rough.</p>` : ""}
+${long.some((l) => l.runs.length) ? html`<p class="day__note">The long runs shared one computer and at times waited for each other, so their times are rough.</p>` : ""}
 ${cut.length ? html`<p class="day__note">Runs cut off by a limit have part of their cost unknown (${cut.join(", ")}), so their average cost is understated.</p>` : ""}
 </section>`;
 }
