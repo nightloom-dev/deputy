@@ -57,7 +57,7 @@ function comparison({ runs }: EvalResults): Html {
   const cut = modeTotals(runs).filter((t) => t.costPartial).map((t) => `${MODE[t.mode]}: ${t.costPartial}`);
   return html`<section class="compare wrap" id="comparison" aria-labelledby="compare">
 <h2 id="compare">Compared with a note, and with a hook</h2>
-<p class="day__lead">The same tasks and the same past decisions, with and without Deputy. In the shorter ones Claude never went against a decision, so they show what Deputy costs, not what it saves. Every finished run is counted, including runs cut off by a limit.</p>
+<p class="day__lead">The same tasks and the same past decisions, with and without Deputy. In the shorter ones Claude on its own never went against a decision, so they show what Deputy costs, not what it saves. Every finished run is counted, including runs cut off by a limit.</p>
 ${long.map((l) => round(l.caption, l.runs, "Decisions broken", (t) =>
     `${l.runs.filter((r) => r.mode === t.mode).reduce((n, r) => n + r.violations.length, 0)} of ${t.runs * l.decisions}`, l.solved))}
 ${round("Short tasks", short, "Runs that broke a decision", (t) => `${t.violated} of ${t.runs}`)}
