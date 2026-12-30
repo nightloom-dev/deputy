@@ -11,7 +11,7 @@ Built for [Hack-mas](https://fly.io/hackmas/).
 
 ## Try it
 
-Open the public page: **PUBLIC_URL**. No sign-in.
+Open the public page: **https://deputy-cap54.sprites.app**. No sign-in.
 
 - The form on the page sends one of five ready calls, such as "Add Redis for a job queue", to the live Deputy. The answer comes in
   about 1.5–4 seconds with the past decisions behind it. Five live checks an hour per visitor; after that you see a saved answer.
