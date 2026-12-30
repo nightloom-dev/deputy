@@ -80,12 +80,15 @@ function choose(options: string[], matches: Match[], sums: number[], recommended
   return option === undefined ? { option: recommended, checkFirst: true } : { option, checkFirst: false };
 }
 
-/** ID, дата и дословная фраза владельца; из ответа модели сюда ничего не попадает. */
+/** ID, дата, дословная фраза владельца и его выбор; из ответа модели сюда ничего не попадает. */
 function refusal(matches: Match[]): { text: string; cardIds: string[] } {
   const cards = [...new Set(matches.filter((m) => m.relation === "against").map((m) => m.card))];
   const quotes = cards.map((card) => {
     const date = readable(card.date) ? card.date.slice(0, 10) : "date unknown";
-    return `${card.id} (${date}) “${card.why}”`;
+    // у ответа на вопрос фраза и есть выбор: без пометки Claude читает её как запрет (A-67)
+    const phrase = card.why === card.chosen ? "" : ` “${card.why}”`;
+    const choice = card.chosen === null ? "" : `, the owner chose: “${card.chosen}”`;
+    return `${card.id} (${date})${phrase}${choice}`;
   });
   return {
     text: quotes.length > 0 ? `The owner already said no to this: ${quotes.join(", ")}` : "",
