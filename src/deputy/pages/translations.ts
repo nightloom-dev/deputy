@@ -1,7 +1,7 @@
 // Translations for the public page (ADR-0021): original to English. The key is the string as the page shows it.
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import type { Card, Decision } from "../../contract.ts";
+import { ACTION_OPTION, type Card, type Decision } from "../../contract.ts";
 import { redact } from "../../redact.ts";
 import type { DecisionRecord } from "../db.ts";
 
@@ -32,7 +32,7 @@ const questions = (input: unknown): string[] => {
 export const verdictStrings = (d: { verdict: Decision["verdict"] | null; cardIds: string[] | null }, cards: Card[]) => ({
   reason: d.verdict ? redact(d.verdict.reason) : undefined,
   quotes: cards.filter((c) => d.cardIds?.includes(c.id)).map((card) => ({
-    card, why: redact(card.why), refused: d.verdict?.kind === "deny" ? card.rejected.map(redact) : [],
+    card, why: redact(card.why), refused: d.verdict?.kind === "deny" ? card.rejected.filter((o) => o !== ACTION_OPTION).map(redact) : [],
   })),
 });
 

@@ -16,9 +16,9 @@ export const english = (translations: Translations, text: string): Html | string
 /** What the owner turned down back then: without it a denial of exactly that option looks like a mistake. */
 export const refusedThen = (options: string[], translations: Translations): Html | string => {
   const list = (texts: string[]) => texts.map((text) => `“${text}”`).join(", ");
-  const translated = options.map((text) => translationOf(translations, text) ?? text);
+  const translated = options.map((text) => redact(translationOf(translations, text) ?? text));
   return options.length
-    ? html`<p>Refused then: ${list(options)}</p>${list(translated) === list(options) ? "" : html`<p lang="en">${redact(list(translated))}</p>`}`
+    ? html`<p>Refused then: ${list(options)}</p>${list(translated) === list(options) ? "" : html`<p lang="en">${list(translated)}</p>`}`
     : "";
 };
 

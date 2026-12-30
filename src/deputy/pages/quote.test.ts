@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Card, Decision } from "../../contract.ts";
+import { ACTION_OPTION, type Card, type Decision } from "../../contract.ts";
 import { quote } from "./quote.ts";
 import { translatable, verdictStrings } from "./translations.ts";
 
@@ -24,4 +24,16 @@ test("запрет называет отвергнутые варианты с �
 test("отвергнутые варианты запрета попадают в список на перевод", () => {
   assert.deepEqual(translatable([], [card], [decision("deny")]), ["Не трогать", "Новые имена рядом", "Писать на [email]"]);
   assert.deepEqual(translatable([], [card], [decision("allow")]), ["Не трогать"]);
+});
+
+test("служебный вариант действия из переделки не показывается и не переводится", () => {
+  const redone = { ...card, rejected: [ACTION_OPTION] };
+  const { quotes } = verdictStrings(decision("deny"), [redone]);
+  assert.doesNotMatch(quote(quotes[0]!, {}).markup, /Refused then/);
+  assert.deepEqual(translatable([], [redone], [decision("deny")]), ["Не трогать"]);
+});
+
+test("перевод каждого варианта вырезается отдельно: кавычка в соседнем не мешает", () => {
+  const translations = { "Новые имена рядом": 'one "and', "Писать на [email]": 'password="+abc1hunter' };
+  assert.doesNotMatch(shown("deny", translations), /abc1hunter/);
 });
