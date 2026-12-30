@@ -16,6 +16,7 @@ type Command = {
   words: string[];
   quotedAt?: number; // номер первого слова из `words`, где были кавычки или `\`
   redirects: string[];
+  writes?: boolean; // есть перенаправление вывода не в `/dev/null` и не в дескриптор
   arrays: Set<string>; // слова вида `x=( … )`: `"(x)"` и `\(x` после разбора выглядят так же, но это скаляры
   heredocs: string[]; // и here-string: всё, что уходит команде на вход
   substitutions: string[]; // `$( … )` и обратные кавычки: выполняются в папке своей команды
@@ -101,6 +102,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
   let literal = false; // в слове были кавычки или `\`
   let target: "words" | "redirects" | "heredocs" | "delimiter" = "words";
   let quote = "";
+  let operator = ""; // перенаправление, чью цель сейчас читаем
   let branch = false; // дальше образец ветки или `esac`
   let test = false; // внутри `[[ … ]]`: `&&`, `||` и скобки в нём команд не делят
   let tested = false; // последнее слово — `]]`, закрывшее проверку
@@ -133,6 +135,8 @@ function parse(script: string, cases: Command[] = []): Command[] {
         tested = test && word === "]]" && !literal;
         test = (test && !tested) || (word === "[[" && first && !redirected());
       }
+      if (target === "redirects" && />/.test(operator) && word !== "/dev/null" &&
+          !(operator === ">&" && /^(\d+|-)$/.test(word))) command.writes = true;
       command[target].push(word);
     }
     const header = target === "words" && word === "in" && caseWords()?.length === 3;
@@ -234,7 +238,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
     } else if (char === ">" || char === "<" || (char === "&" && next === ">")) {
       if (word !== null && /^\d+$/.test(word)) word = null; // номер потока в `2>`
       endWord();
-      const operator = /^(<<<|<<-?|&>>?|>>|>&|>\||<&|<>|>|<)/.exec(script.slice(i))?.[0] ?? char;
+      operator = /^(<<<|<<-?|&>>?|>>|>&|>\||<&|<>|>|<)/.exec(script.slice(i))?.[0] ?? char;
       if (operator === "<<<") target = "heredocs";
       else target = operator === "<<" || operator === "<<-" ? "delimiter" : "redirects";
       i += operator.length - 1;
@@ -664,6 +668,8 @@ function ownClaude(word: string, dir: string, root: string): boolean {
   if (isProtected(rest, dir, root)) return false;
   const value = word.replaceAll(root, masked(root));
   return braces(value.slice(value.indexOf("=") + 1), root).every((variant) => {
+    // Значение, слитое с коротким флагом (`-f/путь`), и `~user`, `~-`, `~+` — не имя папки в проекте.
+    if (/^-[^-]/.test(word) || /^(-|~(?!\/|$))/.test(variant)) return false;
     // Чужая переменная и скрытое имя по glob (`.*` берёт и `..`) могут увести куда угодно.
     if (/\$(?!\{?(HOME|PWD)\b)|`/.test(variant) || variant.split("/").some((part) => /^\..*[*?[]/.test(part))) return false;
     const path = resolveTarget(dir, variant).replace(/^\/~(?=\/|$)/, home);
@@ -1457,6 +1463,8 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
   const closers = closersOf(commands);
   let opened = 0;
   let lost = false; // папка оболочки дальше неизвестна
+  // Вывод в файл или в `>( … )` уносит имя из `.claude` дальше конвейера: `ls -d .claude > l; xargs rm < l`.
+  const writes = script.includes(">(") || commands.some((command) => command.writes);
   for (const [index, command] of commands.entries()) {
     const { words, redirects, heredocs, substitutions, open, close, op } = command;
     for (let i = 0; i < open; i++) subshells.push([dirs, list]);
@@ -1487,10 +1495,10 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
       command.arrays, substituted, variables);
     // `code` и `args` — ещё и с разобранным значением `env -S`: в `words` оно одно слово.
     // Только сам скрипт вызова, вне скобок и составных: в `sh -c`, `$( … )` и прочих вложенных `.claude` не читаем.
-    const reading = top && !lost && !open && !groups.length && readingPipeline(commands, index);
+    const reading = top && !writes && !lost && !open && !groups.length && readingPipeline(commands, index);
     if (expanded([...words, ...code, ...args, ...command.patterns]).some((word) =>
       isProtected(word, dir, ctx.cwd) && !(reading && ownClaude(word, dir, ctx.cwd)))) found.push("irreversible");
-    const certain = words[0] === "cd" && !args.some((arg) => arg === "-" || /\$(?!\{?(HOME|PWD)\b)/.test(arg));
+    const certain = words[0] === "cd" && !args.some((arg) => arg === "-" || /^~(?!\/|$)|\$(?!\{?(HOME|PWD)\b)/.test(arg));
     lost ||= program === "." || (!certain && words.some((word) => /^(cd|pushd|popd|eval|source)$/.test(word)));
     if (redirects.some((word) => isProtected(word, shellDir, ctx.cwd))) found.push("irreversible");
     if (hitsAbove(program, paths, dir, ctx.cwd)) found.push("irreversible");

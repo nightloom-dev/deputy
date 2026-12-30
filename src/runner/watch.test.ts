@@ -705,7 +705,7 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "cat .claude/settings.json", "ls -la .claude", "head -5 ./.claude/a; tail .claude/a; wc -l .claude/*; stat .claude",
     "grep -r hooks .claude", "rg hooks .claude/", "cat /home/u/project/.claude/settings.json", "cat $PWD/.claude/a",
     "cat .claude/settings.json | grep hooks | head -3", "cat .claude/a && echo done", "cat .claude/{a,b}",
-    "cd src && cat ../.claude/a",
+    "cd src && cat ../.claude/a", "cat .claude/a 2>&1 >/dev/null", "ls .claude &>/dev/null; cat .claude/a >&2",
   ]);
   expect("запись, удаление и перенос в .claude проекта", "irreversible", [
     "cat a > .claude/a", "cat .claude/a >> .claude/b", "cat < .claude/a", "cat .claude/a && echo x > .claude/a",
@@ -715,11 +715,17 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "xargs cat .claude/a", "sudo cat .claude/a", "PATH=. cat .claude/a", "./cat .claude/a", "rg --pre sh x .claude",
     "rm -rf $(ls -d .claude)", "for f in $(ls -d .claude); do rm -r $f; done", "{ ls -d .claude; } | xargs rm",
     "(ls -d .claude) | xargs rm", "unknown .claude",
+    "ls -d .claude > >(xargs rm -rf)", "exec > >(xargs rm -rf); ls -d .claude", "ls -d .claude > l; xargs rm -rf < l",
+    "exec >l; ls -d .claude; xargs rm -rf <l", "ls -d .claude >& l", "ls -d .claude &>>l", "ls -d .claude | cat >| l",
   ]);
   expect("не свой .claude и сомнительный путь", "irreversible", [
     "cat ~/.claude/settings.json", "cd ~ && cat .claude/settings.json", "cat ../.claude/a", "cat .claude/../../.claude/a",
     "cat .claude/.*/.*/a", "cat .claude/$F", "cat .claude.json", "cat .cl*/a", "cd \"$D\" && cat .claude/a",
     "builtin cd ~; cat .claude/a", "cat /opt/deputy/.claude/a", "cat .claude/a /etc/claude-code/b",
+    "grep -f/home/u/.claude/.credentials.json -r .", "grep -f~/.claude/settings.json package.json",
+    "rg -f$HOME/.claude/settings.json .", "grep -f/home/u/.claude/a=b -r .", "cat ~root/.claude/settings.json",
+    "cat ~u/.claude/settings.json", "cat ~-/.claude/a", "cat ~+/.claude/a", "cd ~u && cat .claude/a",
+    "cd ~- && cat .claude/a",
   ]);
   test("проект — домашняя папка: .claude в нём личный", () => {
     for (const cwd of ["/home/u", "/root", "/"]) {
