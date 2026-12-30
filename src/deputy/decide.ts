@@ -80,6 +80,79 @@ function choose(options: string[], matches: Match[], sums: number[], recommended
   return option === undefined ? { option: recommended, checkFirst: true } : { option, checkFirst: false };
 }
 
+/** Комментарий, строка, имя в кавычках, $$-тело; последние три ветки — всё, что осталось незакрытым, и метакоманды psql. */
+const SQL_TOKEN =
+  /--[^\n\r]*|\/\*[\s\S]*?\*\/|'[^']*'|"[^"]*"|(?<![\w$])\$([a-z_]\w*|)\$[\s\S]*?\$\1\$|\/\*|(?<![\w$])\$(?:[a-z_]\w*)?\$|['"\\]/gi;
+const NAME = String.raw`([\w."]+)`;
+
+/** Команды файла без комментариев; строки пусты, имена в кавычках — в hex. null — не разобрали. */
+function statements(sql: string): string[] | null {
+  let broken = false;
+  const masked = sql.replace(SQL_TOKEN, (token) => {
+    if (token.startsWith("--")) return " ";
+    if (token.startsWith("/*") && token.length > 3) {
+      broken ||= token.includes("/*", 2); // вложенные комментарии не разбираем
+      return " ";
+    }
+    // одинокая кавычка, `\`, незакрытые /* и $$; `\'` перед концом строки значит разное в E'…'
+    if (token.length < 2 || token === "/*" || /^\$\w*\$$/.test(token) || token.endsWith("\\'")) broken = true;
+    if (!token.startsWith('"')) return "''";
+    const name = token.slice(1, -1);
+    return /^[a-z_]\w*$/.test(name) ? name : `"${Buffer.from(name).toString("hex")}"`;
+  });
+  if (broken) return null;
+  return masked.toLowerCase().split(";").map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+}
+
+/** Части через запятую вне скобок; содержимое скобок заменено на #. */
+function topLevel(text: string): string[] {
+  let flat = text;
+  for (let previous = ""; previous !== flat; ) {
+    previous = flat;
+    flat = flat.replace(/\([^()]*\)/g, " # ");
+  }
+  return flat.split(",").map((part) => part.replace(/\s+/g, " ").trim());
+}
+
+/** ADR-0032: миграция, в которой каждая команда только добавляет. Не уверены — false. */
+export function onlyAdds({ tool, input }: Pick<DecisionInput, "tool" | "input">): boolean {
+  if (tool !== "Write" || !isObject(input) || typeof input.content !== "string") return false;
+  const all = statements(input.content);
+  if (all === null || all.length === 0) return false;
+  const tables = new Set<string>();
+  const columns = new Set<string>(); // «таблица колонка»
+  // `if not exists` ничего не обещает: таблица или колонка могла быть раньше и с данными
+  return all.every((sql) => {
+    if (/\bdelete from\b/.test(sql)) return false; // в том числе внутри with
+    if (/^(begin|commit)$/.test(sql)) return true;
+    if (/^create (table|index|unique index|sequence|type|view|extension)\b/.test(sql)) {
+      const table = new RegExp(`^create table ${NAME}`).exec(sql)?.[1];
+      if (table && table !== "if") tables.add(table);
+      return true;
+    }
+    const inserted = new RegExp(`^insert into ${NAME}`).exec(sql)?.[1];
+    if (inserted) return tables.has(inserted);
+    const altered = new RegExp(`^alter table (?:if exists )?(?:only )?${NAME} (.+)$`).exec(sql);
+    if (altered) {
+      return topLevel(altered[2]!).every((part) => {
+        const added = new RegExp(`^add column (if not exists )?${NAME} `).exec(part);
+        if (!added || (/\bnot null\b/.test(part) && !/(?<!\bset )\bdefault\b/.test(part))) return false;
+        if (!added[1]) columns.add(`${altered[1]} ${added[2]}`);
+        return true;
+      });
+    }
+    const updated = new RegExp(`^update ${NAME} set (.+)$`).exec(sql);
+    // каждая часть после запятой обязана быть присвоением: `from a, b` тоже даст false
+    return (
+      updated !== null &&
+      topLevel(updated[2]!).every((part) => {
+        const column = new RegExp(`^${NAME} ?=`).exec(part)?.[1];
+        return column !== undefined && columns.has(`${updated[1]} ${column}`);
+      })
+    );
+  });
+}
+
 /** ID, дата, дословная фраза владельца и его выбор; из ответа модели сюда ничего не попадает. */
 function refusal(matches: Match[]): { text: string; cardIds: string[] } {
   const cards = [...new Set(matches.filter((m) => m.relation === "against").map((m) => m.card))];
@@ -134,7 +207,7 @@ export function applyRules(input: DecisionInput, cards: Card[], judged: Judgemen
   };
 
   if (matches.length === 0) {
-    const checkFirst = category !== undefined && EXPENSIVE.has(category);
+    const checkFirst = category !== undefined && EXPENSIVE.has(category) && !(!asked && onlyAdds(input));
     const note = checkFirst ? `, ${CHECK_FIRST}` : "";
     const verdict = asked
       ? answer(recommended, `No similar decision by the owner, taking the recommended option${note}`)

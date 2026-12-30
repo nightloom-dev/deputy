@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ACTION_OPTION } from "../contract.ts";
 import type { Card, Category, DecisionInput, Judgement } from "../contract.ts";
-import { applyRules, makeDecide } from "./decide.ts";
+import { applyRules, makeDecide, onlyAdds } from "./decide.ts";
 
 const NOW = new Date("2026-12-26T12:00:00Z");
 
@@ -287,4 +287,78 @@ test("makeDecide: один отложенный вопрос откладыва�
   });
   const d = await decide(question(ask(), ask(["UUID"], "Ключ?")));
   assert.deepEqual([d.verdict.kind, d.verdict.answers, d.basis, d.needsOwner], ["hold", undefined, "error", true]);
+});
+
+const migration = (content: string, tool = "Write"): DecisionInput => ({
+  tool,
+  input: { file_path: "migrations/003.sql", content },
+  category: "schema",
+  projectType: "хакатон",
+});
+
+test("дополняющая миграция без карточек — без «проверь первым» (ADR-0032)", () => {
+  for (const sql of [
+    "create table a (id int primary key, b text not null);",
+    "CREATE INDEX i ON orders (price);",
+    "create unique index if not exists i on orders (email);",
+    "create sequence s;",
+    "create type mood as enum ('a', 'b');",
+    "create view v as select * from orders;",
+    "create extension if not exists pgcrypto;",
+    "begin; create table a (id int); commit;",
+    "alter table orders add column note text;",
+    "alter table orders add column n int not null default 0, add column m numeric(12,2) check (m is not null);",
+    "create table a (id int); insert into a (id) values (1), (2) on conflict (id) do update set id = 3;",
+    'create table "Log" (id int); insert into "Log" values (1);',
+    "alter table orders add column total int, add column tax int; update orders set total = price * 2, tax = f(a, b) where id > 0;",
+    "-- drop table x;\n/* delete from y; */\ncreate table a (b text default 'x; -- y');",
+    "create table a (b text default $tag$ ; drop table x; $tag$); insert into a values ('it''s; --');",
+  ]) {
+    const d = applyRules(migration(sql), [], judged(), NOW);
+    assert.equal(onlyAdds(migration(sql)), true, sql);
+    assert.deepEqual([d.verdict.kind, d.needsOwner], ["allow", false], sql);
+    assert.doesNotMatch(d.verdict.reason, /check this first/);
+  }
+});
+
+test("миграция не только добавляет или не разобрана — пометка остаётся", () => {
+  for (const sql of [
+    "",
+    "drop table orders;",
+    "alter table orders alter column price type numeric(12,2);",
+    "alter table orders add column a text, drop constraint c;",
+    "alter table orders add column a text not null;",
+    "alter table orders add column a int not null references u on delete set default;",
+    "alter table orders rename column a to b;",
+    "delete from orders;",
+    "truncate orders;",
+    "create or replace view v as select 1;",
+    "insert into orders (id) values (1);",
+    "create table if not exists orders (id int); insert into orders values (1);",
+    "update orders set price = 0;",
+    "alter table orders add column a int; update orders set a = 1, price = 0;",
+    "alter table orders add column a bool; update orders set a = x is distinct from y, price = 0;",
+    "alter table orders add column if not exists a int; update orders set a = 1;",
+    "create table a (id int); insert into a with d as (delete from orders returning id) select id from d;",
+    "create table a (b text); drop table orders; -- '",
+    "create table a (b text default 'x); drop table orders;",
+    "create table a (b text default E'\\'); drop table orders; --');",
+    "create table a (id int); /* /* */ drop table orders; */",
+    "create table a (id int); /* drop table orders;",
+    "create table a (b text default $$ x); drop table orders;",
+    "create table a (id int) \\gexec",
+    "export const a = 1;",
+  ]) {
+    assert.equal(onlyAdds(migration(sql)), false, sql);
+    assert.equal(applyRules(migration(sql), [], judged(), NOW).needsOwner, true, sql);
+  }
+  assert.equal(onlyAdds(migration("create table a (id int);", "Edit")), false);
+});
+
+test("дополняющая миграция не отменяет ни карточки, ни пометку у вопроса", () => {
+  const sql = migration("create table a (id int);");
+  assert.equal(applyRules(sql, [card("d-1")], judged([no("d-1")]), NOW).verdict.kind, "deny");
+  const base = question();
+  const asked = { ...base, tool: "Write", input: { ...(base.input as object), content: "create table a (id int);" } };
+  assert.equal(applyRules(asked, [], judged([], "schema"), NOW).needsOwner, true);
 });
