@@ -3,7 +3,7 @@ import type { Card } from "../../contract.ts";
 import type { DecisionRecord, Run } from "../db.ts";
 import { adminPage, clock, day, DOWN, facts, head, notice, row, sheet, slip, tone } from "./board.ts";
 import { html, type Html } from "./html.ts";
-import { english, VERDICT } from "./quote.ts";
+import { english, refusedThen, VERDICT } from "./quote.ts";
 import { redoForm, redoProblem, versionsBlock, type Forks } from "./redo.ts";
 import { shownStrings, type Translations } from "./translations.ts";
 
@@ -75,8 +75,8 @@ type Shown = { run: Run; cards: Card[]; lastFork?: Run; translations: Translatio
 function item(d: DecisionRecord, { run, cards, lastFork, translations }: Shown, large: boolean): Html {
   // The keys of translations are redacted strings (ADR-0021); the originals stay as they are for the owner.
   const shown = shownStrings(d, cards);
-  const quotes = shown.quotes.map(({ card, why }) =>
-    html`${slip(card.why, { from: `${card.id}, ${card.date.slice(0, 10)}` })}${english(translations, why)}`);
+  const quotes = shown.quotes.map(({ card, why, refused }) =>
+    html`${slip(card.why, { from: `${card.id}, ${card.date.slice(0, 10)}` })}${english(translations, why)}${refusedThen(refused, translations)}`);
   const reason = d.verdict ? html`<p>Deputy: ${d.verdict.reason}</p>${english(translations, shown.reason!)}` : "";
   const title = d.status === "slipped" ? "Files changed without a decision" : d.summary || firstLine(wanted(d.input));
   const command = html`<pre>${wanted(d.input)}</pre>`;

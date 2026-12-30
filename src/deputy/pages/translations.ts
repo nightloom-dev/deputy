@@ -1,7 +1,7 @@
 // Translations for the public page (ADR-0021): original to English. The key is the string as the page shows it.
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import type { Card, Decision } from "../../contract.ts";
+import { ACTION_OPTION, type Card, type Decision } from "../../contract.ts";
 import { redact } from "../../redact.ts";
 import type { DecisionRecord } from "../db.ts";
 
@@ -28,10 +28,12 @@ const questions = (input: unknown): string[] => {
   });
 };
 
-/** The reason and the owner's words from the cited cards: shared by a night's decision and a /try answer. */
+/** The reason and the owner's words from the cited cards, for a denial also the options refused back then: shared by a night's decision and a /try answer. */
 export const verdictStrings = (d: { verdict: Decision["verdict"] | null; cardIds: string[] | null }, cards: Card[]) => ({
   reason: d.verdict ? redact(d.verdict.reason) : undefined,
-  quotes: cards.filter((c) => d.cardIds?.includes(c.id)).map((card) => ({ card, why: redact(card.why) })),
+  quotes: cards.filter((c) => d.cardIds?.includes(c.id)).map((card) => ({
+    card, why: redact(card.why), refused: d.verdict?.kind === "deny" ? card.rejected.filter((o) => o !== ACTION_OPTION).map(redact) : [],
+  })),
 });
 
 /** The untrusted strings of one decision as the public page shows them: already redacted. */
@@ -56,7 +58,7 @@ export function translatable(decisions: DecisionRecord[], cards: Card[], tries: 
     }),
     ...[...decisions, ...tries].flatMap((d) => {
       const { reason, quotes } = verdictStrings(d, cards);
-      return [reason ?? "", ...quotes.map((q) => q.why)];
+      return [reason ?? "", ...quotes.flatMap((q) => [q.why, ...q.refused])];
     }),
   ];
   return [...new Set(all.filter((text) => CYRILLIC.test(text)))];
