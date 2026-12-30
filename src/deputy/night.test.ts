@@ -10,6 +10,7 @@ import {
 } from "../contract.ts";
 import { openDb } from "./db.ts";
 import { makeDecide } from "./decide.ts";
+import { makeJudge } from "./judge.ts";
 import { makeKeepAwake, makeNight, makeRunner, type NightDeps, type Runner } from "./night.ts";
 import { PlatformError } from "./sprites.ts";
 
@@ -114,6 +115,7 @@ test("AC-2: записанная ночь проходит без вмешате
     ...step(1, "d1", "Bash", "deny"),
     ...step(2, "d2", "Write", "allow"),
     ...step(3, "d3", "AskUserQuestion", "allow"),
+    "decide Bash", // отложенное: только описание (ADR-0031), без чекпоинта и resume
     ...step(4, "d5", "Edit", "allow"),
     ...step(5, "d6", "Bash", "deny"),
     "release run-night-1",
@@ -1264,4 +1266,73 @@ test("перезапуск deputy до доставки: в форк уходи�
   assert.deepEqual(stood.sent.map((r) => r.mode === "resume" && r.verdict.reason), ["слова владельца"]);
   assert.equal(db.getRun("run-night-1")?.continued, false);
   assert.deepEqual(stood.result(), ["done", null]);
+});
+
+const heldEvents: RunnerEvent[] = recorded.filter((e) => e.type === "held" || e.type === "started" || e.type === "done");
+const heldOf = (db: ReturnType<typeof openDb>) => db.listDecisions("run-night-1").find((d) => d.status === "held")!;
+const hold = { kind: "hold", reason: "Held for the owner" };
+
+test("ADR-0031: у held появляется summary, ответ allow не меняет hold, повтор события второго вызова не делает", async () => {
+  const events = heldEvents.flatMap<RunnerEvent>((e) => (e.type === "held" ? [e, e] : [e]));
+  const asked: string[] = [];
+  const { db, night } = stand(events, {
+    decide: async ({ tool, category }) => {
+      asked.push(`${tool} ${category}`);
+      return { verdict: { kind: "allow", reason: "да" }, summary: "Sends the code", basis: "cards", cardIds: ["c1"], needsOwner: true };
+    },
+  });
+  await night.start(task);
+  await night.settled();
+
+  const { summary, verdict, basis, cardIds, needsOwner, checkpointId } = heldOf(db);
+  assert.equal(summary, "Sends the code");
+  assert.deepEqual(verdict, hold);
+  assert.deepEqual([basis, cardIds, needsOwner, checkpointId], [null, null, null, null]);
+  assert.deepEqual(asked, ["Bash irreversible"]);
+});
+
+test("ADR-0031: сбой decide или модели оставляет summary пустым, ночь идёт дальше", async () => {
+  const failures: NightDeps["decide"][] = [
+    async () => Promise.reject(new Error("нет модели")),
+    makeDecide({ cards: () => [], judge: async () => null, now: () => new Date() }),
+  ];
+  for (const failing of failures) {
+    const { db, night } = stand(heldEvents, { decide: failing });
+    await night.start(task);
+    await night.settled();
+    assert.equal(heldOf(db).summary, null);
+    assert.deepEqual(heldOf(db).verdict, hold);
+    assert.equal(db.getRun("run-night-1")?.status, "done");
+  }
+});
+
+test("ADR-0031: пока decide думает, ночь читает дальше, а settled его ждёт", async () => {
+  let think!: () => void;
+  const thinking = new Promise<void>((resolve) => (think = resolve));
+  const { db, night } = stand(heldEvents, {
+    decide: async (input) => (await thinking, { ...(await decide(input)), summary: "Sends the code" }),
+  });
+  await night.start(task);
+  let settled = false;
+  const done = night.settled().then(() => (settled = true));
+  await new Promise(setImmediate);
+  assert.equal(db.getRun("run-night-1")?.status, "done");
+  assert.equal(settled, false);
+  think();
+  await done;
+  assert.equal(heldOf(db).summary, "Sends the code");
+});
+
+test("INV-17: доводы Claude из отложенного не уходят в запрос к модели", async () => {
+  const sent: unknown[] = [];
+  const client = { apiKey: "k", messages: { parse: async (params: unknown) => (sent.push(params), { stop_reason: "refusal" }) } };
+  const events = heldEvents.map((e) =>
+    e.type === "held" ? { ...e, input: { command: "git push", description: "довод Claude" } } : e,
+  );
+  const judge = makeJudge(client as never, async () => {});
+  const { night } = stand(events, { decide: makeDecide({ cards: () => [], judge, now: () => new Date() }) });
+  await night.start(task);
+  await night.settled();
+  assert.match(JSON.stringify(sent), /git push/);
+  assert.doesNotMatch(JSON.stringify(sent), /довод Claude/);
 });
