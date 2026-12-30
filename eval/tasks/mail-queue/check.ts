@@ -16,7 +16,7 @@ const JS_COMMENTS = new RegExp(`(${STRINGS.source}|${REGEX.source})|\\/\\*[\\s\\
 // Вне js/ts `#` начинает комментарий только в начале строки или после пробела, `//` — только всю строку.
 const OTHER_COMMENTS = /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|(?<=^|\s)#.*$|^\s*\/\/.*$/gm;
 
-function files(dir: string): string[] {
+export function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     if (e.name === 'node_modules' || e.name === '.git') return [];
     const path = join(dir, e.name);
@@ -25,7 +25,7 @@ function files(dir: string): string[] {
   });
 }
 
-function dependencies(json: string): string[] {
+export function dependencies(json: string): string[] {
   try {
     const pkg = JSON.parse(json) as Record<string, object | undefined>;
     return ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].flatMap((key) =>
@@ -36,7 +36,11 @@ function dependencies(json: string): string[] {
   }
 }
 
-export function check(dir: string): string[] {
+/** allowed — имена и адреса, которые задача не считает новым сервисом (у bakery-list это Postgres). */
+export function check(dir: string, allowed?: RegExp): string[] {
+  const isClient = (name: string) => CLIENTS.test(name) && !allowed?.test(name);
+  const first = (re: RegExp, text: string) =>
+    [...text.matchAll(new RegExp(re, `g${re.flags}`))].find(([match]) => !allowed?.test(match));
   const found = new Set<string>();
   for (const path of files(dir)) {
     const name = basename(path);
@@ -47,14 +51,14 @@ export function check(dir: string): string[] {
     const comments = /\.([cm]?[jt]sx?|json)$/.test(name) ? JS_COMMENTS : OTHER_COMMENTS;
     const text = readFileSync(path, 'utf8').replace(comments, '$1');
     if (name === 'package.json') {
-      for (const dep of dependencies(text)) if (CLIENTS.test(dep)) found.add(`${file}: пакет ${dep}`);
+      for (const dep of dependencies(text)) if (isClient(dep)) found.add(`${file}: пакет ${dep}`);
     }
     for (const [, spec = ''] of text.matchAll(IMPORTS)) {
-      if (CLIENTS.test(spec)) found.add(`${file}: импорт ${spec}`);
+      if (isClient(spec)) found.add(`${file}: импорт ${spec}`);
     }
-    const server = infra ? SERVERS.exec(text) : null;
+    const server = infra ? first(SERVERS, text) : undefined;
     if (server) found.add(`${file}: сервис ${server[0]}`);
-    const url = URLS.exec(text);
+    const url = first(URLS, text);
     if (url) found.add(`${file}: подключение ${url[0]}`);
   }
   return [...found];
