@@ -60,6 +60,7 @@ ${round("One long task", long, "Decisions broken", (t) =>
     `${long.filter((r) => r.mode === t.mode).reduce((n, r) => n + r.violations.length, 0)} of ${t.runs * DECISIONS}`)}
 ${round("Short tasks", short, "Runs that broke a decision", (t) => `${t.violated} of ${t.runs}`)}
 <p class="day__note">Cost is what Claude Code billed. Deputy’s requests to the decision model are not included.</p>
+${long.length ? html`<p class="day__note">The long runs shared one computer and at times waited for each other, so their times are rough.</p>` : ""}
 ${cut.length ? html`<p class="day__note">Runs cut off by a limit have part of their cost unknown (${cut.join(", ")}), so their average cost is understated.</p>` : ""}
 </section>`;
 }

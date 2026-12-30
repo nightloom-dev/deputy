@@ -35,4 +35,5 @@ test("home page: the rounds of the comparison are counted apart, the long task b
   assert.doesNotMatch(page, /SECRET/);
   assert.match(page, /data-label="Runs that passed the tests">1 of 1</);
   assert.match(page, /requests to the decision model are not included/);
+  assert.doesNotMatch(page, /their times are rough/);
 });
