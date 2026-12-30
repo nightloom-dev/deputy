@@ -114,7 +114,7 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
       try {
         const category = classify({ tool, input }, await context(request.rules));
         // Необратимое не разрешают ни модель, ни карточка (ADR-0008), поэтому проверка раньше ответа.
-        if (category === "irreversible") return hold(tool, input, "Not done: this can’t be undone, so it waits for the owner");
+        if (category === "irreversible") return hold(tool, input, "Not done: this can’t be undone or touches the settings of Claude or Deputy, so it waits for the owner");
         if (answer?.toolUseId === toolUseId) {
           const { kind, reason, answers } = answer.verdict;
           answer = null;
@@ -216,7 +216,7 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
         PostToolUse: [{ hooks: [afterTool], timeout: HOLD_MS / 1000 + 60 }],
         PostToolUseFailure: [{ hooks: [afterTool], timeout: HOLD_MS / 1000 + 60 }],
       },
-      canUseTool: async () => ({ behavior: "deny", message: "подтверждать некому" }),
+      canUseTool: async () => ({ behavior: "deny", message: "Not done: Claude Code asked for a confirmation and nobody is here to give it. Do the same in a simpler way, for example with Edit or Write" }),
       disallowedTools: ["Agent"],
       // Память лежит в ~/.claude (A-65); коммиты ночи — от имени владельца, без подписи Claude.
       settings: { disableAllHooks: false, autoMemoryEnabled: false, attribution: { commit: "", pr: "" } },

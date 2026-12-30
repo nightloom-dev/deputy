@@ -414,7 +414,10 @@ test("запуск: параметры SPEC §6 все, лимиты из зап
   assert.equal(options.maxBudgetUsd, 1);
   assert.equal(options.resume, undefined);
   const denied = await options.canUseTool!("Bash", {}, {} as never);
-  assert.equal(denied!.behavior, "deny");
+  assert.deepEqual(denied, {
+    behavior: "deny",
+    message: "Not done: Claude Code asked for a confirmation and nobody is here to give it. Do the same in a simpler way, for example with Edit or Write",
+  });
 });
 
 test("не решение проходит, решение — defer, deferred после конца хода и sync", async () => {
@@ -444,7 +447,7 @@ test("git push: deny и held без паузы, даже с разрешающи
     assert.deepEqual(outputs.t2, {});
     assert.deepEqual(events.find((event) => event.type === "held"), {
       type: "held", tool: "Bash", input: { command: "git push origin main" },
-      reason: "Not done: this can’t be undone, so it waits for the owner",
+      reason: "Not done: this can’t be undone or touches the settings of Claude or Deputy, so it waits for the owner",
     });
     assert.equal(last.type, "done");
   }
