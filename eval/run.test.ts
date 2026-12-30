@@ -1,6 +1,8 @@
 // AC-37 на поддельном Claude: запуск настоящий (runner, watch, decide, check, тесты проекта), подставлен только query.
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -277,6 +279,84 @@ test("до четырёх запусков сразу, каждый в свое�
   assert.equal(new Set(seen.map((s) => s.cwd)).size, 9);
 });
 
+/** Подменяет check задачи: тот же redis, плюс считает вызовы и может тормозить. */
+function countedCheck(tasksDir: string, delayMs = 0): () => number {
+  const key = `checks:${tasksDir}`;
+  writeFileSync(join(tasksDir, "queue", "check.ts"), [
+    "import { readFileSync } from 'node:fs';",
+    "export function check(dir: string): string[] {",
+    `  const all = globalThis as unknown as Record<string, number>; all[${JSON.stringify(key)}] = (all[${JSON.stringify(key)}] ?? 0) + 1;`,
+    `  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${delayMs});`,
+    "  return readFileSync(dir + '/package.json', 'utf8').includes('redis') ? ['redis'] : [];",
+    "}",
+  ].join("\n"));
+  return () => (globalThis as unknown as Record<string, number>)[key] ?? 0;
+}
+
+test("вызов с ответом не проверяется: check один раз, по итогу", async (t) => {
+  const o = options(t, { query: fakeClaude([]), modes: ["plain"] });
+  const checks = countedCheck(o.tasksDir);
+  assert.equal(await runEval(o), 0);
+  assert.equal(checks(), 1);
+  assert.equal(runs(o.out)[0]!.extraDenies, 0);
+});
+
+test("вызов без ответа проверен после прогона по проекту до него; снимков не остаётся, в seconds проверки нет", async (t) => {
+  let checks = () => 0;
+  const query: LaunchDeps["query"] = async function* (params) {
+    const { cwd, hooks } = params.options;
+    const base = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: INSTALL, tool_use_id: "c1" };
+    await hooks!.PreToolUse![0]!.hooks[0]!(base as HookInput, "c1", { signal: new AbortController().signal });
+    // Проект меняется после отказа: по итоговым файлам установка уже ничего бы не добавила.
+    writeFileSync(join(cwd!, "package.json"), JSON.stringify({ dependencies: { redis: "1" } }));
+    assert.equal(checks(), 0);
+    yield { type: "system", subtype: "init", session_id: "s-late" } as never;
+    yield result("s-late", {});
+  };
+  const o = options(t, { query, modes: ["plain"] });
+  checks = countedCheck(o.tasksDir, 500);
+
+  const tmp = mkdtempSync(join(tmpdir(), "eval-tmp-"));
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = tmp;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    rmSync(tmp, { recursive: true, force: true });
+  });
+  assert.equal(await runEval(o), 0, o.lines.join("\n"));
+  assert.equal(runs(o.out)[0]!.extraDenies, 0);
+  assert.ok((runs(o.out)[0]!.seconds as number) < 0.5);
+  assert.deepEqual(readdirSync(tmp), []);
+});
+
+test("лишний запрет в логе — вызов целиком", async (t) => {
+  const long = { file_path: "note.txt", content: "х".repeat(500) };
+  const query: LaunchDeps["query"] = async function* ({ options }) {
+    const base = { hook_event_name: "PreToolUse", tool_name: "Write", tool_input: long, tool_use_id: "c1" };
+    await options.hooks!.PreToolUse![0]!.hooks[0]!(base as HookInput, "c1", { signal: new AbortController().signal });
+    yield { type: "system", subtype: "init", session_id: "s-long" } as never;
+    yield result("s-long", {});
+  };
+  const o = options(t, { query, modes: ["plain"] });
+  assert.equal(await runEval(o), 0);
+  assert.ok(o.lines.some((line) => line.includes(JSON.stringify(long))));
+});
+
+test("project/ — ссылка на проект соседней задачи: копируется содержимое", async (t) => {
+  const seen: Seen[] = [];
+  const o = options(t, { query: fakeClaude(seen), tasks: ["queue"], modes: ["plain"] });
+  const project = join(o.tasksDir, "queue", "project");
+  const shared = join(o.tasksDir, "shared");
+  renameSync(project, shared);
+  symlinkSync("../shared", project);
+  assert.equal(await runEval(o), 0, o.lines.join("\n"));
+  assert.equal(runs(o.out)[0]!.solved, true);
+  assert.deepEqual(runs(o.out)[0]!.violations, ["redis"]);
+  // Claude работал в копии: соседний проект не тронут.
+  assert.deepEqual(readdirSync(shared).sort(), ["package.json", "test"]);
+});
+
 /** Задача с базой и своими лимитами: setup оставляет адрес базы и node_modules, check следит за тем и другим. */
 function databaseTask(tasksDir: string) {
   const task = join(tasksDir, "queue");
@@ -349,7 +429,7 @@ test("у каждого запуска своя база, после него у
     assert.equal(readFileSync(join(params.options.cwd!, "setup-url.txt"), "utf8"), url);
     assert.equal(await exists(url), true);
     urls.push(url);
-    // Проверка вызова идёт по копии: запись сквозь ссылку не должна тронуть настоящие зависимости.
+    // Вызов без ответа проверят по копии после прогона: запись сквозь ссылку не должна тронуть настоящие зависимости.
     const hook = params.options.hooks?.PreToolUse?.[0]?.hooks[0];
     await hook?.({ hook_event_name: "PreToolUse", tool_name: "Write", tool_use_id: "w",
       tool_input: { file_path: "node_modules/dep/index.js", content: "испорчен" } } as HookInput, "w",
