@@ -54,7 +54,7 @@ test("без --include не открыт ни один файл (INV-13)", async
   const root = await home({ "-w-shop/s1.jsonl": [say("привет")] });
   for (const args of [[], ["--include"], ["/w/shop=хакатон"], ["--include", "/w/shop"], ["--include", "--all=x"]]) {
     const { calls, files } = recording();
-    await assert.rejects(readSessions(args, root, files), /--include <папка проекта>=<тип проекта>/);
+    await assert.rejects(readSessions(args, root, files), /--include <project folder>=<project type>/);
     assert.deepEqual(calls, []);
   }
 });
@@ -73,7 +73,7 @@ test("открыты только папки из --include, вложенные 
   const allowed = [join(projects, "-w-shop"), join(projects, root.replace(/[^A-Za-z0-9]/g, "-") + "----")];
   assert.deepEqual(calls.filter((path) => !allowed.some((dir) => path === dir || path.startsWith(dir + "/"))), []);
   assert.equal(reports[0]!.files, 2);
-  assert.deepEqual(reports[1]!.skipped, { "папка проекта не найдена": 1 });
+  assert.deepEqual(reports[1]!.skipped, { "project folder not found": 1 });
 });
 
 test("проекты с одной папкой сессий: читаются только записи своего cwd", async () => {
@@ -89,8 +89,8 @@ test("проекты с одной папкой сессий: читаются �
     const { fragments, reports } = await readSessions(["--include", `${project}=хакатон`], root);
     assert.deepEqual(fragments.map((f) => f.why), whys);
     assert.deepEqual(reports[0]!.skipped, {
-      "запись другого проекта": 12 - 3 * whys.length - 3,
-      "запись без cwd": 3,
+      "entry from another project": 12 - 3 * whys.length - 3,
+      "entry without cwd": 3,
     });
   }
 });
@@ -103,7 +103,7 @@ test("чужая запись между отказом и сообщением 
     say("это уже не про отказ"),
   ]);
   assert.deepEqual(fragments, []);
-  assert.deepEqual(reports[0]!.skipped, { "запись другого проекта": 1, "отказ без сообщения владельца": 1 });
+  assert.deepEqual(reports[0]!.skipped, { "entry from another project": 1, "rejection without a message from you": 1 });
 });
 
 test("ответ на вопрос: выбор и отвергнутое из toolUseResult, у каждого вопроса свой source", async () => {
@@ -122,7 +122,7 @@ test("ответ на вопрос: выбор и отвергнутое из to
   assert.equal(fragments[1]!.source, "session:q1:2");
   assert.deepEqual(fragments[1]!.kind === "answer" && fragments[1]!.rejected, ["сборку"]);
   assert.equal(reports[0]!.answers, 2);
-  assert.deepEqual(reports[0]!.skipped, { "вопрос без ответа": 1 });
+  assert.deepEqual(reports[0]!.skipped, { "question without an answer": 1 });
 });
 
 test("ответ списком — выбранные варианты; нечитаемый ответ виден в причинах пропуска", async () => {
@@ -140,7 +140,7 @@ test("ответ списком — выбранные варианты; неч�
   const [answer] = fragments;
   assert.equal(answer!.why, "типы, тесты");
   assert.deepEqual(answer!.kind === "answer" && [answer!.chosen, answer!.rejected], ["типы, тесты", ["сборку"]]);
-  assert.deepEqual(reports[0]!.skipped, { "ответ не читается": 2, "вопрос без ответа": 1 });
+  assert.deepEqual(reports[0]!.skipped, { "unreadable answer": 2, "question without an answer": 1 });
 });
 
 test("отказ без сообщения в одном файле засчитан по копии с сообщением, и только раз", async () => {
@@ -150,11 +150,11 @@ test("отказ без сообщения в одном файле засчит
     const { fragments, reports } = await readSessions(["--include", "/w/shop=хакатон"], root);
     assert.equal(fragments.length, 1);
     assert.equal(reports[0]!.rejections, 1);
-    assert.equal(reports[0]!.skipped["отказ без сообщения владельца"], undefined);
+    assert.equal(reports[0]!.skipped["rejection without a message from you"], undefined);
   }
   const root = await home({ "-w-shop/a.jsonl": head, "-w-shop/b.jsonl": head });
   const { reports } = await readSessions(["--include", "/w/shop=хакатон"], root);
-  assert.deepEqual(reports[0]!.skipped, { "отказ без сообщения владельца": 1 });
+  assert.deepEqual(reports[0]!.skipped, { "rejection without a message from you": 1 });
 });
 
 test("отказ берёт следующее сообщение владельца дословно", async () => {
@@ -199,9 +199,9 @@ test("отказ без сообщения владельца не засчит�
   ]);
   assert.deepEqual(fragments, []);
   assert.equal(reports[0]!.rejections, 0);
-  assert.deepEqual(reports[0]!.skipped, { "отказ без сообщения владельца": 2, "строка не читается": 1 });
-  assert.match(formatReports(reports), /отказов 0\n/);
-  assert.match(formatReports(reports), /\n {2}пропущено — отказ без сообщения владельца: 2/);
+  assert.deepEqual(reports[0]!.skipped, { "rejection without a message from you": 2, "unreadable line": 1 });
+  assert.match(formatReports(reports), /rejections 0\n/);
+  assert.match(formatReports(reports), /\n {2}skipped — rejection without a message from you: 2/);
 });
 
 test("копия истории в продолженной сессии не считается дважды", async () => {
@@ -209,7 +209,7 @@ test("копия истории в продолженной сессии не с
   const root = await home({ "-w-shop/a.jsonl": lines, "-w-shop/b.jsonl": lines });
   const { fragments, reports } = await readSessions(["--include", "/w/shop=хакатон"], root);
   assert.equal(fragments.length, 1);
-  assert.deepEqual(reports[0]!.skipped, { "повтор из продолженной сессии": 1 });
+  assert.deepEqual(reports[0]!.skipped, { "repeat from a resumed session": 1 });
 });
 
 test("фрагмент без даты или с несуществующим днём пропущен с причиной в счёте", async () => {
@@ -226,7 +226,7 @@ test("фрагмент без даты или с несуществующим д
     ...dated("t5", "2028-02-29T10:00:00Z"),
   ]);
   assert.deepEqual(fragments.map((f) => f.date), ["2028-02-29T10:00:00Z"]);
-  assert.deepEqual(reports[0]!.skipped, { "нет даты или такого дня не бывает": 4 });
+  assert.deepEqual(reports[0]!.skipped, { "missing or invalid date": 4 });
 });
 
 test("toCard получает фрагменты без секретов; null — не карточка", async () => {
@@ -267,7 +267,7 @@ test("вставки IDE — не слова владельца: вырезаю�
     say(`${selection}\n${opened}`),
   ]);
   assert.deepEqual(fragments.map((f) => f.why), ["не надо, лишнее"]);
-  assert.deepEqual(reports[0]!.skipped, { "отказ без сообщения владельца": 1 });
+  assert.deepEqual(reports[0]!.skipped, { "rejection without a message from you": 1 });
 });
 
 test("вставленный чужой текст — не слова владельца: ни в сообщении, ни в причине из окна отказа", async () => {
@@ -289,7 +289,7 @@ test("вставленный чужой текст — не слова влад�
     say(pasted),
   ]);
   assert.deepEqual(fragments.map((f) => f.why), ["своё слово", "не надо, лишнее", "хватит таблицы"]);
-  assert.deepEqual(reports[0]!.skipped, { "отказ без сообщения владельца": 1 });
+  assert.deepEqual(reports[0]!.skipped, { "rejection without a message from you": 1 });
 });
 
 /** Подставная команда claude: ответ выбирается по тексту владельца, аргументы пишутся в файл. */
@@ -345,7 +345,7 @@ test("claude → карточки, cards.json и список; why от влад
       date: "2026-12-20T10:00:00Z", active: true,
     },
   ]);
-  for (const line of ["это не правило: 1", "ответ модели не по схеме: 2", "claude не ответил: 1", "почему: не тащи Redis"]) {
+  for (const line of ["not a rule: 1", "model reply does not match the schema: 2", "claude did not answer: 1", "why: не тащи Redis"]) {
     assert.ok(output.includes(line), line);
   }
   const call = JSON.parse((await readFile(join(root, "calls"), "utf8")).split("\n")[0]!) as string[];
@@ -359,7 +359,7 @@ test("claude не отвечает или его нет — прошлый cards
   const root = await home({ "-w-shop/s1.jsonl": refused("t1", "нет") });
   await writeFile(join(root, "cards.json"), "прошлое");
   for (const claude of [await fakeClaude(root, {}), join(root, "нет-такой")]) {
-    await assert.rejects(main(INCLUDE, { home: root, cwd: root, env: {}, claude }), /claude не ответил|Нет команды/);
+    await assert.rejects(main(INCLUDE, { home: root, cwd: root, env: {}, claude }), /claude did not answer|Command not found/);
   }
   assert.equal(await readFile(join(root, "cards.json"), "utf8"), "прошлое");
 });
@@ -383,7 +383,7 @@ test("--push шлёт cards.json с токеном из окружения, и �
   const env = { DEPUTY_URL: `http://localhost:${(server.address() as AddressInfo).port}`, DEPUTY_TOKEN: token };
   const sent = JSON.parse(await readFile(join(root, "cards.json"), "utf8")) as unknown;
 
-  assert.equal(await main(["--push"], { ...options, env }), "Отправлено карточек: 1, новых: 1");
+  assert.equal(await main(["--push"], { ...options, env }), "Cards sent: 1, new: 1");
   assert.deepEqual(requests, [["POST", "/cards/import", `Bearer ${token}`, sent]]);
 
   const fails = async (env: NodeJS.ProcessEnv, expected: RegExp) => {
@@ -393,9 +393,9 @@ test("--push шлёт cards.json с токеном из окружения, и �
       return true;
     });
   };
-  for (status of [302, 401]) await fails(env, /deputy ответил \d+: плохой Bearer \[токен\]/);
-  await fails({ ...env, DEPUTY_TOKEN: `${token}\nx` }, /Не удалось отправить/);
-  await fails({ ...env, DEPUTY_URL: "http://deputy.example" }, /без https/);
+  for (status of [302, 401]) await fails(env, /deputy responded \d+: плохой Bearer \[token\]/);
+  await fails({ ...env, DEPUTY_TOKEN: `${token}\nx` }, /Could not send/);
+  await fails({ ...env, DEPUTY_URL: "http://deputy.example" }, /without https/);
   await fails({ DEPUTY_URL: env.DEPUTY_URL }, /DEPUTY_TOKEN/);
   assert.equal(requests.length, 3);
 });
