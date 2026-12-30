@@ -1178,3 +1178,44 @@ describe("npm run X: тело скрипта из package.json (A-66)", () => {
     assert.equal(classify({ tool: "Bash", input: { command: "npm run deploy" } }, failing), null);
   });
 });
+
+describe("установка вне проекта (deputy-2l5.41)", () => {
+  expect("не dependency: папка известна и вне проекта", null, [
+    "mkdir -p /tmp/ts && cd /tmp/ts && npm i typescript @types/node",
+    "cd /tmp/pw && npm init -y >/dev/null 2>&1 && npm i playwright 2>&1 | tail -3",
+    "cd /tmp/a && pnpm add zod", "cd /tmp/a && yarn add zod", "cd /tmp/a && bun add zod", "cd ../other && npm i zod",
+    "(cd /tmp/a && npm i zod)", "npm i --prefix /tmp/a zod", "npm --prefix=/tmp/a install zod", "pnpm -C /tmp/a add zod",
+    "yarn --cwd /tmp/a add zod", "env -C /tmp/a npm i zod", "cd ~/scratch && npm i zod",
+  ]);
+  expect("dependency: папка неизвестна, глобально или видна проекту", "dependency", [
+    'cd "$DIR" && npm i zod', 'cd "$(mktemp -d)" && npm i zod', "cd /tmp/t* && npm i zod", "cd - && npm i zod",
+    "npm i --prefix $DIR zod", "true; npm i --prefix ../x zod", "cd /tmp/a; npm i zod",
+    "cd /tmp/a\nnpm i zod", "cd /tmp/a || npm i zod", "cd /tmp/a && true || npm i zod",
+    "true || cd /tmp/a && npm i zod", "! cd /tmp/a && npm i zod", "(cd /tmp/a) && npm i zod",
+    "cd /tmp/a; (cd /tmp/b) && npm i zod", "cd /tmp/a & npm i zod", "cd /tmp/a | npm i zod",
+    "cd /tmp/a && cd /home/u/project && npm i zod", "cd /tmp/a && npm i -g zod", "cd /tmp/a && npm i --global zod",
+    "cd /tmp/a && npm i --location=global zod", "cd .. && npm i zod", "cd ~ && npm i zod", "cd /home && npm i zod",
+    "cd web && npm i zod", "cd /tmp/a && npm i --prefix /home/u/project zod", "yarn add --prefix /tmp/a zod",
+    "cd /tmp/a && cargo add serde", "cd /tmp/a && pip install flask",
+  ]);
+});
+
+describe("своя временная база (deputy-2l5.41)", () => {
+  expect("не решение: createdb и dropdb связаны через &&", null, [
+    "createdb orders_restore && pg_restore -d orders_restore dump && dropdb orders_restore",
+    'createdb tmp1 && psql -d tmp1 -c "select 1" | head && dropdb --if-exists "tmp1"',
+    "createdb -h localhost -U me tmp1 && dropdb --host=localhost -U me tmp1",
+    "echo; createdb tmp1 && dropdb tmp1",
+  ]);
+  expect("irreversible: создание не доказано", "irreversible", [
+    "dropdb tmp1", "dropdb tmp1 && createdb tmp1", "createdb tmp1; dropdb tmp1", "createdb tmp1\ndropdb tmp1",
+    "createdb tmp1 && pg_restore -d tmp1 dump ; dropdb tmp1", "createdb tmp1 || true && dropdb tmp1",
+    "createdb tmp1 || true; dropdb tmp1", "true || createdb tmp1 && dropdb tmp1", "createdb tmp1 | cat && dropdb tmp1",
+    "createdb tmp1 & dropdb tmp1", "! createdb tmp1 && dropdb tmp1", "createdb tmp1 && true || dropdb tmp1",
+    "(createdb tmp1 || true) && dropdb tmp1", "{ createdb tmp1 || true; } && dropdb tmp1",
+    'createdb "$DB" && dropdb "$DB"', "createdb $DB && dropdb $DB", "createdb tmp1 && dropdb tmp2",
+    "createdb --help tmp1 && dropdb tmp1", "createdb tmp1 && dropdb -h prod tmp1",
+    "createdb tmp1 && PGHOST=prod dropdb tmp1", "createdb tmp1 && export PGHOST=prod && dropdb tmp1",
+    "createdb tmp1 && dropdb tmp1 && dropdb tmp1",
+  ]);
+});
