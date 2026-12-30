@@ -252,3 +252,20 @@ test("ADR-0032: запись скриптом в .git/hooks видна, обра
   sh("rm .git/hooks/pre-commit");
   assert.deepEqual(drift.changed(), []);
 });
+
+test("ADR-0032: хуки видны из подпапки, worktree и подмодуля", (t) => {
+  const { cwd, sh } = repo(t);
+  sh("git worktree add -q wt && git -c protocol.file.allow=always submodule add -q \"$PWD\" mod 2>&1");
+  for (const [dir, hooks] of [
+    ["src", "../.git/hooks"],
+    ["wt", "../.git/hooks"],
+    ["mod", "../.git/modules/mod/hooks"],
+  ] as const) {
+    const drift = makeDrift(join(cwd, dir), rules);
+    sh(`echo x > ${dir}/${hooks}/pre-commit`);
+    assert.deepEqual(drift.changed(), [`${hooks}/pre-commit`], dir);
+    drift.accept([`${hooks}/pre-commit`]);
+    assert.deepEqual(drift.changed(), [], dir);
+    sh(`rm ${dir}/${hooks}/pre-commit`);
+  }
+});
