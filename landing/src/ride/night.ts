@@ -23,10 +23,10 @@ export function night(ride: Ride): Night {
   const open = route.country(ride);
 
   const redis = new HaltPlay();
-  const denied = { board: words.board('02:14', 'Redis', 'Claude wants it for the email queue.', 8), plate: words.plate(['Denied'], 8) };
+  const denied = { board: words.board('02:14', 'Redis', 'Claude wants it for the email queue.', 8), plate: words.plate('Denied', 8) };
 
   const push = new SidingPlay();
-  const held = { board: words.board('03:50', 'git push', 'The branch is ready to go out.', 8), plate: words.plate(['Held till morning'], 8, 'waits', true) };
+  const held = { board: words.board('03:50', 'git push', 'The branch is ready to go out.', 8), plate: words.plate('Held till morning', 8, true, true) };
 
   /** The fifth leg: he walks beside the train, a little ahead of the middle of the window. */
   const walk = new WalkPlay();

@@ -4,7 +4,7 @@ import { type Air, NIGHT, type RGB } from '../air.ts';
 import { type Doing, type Heads, Lantern, deputy } from '../figure.ts';
 import type { Kit } from '../load.ts';
 import { breath, halo, hands, lens, powder, smoke } from '../live.ts';
-import { type Frame, Piece, type PieceOptions, type Thing } from '../piece.ts';
+import { Piece, type PieceOptions, type Thing } from '../piece.ts';
 import { type Stage, turn } from '../stage.ts';
 import { grow } from './wood.ts';
 import type { Lamp, Spec } from '../world.ts';
@@ -16,8 +16,6 @@ export interface HaltState extends Doing {
   plate: number;
   /** Signal arm: 0 stop, 1 clear. */
   arm: number;
-  /** How much of this waits for the owner: the lantern in his hand burns yellow then. */
-  waits: number;
   /** Seconds since the plate hit its stop and since the arm did. */
   shaken: [number, number];
 }
@@ -52,18 +50,12 @@ export interface Looks { without?: readonly string[]; air?: Air; time?: string }
 export function halt(stage: Stage, kit: Kit, trees: Kit, state: HaltState, words: { board: Texture; plate: Texture }, stop: number, looks: Looks = {}): Spec {
   const plateMove = new Matrix4();
   const armMove = new Matrix4();
-  const hand: Lamp & Glow = { ...LAMPS[5]! };
-  const lamps = [...LAMPS.slice(0, 5), hand];
-  const lantern = (gain: RGB): ((f: Frame) => RGB) => {
-    const now: RGB = [1, 1, 1];
-    return (f) => { for (const i of [0, 1, 2] as const) now[i] = f.light.lantern[i] * (1 + (gain[i] - 1) * state.waits); return now; };
-  };
   const signal = (): RGB => {
     const go = Math.min(1, Math.max(0, state.arm * 1.6 - 0.5));
     return [1 - go + 0.03 * go, 0.06 * (1 - go) + 0.75 * go, 0.03 * (1 - go) + 0.42 * go];
   };
   return {
-    name: 'halt', left: 24, right: 24, air: looks.air ?? NIGHT, lamps, country: 'wood',
+    name: 'halt', left: 24, right: 24, air: looks.air ?? NIGHT, lamps: LAMPS, country: 'wood',
     ready: () => kit.has(['stop', 'go']) && trees.has(['go']),
     build(): Thing[] {
       const carried = new Lantern(HANDLE);
@@ -79,26 +71,21 @@ export function halt(stage: Stage, kit: Kit, trees: Kit, state: HaltState, words
         if (name === 'sign') o.words = { map: words.board, face: FACE };
         if (name === 'plate') { o.words = { map: words.plate, face: PLATE }; o.move = plateMove; }
         if (name === 'arm') o.move = armMove;
-        if (name === 'handlamp') { o.move = carried.move; o.light = { lantern: lantern([1.7, 1.5, 0.7]) }; }
+        if (name === 'handlamp') o.move = carried.move;
         if (name === 'sem') o.light = { signal: () => signal().map((v) => v * 0.9) as RGB };
         if (strip && name === 'ground') o.edges = [0.07, 28];
         const piece = new Piece(kit, part, stage.uniforms, o);
         piece.stop = stop;
         things.push(piece);
       }
-      things.push(...deputy(stage, kit, { key: 9, stop, foot: SNOW, doing: state, down: 2, heads: HEADS, light: { lantern: lantern([3.4, 2.7, 1.1]) } }));
-      lamps.forEach((lamp, i) => {
+      things.push(...deputy(stage, kit, { key: 9, stop, foot: SNOW, doing: state, down: 2, heads: HEADS }));
+      LAMPS.forEach((lamp, i) => {
         const key = [9.6, 9.5, 10.3, 12.2, 12.1, 8.8][i]!;
-        things.push(halo(stage, key, lamp, lamp, i !== 5 ? undefined : (f, at, colour) => {
+        things.push(halo(stage, key, lamp, lamp, i !== 5 ? undefined : (f, at) => {
           plateMove.makeTranslation(0, 0.56 * (1 - state.plate), 0);
           turn(armMove, PIVOT, 0.82 * state.arm);
           carried.step(f, 0, SNOW, (time) => 0.022 * Math.sin(time * 1.9) + 0.011 * Math.sin(time * 1.13 + 2));
           at.add(carried.way);
-          const w = state.waits;
-          hand.power = 0.16 + 0.44 * w;
-          hand.colour = [1, 0.6, 0.26 - 0.15 * w];
-          colour.set(...hand.colour);
-          return 1 + 4.5 * w;
         }));
       });
       things.push(

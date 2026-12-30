@@ -1,7 +1,6 @@
 /** What happens at the stops once the train stands: driven by how far the reader is. */
 import type { HaltState } from './places/halt.ts';
 import type { SidingState } from './places/siding.ts';
-import type { Verdict } from '../data/types.ts';
 import { Cue, arm, clamp, drop, smooth } from './cue.ts';
 import type { Doing } from './figure.ts';
 
@@ -51,7 +50,7 @@ class Showing {
 
 /** 02:14: he reads the card, the punch goes through it, he holds it up to the window, the plate drops, the signal clears. */
 export class HaltPlay {
-  readonly state: HaltState = { plate: 0, arm: 0, waits: 0, shaken: [-1, -1], hands: 0, eyes: 1 };
+  readonly state: HaltState = { plate: 0, arm: 0, shaken: [-1, -1], hands: 0, eyes: 1 };
   punch = 0;
   private readonly reads = new Cue(0.7, 0.1);
   private readonly knows = new Cue(0.5, 0.1);
@@ -124,77 +123,6 @@ export class SidingPlay {
     this.state.lit = burning(this.lamp.age / 0.9, this.time, calm);
     this.state.plate = drop(this.plate.age / 0.85);
     this.state.shaken = [this.plate.since(0.49)];
-  }
-}
-
-/** What the plate says about each ruling. */
-export const RULED: Record<Verdict, string[]> = {
-  allowed: ['Allowed'],
-  denied: ['Denied'],
-  answered: ['Answered'],
-  held: ['Held till', 'morning'],
-  slipped: ['Got past me'],
-};
-
-/** Seconds a plate stays behind the board before it comes down: the punch goes first. */
-const BEHIND = 0.55;
-
-/** Any stop: a ruling comes down under the board, the punch goes through the card that decided it, and the signal clears unless the matter waits. Another ruling takes the place of the last one. */
-export class RulingPlay {
-  readonly state: HaltState & { lit: number } = { plate: 0, arm: 0, waits: 0, lit: 0, shaken: [-1, -1], hands: 0, eyes: 1 };
-  /** How far the punch is through the card. */
-  punch = 0;
-  private readonly punched = new Cue(0.1, 0.34);
-  private readonly plate = new Cue(BEHIND, 0.85);
-  private readonly arm = new Cue(1.5, 2.0);
-  private readonly lamp = new Cue(0.2, 0.9);
-  private readonly hang = new Cue(0.1, HANG);
-  private readonly came = new Cue(0.7, 0.1);
-  private readonly shows = new Showing();
-  private readonly say: (verdict: Verdict) => void;
-  /** Whether the punch goes through the card on the table. */
-  private readonly card: boolean;
-  /** Whether the lantern hangs on a barrier when the matter waits: elsewhere he holds it. */
-  private readonly barrier: boolean;
-  private want: Verdict | null = null;
-  private said: Verdict | null = null;
-  private told = false;
-  private here = false;
-  private time = 0;
-
-  /** `say`: writes that ruling on the plate, while nobody sees it. */
-  constructor(say: (verdict: Verdict) => void, card = true, barrier = false) { this.say = say; this.card = card; this.barrier = barrier; }
-
-  rule(verdict: Verdict): void { this.want = verdict; }
-
-  /** The ruling is given once the train stands there, and stays when it leaves. */
-  tell(step: number, here: boolean): void { this.came.tell(this.here = here); if (step < 1) this.told = false; else if (here) this.told = true; }
-
-  step(seconds: number, calm: boolean): void {
-    const { plate, want, hang: hung, came } = this;
-    // The old plate goes up behind the board before the new one comes down.
-    if (this.said !== want && (calm || plate.age <= -BEHIND)) { this.said = want; if (want) this.say(want); }
-    const now = this.told && this.said !== null && this.said === want;
-    this.punched.tell(now && this.card);
-    plate.tell(now);
-    this.arm.tell(now && want !== 'held');
-    hung.tell(now && want === 'held' && this.barrier);
-    came.step(seconds, calm);
-    hung.step(seconds, calm);
-    this.lamp.tell(now && want === 'held' && (!this.barrier || hung.age > 1.5));
-    // A no and an answer are your own words.
-    this.shows.tell(now && this.here && !this.barrier && (want === 'denied' || want === 'answered'));
-    for (const c of [this.punched, plate, this.arm, this.lamp, this.shows]) c.step(seconds, calm);
-    this.time += calm ? 0 : seconds;
-    this.punch = clamp(drop(this.punched.age / 0.34));
-    const s = this.state;
-    s.hands = this.barrier ? hang(hung.age) : this.shows.at;
-    // He reads what is asked, looks up for an answer, and looks at the card once more while the punch goes through.
-    s.eyes = hung.age > 0 ? watched(hung.age) : calm || !(now ? plate.age < 0.25 : came.age > 0 && came.age < 2.8) ? 1 : 0;
-    s.plate = drop(plate.age / 0.85);
-    s.arm = arm(this.arm.age / 1.5);
-    s.waits = s.lit = burning(this.lamp.age / 0.9, this.time, calm);
-    s.shaken = [plate.since(0.49), this.arm.since(0.8)];
   }
 }
 

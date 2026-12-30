@@ -99,54 +99,27 @@ function level(g: CanvasRenderingContext2D, text: string, width: number): string
   return lines;
 }
 
-/** The plate under the board. What waits for you is said on yellow, what got past the deputy on red, everything else on ink. */
-export type Enamel = 'ink' | 'waits' | 'slipped';
-const ENAMEL: Record<Enamel, [ground: string, letters: string]> = { ink: [INK, '#fcfdfc'], waits: ['#ffc62e', INK], slipped: ['#c0301d', '#fcfdfc'] };
-
-/** Another ruling is painted over the last one. `wide`: the long plate at the barrier, with room for a whole sentence on one line. */
-export class Plate {
-  readonly texture: CanvasTexture;
-  private readonly g: CanvasRenderingContext2D;
-  private readonly wide: boolean;
-
-  constructor(anisotropy: number, wide = false) {
-    const [c, g] = wide ? sheet(2048, 453) : sheet(1280, 466);
-    this.g = g;
-    this.wide = wide;
-    this.texture = texture(c, anisotropy);
-  }
-
-  say(lines: string[], enamel: Enamel = 'ink'): this {
-    const { g, wide } = this;
-    const { width: w, height: h } = g.canvas;
-    const [ground, ink] = ENAMEL[enamel];
-    g.fillStyle = ground;
-    g.fillRect(0, 0, w, h);
-    g.strokeStyle = ink;
-    g.lineWidth = 13;
-    g.beginPath();
-    g.roundRect(40, 40, w - 80, h - 80, 12);
-    g.stroke();
-    g.fillStyle = ink;
-    g.textAlign = 'center';
-    if (wide || lines.length === 1) {
-      const line = lines.join(' ');
-      const most = wide ? 244 : 292;
-      g.font = `600 ${most}px ${FAMILY}`;
-      const size = Math.min(most, Math.floor((most * (w - 190)) / g.measureText(line).width));
-      g.font = `600 ${size}px ${FAMILY}`;
-      g.fillText(line, w / 2, h / 2 + size * 0.346);
-    } else {
-      // A little snow lies over the upper edge.
-      g.font = `600 170px ${FAMILY}`;
-      lines.forEach((line, i) => g.fillText(line, w / 2, 212 + i * 152));
-    }
-    this.texture.needsUpdate = true;
-    return this;
-  }
+/** The plate under the board. What waits for you is said on yellow, everything else on ink. `wide`: the long plate at the barrier, with room for a whole sentence. */
+export function plate(line: string, anisotropy: number, waits = false, wide = false): CanvasTexture {
+  const [c, g] = wide ? sheet(2048, 453) : sheet(1280, 466);
+  const { width: w, height: h } = c;
+  const [ground, ink] = waits ? ['#ffc62e', INK] : [INK, '#fcfdfc'];
+  g.fillStyle = ground;
+  g.fillRect(0, 0, w, h);
+  g.strokeStyle = ink;
+  g.lineWidth = 13;
+  g.beginPath();
+  g.roundRect(40, 40, w - 80, h - 80, 12);
+  g.stroke();
+  g.fillStyle = ink;
+  g.textAlign = 'center';
+  const most = wide ? 244 : 292;
+  g.font = `600 ${most}px ${FAMILY}`;
+  const size = Math.min(most, Math.floor((most * (w - 190)) / g.measureText(line).width));
+  g.font = `600 ${size}px ${FAMILY}`;
+  g.fillText(line, w / 2, h / 2 + size * 0.346);
+  return texture(c, anisotropy);
 }
-
-export const plate = (lines: string[], anisotropy: number, enamel: Enamel = 'ink', wide = false): CanvasTexture => new Plate(anisotropy, wide).say(lines, enamel).texture;
 
 /** What a card says: your words, when you said them, and its number. */
 export type CardWords = readonly [words: string, from: string, number: string];
