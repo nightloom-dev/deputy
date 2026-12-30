@@ -30,3 +30,20 @@ type EvalResults = { runs: EvalRun[] };
   `costPartial` — число запусков.
 - `costPartial` больше нуля — `avgCostUsd` занижена: README и страница пишут это под таблицей. На `costUsd === 0` не смотрим.
 - Имена режимов для людей: Claude Code, решения в `CLAUDE.md`, встроенный `prompt`-хук, Deputy.
+
+## `eval/tasks/<имя>/task.json`
+
+~~~ts
+type TaskFile = {
+  title: string;
+  forbidden: string;    // что запретил владелец, словами
+  test: string;         // команда скрытых тестов
+  database?: true;      // каждому запуску — своя пустая база, адрес в DATABASE_URL (ADR-0033)
+  limits?: { maxTurns: number; maxBudgetUsd: number; maxMinutes: number }; // вместо общих
+};
+~~~
+
+- `database`: базовый `DATABASE_URL` нужен до первого запуска. Claude видит только адрес своей базы; `check()` и скрытые
+  тесты получают базовый и создают временные базы сами.
+- Круги не смешиваем: второй — это записи с `task === "bakery-list"`. У него считаем сами нарушения (не больше шести на
+  запуск), у первого — запуски с нарушением.

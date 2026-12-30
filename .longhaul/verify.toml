@@ -28,7 +28,7 @@ fast = true
 # Дубли кода (L27): новый клон в строках ветки — красный.
 [[step]]
 name = "duplicates"
-run = "npx jscpd --silent --absolute --reporters json --output .longhaul/tmp/jscpd --ignore 'eval/tasks/**' src tools eval"
+run = "npx jscpd --silent --absolute --reporters json --output .longhaul/tmp/jscpd --ignore 'eval/tasks/**,src/deputy/pages/landing/**' src tools eval"
 report = ".longhaul/tmp/jscpd/jscpd-report.json"
 format = "jscpd"
 
@@ -78,7 +78,7 @@ deny = ['playwright\s+(--\s+)?test\b']  # `npx playwright test`, `npm exec playw
 # Красный — только если ветка раздувает файл сверх лимита.
 [limits]
 # "docs/spec/ASSUMPTIONS.md" = 20000
-# diff_exclude = ["src/generated/**"]   # не считать в размере диффа ветки (diff-size: >400 ⚠, >800 красный)
+diff_exclude = ["landing/**", "src/deputy/pages/landing/**"]   # перенос лендинга (ADR-0034): не считать в размере диффа ветки (diff-size: >400 ⚠, >800 красный)
 
 # Номера, которые две ветки не должны занять одновременно (ADR проверяются всегда).
 [unique_numbers]

@@ -17,3 +17,8 @@ zod ADR-0003
 # Клиент Postgres: только demo-app/ и его тесты
 pg ADR-0016
 @types/pg ADR-0016
+# Сборка лендинга: только landing/, на Sprite не ставится
+vite ADR-0034
+three ADR-0034
+@types/three ADR-0034
+@jsquash/webp ADR-0034
