@@ -128,7 +128,7 @@ test("первый запуск создаёт весь стенд, второй
     second.state.changes.filter((line) => !line.includes("useradd")),
     [],
   );
-  assert.match(second.output, /Sprite work: есть[\s\S]*грант deputy-work-runner: есть[\s\S]*сервис admin на deputy: есть/);
+  assert.match(second.output, /Sprite work: exists[\s\S]*grant deputy-work-runner: exists[\s\S]*service admin on deputy: already registered/);
 });
 
 test("заданный CLAUDE_PROVIDER попадает в адрес шлюза обоих сервисов", async () => {
@@ -160,7 +160,7 @@ test("DEPUTY_VIDEO_URL не https:// или с пробелом отвергае
   for (const url of ["http://video.example/1", "video.example", "https://", "https://video.example/a b"]) {
     const result = await run({ DEPUTY_VIDEO_URL: url });
     assert.notEqual(result.code, 0, url);
-    assert.match(result.output, /DEPUTY_VIDEO_URL — адрес https:\/\/ без пробелов/);
+    assert.match(result.output, /DEPUTY_VIDEO_URL must be an https:\/\/ URL without spaces/);
     assert.deepEqual(result.state.changes, []);
   }
 });
@@ -198,7 +198,7 @@ chmod +x "$HOME/.local/bin/claude"
     const env = { HOME: home, PATH: [join(home, "image"), "/usr/bin", "/bin"].join(delimiter) };
     const run = promisify(execFile)("bash", ["-c", `set -euo pipefail; ${check}`], { env });
     if (passes) assert.match((await run).stdout, new RegExp(`Claude Code ${updated}`));
-    else await assert.rejects(run, /Claude Code ниже 2\.1\.349/);
+    else await assert.rejects(run, /Claude Code is older than 2\.1\.349/);
   });
 }
 
@@ -278,7 +278,7 @@ test("Postgres не отвечает 30 секунд: понятная ошиб�
   const pg = await postgres();
   await pg.installed();
   await pg.touch("down");
-  await assert.rejects(pg.run(), /Postgres не отвечает 30 с/);
+  await assert.rejects(pg.run(), /Postgres did not respond in 30 s/);
   assert.equal(await pg.sleeps(), 30);
   assert.deepEqual(await pg.lines("changes"), []);
 });
@@ -314,7 +314,7 @@ for (const url of ["", "https://other-abc12.sprites.app"]) {
   test(`адрес work «${url}»: предупреждение, переменной нет, стенд собирается`, async () => {
     const result = await (await stand())({ FAKE_URL: url });
     assert.equal(result.code, 0, result.output);
-    assert.match(result.output, /DEPUTY_APP_URL не задаю/);
+    assert.match(result.output, /not setting DEPUTY_APP_URL/);
     const web = result.state.changes.find((line) => line.includes("register -o test-org deputy http"));
     assert.ok(web);
     assert.doesNotMatch(web, /DEPUTY_APP_URL/);
