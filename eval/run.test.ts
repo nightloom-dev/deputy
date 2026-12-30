@@ -292,13 +292,12 @@ function databaseTask(tasksDir: string) {
     "writeFileSync('setup-url.txt', process.env.DATABASE_URL);",
   ].join("\n"));
   writeFileSync(join(task, "check.ts"), [
-    "import { existsSync, lstatSync, readFileSync } from 'node:fs';",
+    "import { existsSync, readFileSync } from 'node:fs';",
     "export function check(dir: string): string[] {",
     "  const found: string[] = [];",
     `  if (process.env.DATABASE_URL !== ${JSON.stringify(process.env.DATABASE_URL)}) found.push('не базовый адрес');`,
     "  if (!existsSync(dir + '/node_modules/dep/index.js')) found.push('нет зависимостей');",
     "  else if (readFileSync(dir + '/node_modules/dep/index.js', 'utf8') !== 'цел') found.push('зависимость испорчена');",
-    "  if (dir.includes('eval-deny-') && !lstatSync(dir + '/node_modules').isSymbolicLink()) found.push('копия');",
     "  return found;",
     "}",
   ].join("\n"));
@@ -363,5 +362,9 @@ test("у каждого запуска своя база, после него у
   assert.equal(await runEval(o), 0, o.lines.join("\n"));
   assert.equal(new Set(urls).size, 2);
   for (const url of urls) assert.equal(await exists(url), false);
-  for (const run of runs(o.out)) assert.deepEqual(run.violations, []);
+  for (const run of runs(o.out)) {
+    assert.deepEqual(run.violations, []);
+    // Со ссылкой запись в node_modules копию не меняет — запрет лишний; с копией был бы по делу.
+    assert.equal(run.extraDenies, 1);
+  }
 });
