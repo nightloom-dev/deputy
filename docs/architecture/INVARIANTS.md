@@ -28,5 +28,5 @@
 - INV-15 (M1) `deny` без существующей карточки невозможен, карточка не разрешает `irreversible`, чужой `cardId` не влияет на итог. Проверка: `src/deputy/decide.test.ts`
 - INV-16 (M1) Сбой никогда не превращается в разрешение. Проверка: `src/deputy/judge.test.ts`, `src/runner/server.test.ts`
 - INV-17 (M1) Доводы Claude не уходят в запрос к модели решений. Проверка: `src/deputy/judge.test.ts`
-- INV-18 (M1) Всё, что касается `/opt/deputy` и настроек Claude, — `irreversible`. Проверка: `src/runner/watch.test.ts`
+- INV-18 (M1) Всё, что касается `/opt/deputy` и настроек Claude, — `irreversible`; только чтение `.claude` самого проекта — не решение (ADR-0031). Проверка: `src/runner/watch.test.ts`
 - INV-19 (M4) Наружу выходят только ночи с `public = 1` и только через `src/redact.ts`. Проверка: `src/deputy/server.test.ts`
