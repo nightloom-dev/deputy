@@ -11,18 +11,17 @@ export interface Glow { halo: number; core: number; size: [number, number]; shif
 
 const FLOOR = 0.45;
 
-/** `move`: where it hangs now and what colour it has; it returns how strongly it glows. */
-export function halo(stage: Stage, key: number, lamp: Lamp, glow: Glow, move?: (f: Frame, at: Vector3, colour: Vector3) => number | void): Live {
+/** `move`: where it hangs now; it returns how strongly it glows. */
+export function halo(stage: Stage, key: number, lamp: Lamp, glow: Glow, move?: (f: Frame, at: Vector3) => number | void): Live {
   const c = lamp.cone;
   const k = Math.hypot(c[0], c[1], c[2]) || 1;
   const at = new Vector3(...lamp.at);
-  const colour = new Vector3(...lamp.colour);
   return new Live(key, QUAD, blended(glsl.haloVertex, glsl.haloFragment, {
-    ...stage.air(), uLamp: { value: at }, uColour: { value: colour }, uPower: { value: 0.030 * glow.halo }, uCore: { value: glow.core }, uDisc: { value: new Vector2(1e-4, 0) },
+    ...stage.air(), uLamp: { value: at }, uColour: { value: new Vector3(...lamp.colour) }, uPower: { value: 0.030 * glow.halo }, uCore: { value: glow.core }, uDisc: { value: new Vector2(1e-4, 0) },
     uCone: { value: new Vector4(c[0] / k, c[1] / k, c[2] / k, c[3]) }, uSize: { value: new Vector2(...glow.size) }, uShift: { value: new Vector2(...glow.shift) }, uFloor: { value: glow.floor ?? FLOOR },
   }), (f, x, u) => {
     at.set(x + lamp.at[0], lamp.at[1], lamp.at[2]);
-    const power = move?.(f, at, colour) ?? 1;
+    const power = move?.(f, at) ?? 1;
     u.uPower!.value = 0.030 * glow.halo * power;
     return power > 0.001 && Math.abs(at.x) - glow.size[0] < f.half * -at.z;
   });

@@ -1,6 +1,6 @@
 /** 02:14. Redis asks to come along; a card already says no. */
 import { Matrix4, Vector3, type Texture } from 'three';
-import { type Air, NIGHT, type RGB } from '../air.ts';
+import { NIGHT, type RGB } from '../air.ts';
 import { type Doing, type Heads, Lantern, deputy } from '../figure.ts';
 import type { Kit } from '../load.ts';
 import { breath, halo, hands, lens, powder, smoke } from '../live.ts';
@@ -44,10 +44,7 @@ const HEADS: Heads = [[-3.6, 6], [-1.7, 5], [0, 2], [1.4, 3], [2.8, 4]];
 const FACE: [number, number, number, number] = [0.785 - 1.58, 2.45 - 0.8175, 3.16, 1.635];
 const PLATE: [number, number, number, number] = [0.785 - 0.55, 2.45 - 0.8425 - 0.13 - 0.4, 1.1, 0.4];
 
-/** No two halts of a line are quite the same: what is not there, what the air is like, and what time it is. */
-export interface Looks { without?: readonly string[]; air?: Air; time?: string }
-
-export function halt(stage: Stage, kit: Kit, trees: Kit, state: HaltState, words: { board: Texture; plate: Texture }, stop: number, looks: Looks = {}): Spec {
+export function halt(stage: Stage, kit: Kit, trees: Kit, state: HaltState, words: { board: Texture; plate: Texture }, stop: number): Spec {
   const plateMove = new Matrix4();
   const armMove = new Matrix4();
   const signal = (): RGB => {
@@ -55,7 +52,7 @@ export function halt(stage: Stage, kit: Kit, trees: Kit, state: HaltState, words
     return [1 - go + 0.03 * go, 0.06 * (1 - go) + 0.75 * go, 0.03 * (1 - go) + 0.42 * go];
   };
   return {
-    name: 'halt', left: 24, right: 24, air: looks.air ?? NIGHT, lamps: LAMPS, country: 'wood',
+    name: 'halt', left: 24, right: 24, air: NIGHT, lamps: LAMPS, country: 'wood',
     ready: () => kit.has(['stop', 'go']) && trees.has(['go']),
     build(): Thing[] {
       const carried = new Lantern(HANDLE);
@@ -64,7 +61,7 @@ export function halt(stage: Stage, kit: Kit, trees: Kit, state: HaltState, words
         const strip = part.kind === 'strip';
         const name = strip ? part.name.slice(2) : part.name;
         const key = KEYS[name];
-        if (key === undefined || looks.without?.includes(name)) continue;
+        if (key === undefined) continue;
         const o: PieceOptions = { key: key + (strip ? 0.02 : 0.01), role: strip ? 'strip' : 'shot' };
         if (name.startsWith('tree')) { o.sway = 0.00016; o.phase = key * 2.4; }
         if (name === 'platform' || name === 'bank') o.glint = true;
@@ -90,7 +87,7 @@ export function halt(stage: Stage, kit: Kit, trees: Kit, state: HaltState, words
       });
       things.push(
         lens(stage, 17.0, [5.185, 5.91, -16.95], signal),
-        hands(stage, 12.4, [-3.18, 2.18, -12.73], 0.185, looks.time ?? '02:14'),
+        hands(stage, 12.4, [-3.18, 2.18, -12.73], 0.185, '02:14'),
         smoke(stage, 14.2, [-2.75, 4.86, -14.12], [4.8, 3.0], [0.045, 0.026, 0.010], [0.078, 0.104, 0.112]),
         powder(stage, 9.4, [-0.78, 3.30, 3.12, -9.52], 340, 0.0085, 71, () => state.shaken[0]),
         powder(stage, 17.1, [3.75, 6.12, 1.1, -17.0], 70, 0.013, 83, () => state.shaken[1]),
