@@ -114,7 +114,7 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
       try {
         const category = classify({ tool, input }, await context(request.rules));
         // Необратимое не разрешают ни модель, ни карточка (ADR-0008), поэтому проверка раньше ответа.
-        if (category === "irreversible") return hold(tool, input, "held for the owner: this cannot be undone");
+        if (category === "irreversible") return hold(tool, input, "Not done: this can’t be undone, so it waits for the owner");
         if (answer?.toolUseId === toolUseId) {
           const { kind, reason, answers } = answer.verdict;
           answer = null;
@@ -146,7 +146,7 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
         return decide("defer");
       } catch (error) {
         console.error(error);
-        return hold(tool, input, "held for the owner: the call check failed");
+        return hold(tool, input, "Not done: the call check failed, so it waits for the owner");
       }
     };
 

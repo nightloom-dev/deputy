@@ -205,7 +205,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
   const addCost = (runId: string, costUsd: number) =>
     db.updateRun(runId, { costUsd: (db.getRun(runId)?.costUsd ?? 0) + costUsd });
 
-  /** Всё, что пишется вместе с last_seq. Возвращает ID решения, если на событие надо ответить. */
+  /** Всё, что пишется вместе с last_seq. Возвращает ID решения, если на событие надо ответить или (held) его описать. */
   function record(runId: string, event: RunnerEvent): string | undefined {
     switch (event.type) {
       case "started":
@@ -224,7 +224,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
         const { tool, input, reason } = event;
         db.createDecision({ id, runId, category: "irreversible", tool, input, status: "held" });
         db.recordResult(id, { verdict: { kind: "hold", reason } });
-        return;
+        return id;
       }
       case "slipped":
         db.createDecision({
@@ -410,6 +410,22 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     await deliver(night, await resumeRequest(night, id));
   }
 
+  /**
+   * Отложенное словами (ADR-0031): от decide берётся только summary, hold уже записан. Ночь его не ждёт;
+   * без описания отчёт живёт, поэтому сбой глотается.
+   */
+  function describeHeld(id: string, projectType: string) {
+    const call: Promise<void> = (async () => {
+      const { tool, input } = db.getDecision(id)!;
+      const { summary } = await deps.decide({ tool, input, category: "irreversible", projectType });
+      // без ответа модели decide собирает summary из команды (A-50) — это не описание
+      if (summary && summary !== tool && !summary.startsWith(`${tool}: `)) db.recordResult(id, { summary });
+    })()
+      .catch(() => {})
+      .finally(() => running.delete(call));
+    running.add(call);
+  }
+
   /** Сверка с /state после обрыва, сбоя или перезапуска: чего runner ждёт от deputy. */
   async function reconcile(night: Watch, state: RunnerState) {
     await checkLog(night, state);
@@ -469,7 +485,10 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
           if (fresh) failures = 0;
           // ещё не посчитанные ходы countTurns возьмёт из этого же потока
           if (fresh && "turns" in event && night.turns !== undefined) night.turns += event.turns;
-          if (decisionId) await answer(night, decisionId);
+          if (decisionId) {
+            if (event.type === "held") describeHeld(decisionId, load(runId).rules.projectType);
+            else await answer(night, decisionId);
+          }
           if (event.type === "done" || event.type === "stopped") return;
           // ход мог оборваться без обрыва соединения
           if (fresh && event.type === "error") {
@@ -633,7 +652,8 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       return next;
     },
     settled: async () => {
-      await Promise.all(running);
+      // ночь добавляет описания отложенного, пока идёт
+      while (running.size) await Promise.all(running);
     },
   };
 }
