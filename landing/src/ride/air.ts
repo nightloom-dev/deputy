@@ -49,12 +49,6 @@ export const NIGHT: Air = {
   mist: 1, mistTint: [0.030, 0.046, 0.052], lamp: 1, window: [1, 1, 1], mirror: 1, frost: 1, corners: 0.62,
 };
 
-/** The blue hour: no moon any more, no sun yet, and the lamps still burn. */
-export const BLUE: Air = {
-  ...NIGHT, fog: [0.12, 0.18, 0.20], moonFog: [0.02, 0.02, 0.02], low: [0.19, 0.27, 0.29], high: [0.055, 0.115, 0.155], moonPower: 0, cold: 2.2,
-  flakes: [0.05, 0.08, 0.09], mistTint: [0.13, 0.18, 0.20], lamp: 0.8, window: [3.4, 3.4, 3.4], mirror: 0.8, corners: 0.5,
-};
-
 /** Before the sun: the fog has gone down into the hollows, the sky is light, the snow is still blue. */
 export const DAWN: Air = {
   ...NIGHT, fog: [0.60, 0.70, 0.71], moonFog: [0.42, 0.25, 0.14], density: [0.0030, 40, 0.0036], low: [0.78, 0.76, 0.70], high: [0.30, 0.47, 0.54], moonPower: 0,
