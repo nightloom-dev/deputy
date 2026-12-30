@@ -253,6 +253,25 @@ test("отчёт: перевод фразы владельца и причины
   assert.equal(body.match(/<p lang="en">/g)?.length, 2);
 });
 
+test("отчёт: длинная задача свёрнута до первой фразы, короткая — без details, разметка экранирована", async (t) => {
+  const { db, admin } = await start(t);
+  const long = `Add <b>bulk</b> orders. Then:\n1. ${"x ".repeat(100)}\n2. <script>alert(1)</script>`;
+  const escaped = long.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  addRun(db, "r1", long);
+  addRun(db, "r2", "Fix the login.");
+  addRun(db, "r3", `1. ${"word ".repeat(40)}`);
+  const lead = async (id: string) => {
+    const body = await (await fetch(`${admin}/runs/${id}`)).text();
+    return /<div class="lead">([\s\S]*?)<\/div>/.exec(body)![1]!;
+  };
+  const first = await lead("r1");
+  assert.match(first, /^<details class="task"><summary>Task: Add &lt;b&gt;bulk&lt;\/b&gt; orders\.<svg/);
+  assert.ok(first.includes(`<p>${escaped}</p></details>`));
+  assert.doesNotMatch(first, /<b>|<script/);
+  assert.equal(await lead("r2"), "Task: Fix the login.");
+  assert.match(await lead("r3"), new RegExp(`<summary>Task: 1\\. ${"word ".repeat(26)}word…<svg`));
+});
+
 test("«Согласен»: решения без ответа или несуществующего не отметить", async (t) => {
   const { db, admin } = await start(t);
   addRun(db, "r1", "задача");

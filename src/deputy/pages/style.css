@@ -75,6 +75,11 @@ main{padding-block:2rem 4rem;outline:none}
 h1{font:var(--title);letter-spacing:-.015em;text-wrap:balance}
 .lead{max-width:var(--measure);margin-top:.5rem;color:var(--fg-soft);font:var(--row);font-weight:400}
 .total{max-width:var(--measure);margin-top:.5rem}
+.task summary{cursor:pointer;list-style:none;overflow-wrap:anywhere}
+.task summary::-webkit-details-marker{display:none}
+.task svg{display:inline-block;margin-left:.5rem;vertical-align:-.2em;transition:transform .12s}
+.task[open] svg{transform:rotate(180deg)}
+.task p{margin-top:.5rem;white-space:pre-line;overflow-wrap:anywhere;font:var(--body)}
 .head .button{margin-top:1.5rem}
 .head>.aside{grid-column:3;padding-top:.5rem}
 .facts{display:grid;gap:.5rem}
