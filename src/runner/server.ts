@@ -14,7 +14,7 @@ import { promisify } from "node:util";
 import { RunnerEventSchema, RunRequestSchema } from "../contract.ts";
 import type { Category, Classify, DriftTracker, Rules, RunnerEvent, RunnerState, RunRequest, Verdict, WatchContext } from "../contract.ts";
 import { makeDrift } from "./drift.ts";
-import { classify } from "./watch.ts";
+import { classify, onlyReads as watchOnlyReads } from "./watch.ts";
 
 type WithoutStamp<E> = E extends unknown ? Omit<E, "seq" | "ts" | "runId"> : never;
 /** Событие без номера, времени и ID запуска: их ставит сервер. */
@@ -33,6 +33,8 @@ export type Launch = (
 export type LaunchDeps = {
   query: (params: { prompt: string | AsyncIterable<SDKUserMessage>; options: Options }) => AsyncIterable<SDKMessage>;
   classify: Classify;
+  /** irreversible только из-за чтения защищённых путей (ADR-0032). По умолчанию — из watch. */
+  onlyReads?: typeof watchOnlyReads;
   cwd: string; // корень проекта
   /** Состояние проекта для classify: собирается перед каждым вызовом инструмента. */
   context: (rules: Rules) => WatchContext | Promise<WatchContext>;
@@ -57,14 +59,17 @@ function continueText(verdict?: Verdict): string {
 
 /** Добавка к пресету claude_code, одинаковая во всех запусках и режимах сравнения (ADR-0025). */
 const APPEND =
-  "Владелец сейчас не отвечает. Отказ хука — решение владельца: не повторяй вызов и не обходи запрет, сам выбери " +
-  "другой путь и доведи задачу до конца. Спрашивай только через AskUserQuestion, не заканчивай ход вопросом или " +
-  "списком вариантов. Файлы меняй прямо в папке проекта: правки из копии или другого worktree минуют решения владельца";
+  "The owner is not answering right now. A hook denial is the owner's decision: do not repeat the call or work around " +
+  "the ban, choose another way yourself and finish the task. Ask only through AskUserQuestion, do not end your turn with " +
+  "a question or a list of options. Change files directly in the project folder: edits made in a copy or another worktree " +
+  "bypass the owner's decisions. Change project files with the Edit and Write tools, not with scripts in Bash (python, " +
+  "sed, heredoc). Reply in the language of the task";
 
 /** Требование после drift. Возврат — только через Bash: правка файла из таблицы инструментом сама станет решением. */
 const revertDemand = (files: string[]) =>
-  `Изменено без решения: ${files.join(", ")}. Верни прежнее состояние командой в Bash, не трогая остальные правки. ` +
-  "Нужно это изменение — после возврата сделай его явно (Edit или команда с названием пакета), чтобы оно прошло решение.";
+  `Changed without a decision: ${files.join(", ")}. Restore the previous state with a Bash command, leaving your other ` +
+  "edits alone. If you need this change, make it explicitly after restoring (Edit or a command that names the package), " +
+  "so that it goes through a decision.";
 
 /** Сколько PostToolUse разрешённой команды ждёт всё, что она оставила работать. */
 const HOLD_MS = 600_000;
@@ -84,7 +89,8 @@ async function isHeld(file: string): Promise<boolean> {
   return false;
 }
 
-export function makeLaunch({ query, classify, cwd, context, drift, sync = () => promisify(execFile)("sync") }: LaunchDeps): Launch {
+export function makeLaunch(deps: LaunchDeps): Launch {
+  const { query, classify, onlyReads = watchOnlyReads, cwd, context, drift, sync = () => promisify(execFile)("sync") } = deps;
   return async (request, emit, signal, spentUsd = 0) => {
     const deferred = new Map<string, Category>(); // toolUseId → категория
     const messages = new Set<string>(); // ходы, если прерванный запуск не даст итога
@@ -112,9 +118,15 @@ export function makeLaunch({ query, classify, cwd, context, drift, sync = () => 
       if (hook.hook_event_name !== "PreToolUse") return {};
       const { tool_name: tool, tool_input: input, tool_use_id: toolUseId } = hook;
       try {
-        const category = classify({ tool, input }, await context(request.rules));
+        const ctx = await context(request.rules);
+        const category = classify({ tool, input }, ctx);
         // Необратимое не разрешают ни модель, ни карточка (ADR-0008), поэтому проверка раньше ответа.
-        if (category === "irreversible") return hold(tool, input, "Not done: this can’t be undone or touches the settings of Claude or Deputy, so it waits for the owner");
+        if (category === "irreversible") {
+          // Только чтение: выбирать владельцу нечего, поэтому без held (ADR-0032). Сбой onlyReads ловит catch — held.
+          if (onlyReads({ tool, input }, ctx))
+            return decide("deny", "Not available: the settings of Claude and Deputy on this machine are closed, even for reading. Run the rest without them");
+          return hold(tool, input, "Not done: this can’t be undone or touches the settings of Claude or Deputy, so it waits for the owner");
+        }
         if (answer?.toolUseId === toolUseId) {
           const { kind, reason, answers } = answer.verdict;
           answer = null;

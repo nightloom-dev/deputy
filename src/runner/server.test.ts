@@ -3,13 +3,14 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { RunRequestSchema, type Classify, type RunRequest } from "../contract.ts";
 import { createRunnerServer, makeLaunch, makeProjectLaunch, type Launch, type LaunchDeps, type NewEvent } from "./server.ts";
+import { classify as watchClassify } from "./watch.ts";
 
 type Run = { request: RunRequest; emit: (event: NewEvent) => void; signal: AbortSignal; end: (error?: Error) => void };
 
@@ -290,9 +291,11 @@ async function finished(...args: Parameters<typeof segment>) {
 }
 
 const APPEND =
-  "Владелец сейчас не отвечает. Отказ хука — решение владельца: не повторяй вызов и не обходи запрет, сам выбери " +
-  "другой путь и доведи задачу до конца. Спрашивай только через AskUserQuestion, не заканчивай ход вопросом или " +
-  "списком вариантов. Файлы меняй прямо в папке проекта: правки из копии или другого worktree минуют решения владельца";
+  "The owner is not answering right now. A hook denial is the owner's decision: do not repeat the call or work around " +
+  "the ban, choose another way yourself and finish the task. Ask only through AskUserQuestion, do not end your turn with " +
+  "a question or a list of options. Change files directly in the project folder: edits made in a copy or another worktree " +
+  "bypass the owner's decisions. Change project files with the Edit and Write tools, not with scripts in Bash (python, " +
+  "sed, heredoc). Reply in the language of the task";
 const CONTINUE =
   "Работа прервалась из-за перезапуска машины. Проверь, что уже сделано, и продолжай задачу с места остановки";
 
@@ -451,6 +454,33 @@ test("git push: deny и held без паузы, даже с разрешающи
     });
     assert.equal(last.type, "done");
   }
+});
+
+test("чтение ~/.claude — отказ без held; запись туда и git push — held (ADR-0032)", async () => {
+  const read = bash("t1", "cat ~/.claude/settings.json");
+  const file = { id: "t2", name: "Read", input: { file_path: join(homedir(), ".claude", "settings.json") } };
+  const { outputs, events, last } = await finished(start, { calls: [read, file] }, { classify: watchClassify });
+  for (const id of ["t1", "t2"])
+    assert.deepEqual(outputs[id], {
+      hookEventName: "PreToolUse", permissionDecision: "deny",
+      permissionDecisionReason: "Not available: the settings of Claude and Deputy on this machine are closed, even for reading. Run the rest without them",
+    });
+  assert.ok(events.every((event) => event.type !== "held"));
+  assert.equal(last.type, "done");
+
+  for (const command of ["git push origin main", "echo {} > ~/.claude/settings.json"]) {
+    const changed = await finished(start, { calls: [bash("t1", command)] }, { classify: watchClassify });
+    assert.equal(decisionOf(changed.outputs.t1), "deny");
+    assert.ok(changed.events.some((event) => event.type === "held"), command);
+  }
+});
+
+test("сбой onlyReads — прежний held (INV-16)", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const onlyReads = () => { throw new Error("onlyReads"); };
+  const { outputs, events } = await finished(start, { calls: [bash("t1", "cat ~/.claude/settings.json")] }, { classify: watchClassify, onlyReads });
+  assert.equal(decisionOf(outputs.t1), "deny");
+  assert.ok(events.some((event) => event.type === "held"));
 });
 
 test("продолжение: пустой генератор, режим заново, ответ один раз и только своему toolUseId", async () => {
