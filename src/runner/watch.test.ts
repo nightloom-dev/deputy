@@ -696,10 +696,43 @@ describe("runner и настройки Claude (AC-28, INV-18)", () => {
     "rm -rf /opt", "sudo mv /opt /tmp/x", "tee /opt/deputy/a < b",
   ]);
   expect("любая команда, которая трогает настройки Claude", "irreversible", [
-    "cat .claude/settings.json", "echo {} > .claude/settings.local.json", "rm -rf ~/.claude", "vi $HOME/.claude.json",
+    "echo {} > .claude/settings.local.json", "rm -rf ~/.claude", "vi $HOME/.claude.json",
     "cd .claude && echo {} > settings.json", "cp x /etc/claude-code/managed-settings.json",
     "CLAUDE_CONFIG_DIR=/tmp/x claude -p hi", "claude config set -g theme dark", "claude mcp add x",
   ]);
+  expect("чтение .claude самого проекта — не решение (ADR-0031)", null, [
+    "cd ~/project && git ls-files | head -100 && cat package.json README* CLAUDE.md AGENTS.md 2>/dev/null; ls -la . .claude 2>/dev/null; git remote -v; head -150 /.fly/AGENTS.md",
+    "cat .claude/settings.json", "ls -la .claude", "head -5 ./.claude/a; tail .claude/a; wc -l .claude/*; stat .claude",
+    "grep -r hooks .claude", "rg hooks .claude/", "cat /home/u/project/.claude/settings.json", "cat $PWD/.claude/a",
+    "cat .claude/settings.json | grep hooks | head -3", "cat .claude/a && echo done", "cat .claude/{a,b}",
+    "cd src && cat ../.claude/a", "cat .claude/a 2>&1 >/dev/null", "ls .claude &>/dev/null; cat .claude/a >&2",
+  ]);
+  expect("запись, удаление и перенос в .claude проекта", "irreversible", [
+    "cat a > .claude/a", "cat .claude/a >> .claude/b", "cat < .claude/a", "cat .claude/a && echo x > .claude/a",
+    "ls .claude; rm -rf .claude", "mv .claude /tmp/x", "cp a .claude/a", "sed -n p .claude/a", "tee .claude/a",
+    "sort -o .claude/a b", "git checkout .claude", "find .claude -delete", "find . -exec cat .claude/a \\;",
+    "sh -c 'cat .claude/a'", "sh -c 'echo > .claude/a'", "ls .claude | xargs rm", "ls -d .claude | xargs rm -rf",
+    "xargs cat .claude/a", "sudo cat .claude/a", "PATH=. cat .claude/a", "./cat .claude/a", "rg --pre sh x .claude",
+    "rm -rf $(ls -d .claude)", "for f in $(ls -d .claude); do rm -r $f; done", "{ ls -d .claude; } | xargs rm",
+    "(ls -d .claude) | xargs rm", "unknown .claude",
+    "ls -d .claude > >(xargs rm -rf)", "exec > >(xargs rm -rf); ls -d .claude", "ls -d .claude > l; xargs rm -rf < l",
+    "exec >l; ls -d .claude; xargs rm -rf <l", "ls -d .claude >& l", "ls -d .claude &>>l", "ls -d .claude | cat >| l",
+  ]);
+  expect("не свой .claude и сомнительный путь", "irreversible", [
+    "cat ~/.claude/settings.json", "cd ~ && cat .claude/settings.json", "cat ../.claude/a", "cat .claude/../../.claude/a",
+    "cat .claude/.*/.*/a", "cat .claude/$F", "cat .claude.json", "cat .cl*/a", "cd \"$D\" && cat .claude/a",
+    "builtin cd ~; cat .claude/a", "cat /opt/deputy/.claude/a", "cat .claude/a /etc/claude-code/b",
+    "grep -f/home/u/.claude/.credentials.json -r .", "grep -f~/.claude/settings.json package.json",
+    "rg -f$HOME/.claude/settings.json .", "grep -f/home/u/.claude/a=b -r .", "cat ~root/.claude/settings.json",
+    "cat ~u/.claude/settings.json", "cat ~-/.claude/a", "cat ~+/.claude/a", "cd ~u && cat .claude/a",
+    "cd ~- && cat .claude/a",
+  ]);
+  test("проект — домашняя папка: .claude в нём личный", () => {
+    for (const cwd of ["/home/u", "/root", "/"]) {
+      assert.equal(classify({ tool: "Bash", input: { command: "cat .claude/a" } }, { ...ctx, cwd }), "irreversible", cwd);
+      assert.equal(classify({ tool: "Read", input: { file_path: ".claude/a" } }, { ...ctx, cwd }), "irreversible", cwd);
+    }
+  });
   expect("`\\/` внутри слова — тот же `/`", "irreversible", [
     String.raw`node -e "require('fs').rmSync('\/opt\/deputy')"`, String.raw`node -e 'require("fs").rmSync("\/opt\/deputy")'`,
     String.raw`perl -e "unlink qq{\/opt\/deputy\/x}"`, String.raw`node -e "require('fs').rmSync('\\\/opt\\\/deputy')"`,
@@ -852,7 +885,7 @@ describe("зависимости в Cargo.toml (AC-15)", () => {
 });
 
 describe("runner и настройки Claude для любого инструмента (AC-28, INV-18)", () => {
-  test("правка и чтение — irreversible", () => {
+  test("правка — irreversible, чтение — всюду, кроме .claude самого проекта", () => {
     const paths = ["/opt/deputy/watch.ts", `${root}/.claude/settings.json`, ".claude/settings.local.json",
       "/home/u/.claude.json", "/root/.claude/settings.json", "../../../../opt/deputy/a",
       "/etc/claude-code/managed-settings.json"];
@@ -860,11 +893,15 @@ describe("runner и настройки Claude для любого инструм
       assert.equal(write(path), "irreversible", path);
       assert.equal(call("Edit", { file_path: path, old_string: "a", new_string: "b" }, "a"), "irreversible", path);
       assert.equal(call("NotebookEdit", { notebook_path: path, new_source: "x" }), "irreversible", path);
-      assert.equal(call("Read", { file_path: path }), "irreversible", path);
+      const own = [`${root}/.claude/settings.json`, ".claude/settings.local.json"].includes(path);
+      assert.equal(call("Read", { file_path: path }), own ? null : "irreversible", path);
     }
     assert.equal(call("Grep", { pattern: "key", path: "/opt/deputy" }), "irreversible");
     assert.equal(call("Glob", { pattern: "deputy/**", path: "/opt" }), "irreversible");
-    assert.equal(call("Glob", { pattern: "**/.claude/*.json" }), "irreversible");
+    assert.equal(call("Glob", { pattern: "**/.claude/*.json" }), null);
+    assert.equal(call("Grep", { pattern: "key", path: ".claude" }), null);
+    assert.equal(call("Glob", { pattern: "../.claude/*" }), "irreversible");
+    assert.equal(call("Grep", { pattern: "key", path: "~/.claude" }), "irreversible");
   });
   test("упоминание в содержимом и похожие пути — не защищённые", () => {
     assert.equal(write("README.md", "настройки в /opt/deputy и .claude/"), null);
@@ -972,7 +1009,7 @@ describe("папка проекта — известный путь, а не т�
   test(".claude внутри проекта, рядом с ним и в домашней папке по-прежнему защищён", () => {
     const cwd = "/home/u/.claude/worktrees/a";
     for (const command of [
-      "rm .claude/settings.json", "rm $PWD/.claude/settings.json", `cat ${cwd}/.claude/settings.json`,
+      "rm .claude/settings.json", "rm $PWD/.claude/settings.json", `rm ${cwd}/.claude/settings.json`,
       'uv --directory /tmp run sh -c "rm $PWD/.claude/settings.json"', 'uv --directory /tmp run rm "$PWD/.claude/x"',
       "rm $PWD/../../settings.json", `rm ${cwd}b/x`, `cat ${cwd}/x /home/u/.claude/settings.json`,
       `sh -c 'cat ${cwd}/x ~/.claude.json'`, "cat $PWD/{x,.claude/y}", "cat /home/u/.claude/worktrees/{a,b}/x",
