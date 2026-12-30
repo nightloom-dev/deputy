@@ -1198,7 +1198,7 @@ function copiesAway(args: string[], withValue: string[]): Category | null {
 
 /** Флаги, называющие папку установки: у другого менеджера тот же флаг ничего не меняет. */
 const INSTALL_FOLDER: Record<string, string[]> = {
-  npm: ["--prefix", "-C"], pnpm: ["--dir", "-C"], yarn: ["--cwd"], bun: ["--cwd"],
+  npm: ["--prefix", "-C"], pnpm: ["--dir", "-C", "--prefix"], yarn: ["--cwd"], bun: ["--cwd"],
 };
 
 /** Папка, названная буквально; `base` — достоверно известная папка оболочки, без неё годится только полный путь. */
@@ -1221,6 +1221,10 @@ function installsOutside(words: string[], shell: string | undefined, root: strin
   const own = end < 0 ? args : args.slice(0, end);
   for (let i = 0; i < own.length; i++) {
     const [flag = "", value] = own[i]!.split(/=(.*)/s);
+    // npm и pnpm принимают сокращения длинных флагов (`--prefi`, `--glob`): куда тогда ставит — не гадаем.
+    const short = /^--?([a-z]{2,})$/.exec(flag)?.[1];
+    if (short && (program === "npm" || program === "pnpm") &&
+      ["prefix", "dir", "global", "location"].some((full) => full.startsWith(short) && flag !== `--${full}`)) return false;
     if (INSTALL_FOLDER[program]!.includes(flag)) folder = knownFolder(start, value ?? own[++i] ?? "");
   }
   if (folder === undefined) return false;
@@ -1535,7 +1539,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     // Что эта команда выполнилась удачно, дальше по `&&` верно только вне составных и не после `||`.
     const binding = op === "&&" && !groups.length && !command.definition && [undefined, "&&", ";"].includes(previous?.op);
     const known = sure === (dirs[0] ?? ctx.cwd) ? sure : undefined;
-    if (words.some((word) => /^PG[A-Z]+=/.test(word))) created.clear(); // сменили сервер
+    if (words.some((word) => /^PG[A-Z]+(\+?=|$)/.test(word))) created.clear(); // сменили сервер
     const named = words[0] === "function"; // `function f { … }`
     const code = codeOf(command);
     const [program, args, chdirs] = unwrap(code);
@@ -1600,6 +1604,11 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     found.push(category === "dependency" && installsOutside(code, known, ctx.cwd) ? null : category);
     if (words[0] === "cd" && binding && !args.includes("-")) sure = knownFolder(known, positional(args)[0] ?? "~");
     else if (words.some((word) => /^(cd|pushd|popd)$/.test(word))) sure = undefined;
+    // `eval` и `source` меняют и папку оболочки, и окружение с адресом сервера: дальше ничего не достоверно.
+    if (/^(eval|source|\.)$/.test(program)) {
+      sure = undefined;
+      created.clear();
+    }
     const printed: Search[] = [];
     found.push(classifyPackageScript(code, ctx, dir, input, printed));
     feed = [...feed, ...printed];

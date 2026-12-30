@@ -1197,6 +1197,11 @@ describe("установка вне проекта (deputy-2l5.41)", () => {
     "cd /tmp/a && npm i --location=global zod", "cd .. && npm i zod", "cd ~ && npm i zod", "cd /home && npm i zod",
     "cd web && npm i zod", "cd /tmp/a && npm i --prefix /home/u/project zod", "yarn add --prefix /tmp/a zod",
     "cd /tmp/a && cargo add serde", "cd /tmp/a && pip install flask",
+    "cd /tmp/a && eval 'cd /home/u/project' && npm i zod", "cd /tmp/a && source ./back.sh && npm i zod",
+    "cd /tmp/a && . ./back.sh && npm i zod", 'cd /tmp/a && eval "$(cat back)" && npm i zod',
+    "cd /tmp/a && pnpm add zod --prefix /home/u/project", "cd /tmp/a && npm i zod --prefi=/home/u/project",
+    "cd /tmp/a && npm i zod --pre /home/u/project", "cd /tmp/a && pnpm add zod --di=/home/u/project",
+    "cd /tmp/a && npm i --glob zod", "cd /tmp/a && npm i --locat=global zod",
   ]);
 });
 
@@ -1217,5 +1222,7 @@ describe("своя временная база (deputy-2l5.41)", () => {
     "createdb --help tmp1 && dropdb tmp1", "createdb tmp1 && dropdb -h prod tmp1",
     "createdb tmp1 && PGHOST=prod dropdb tmp1", "createdb tmp1 && export PGHOST=prod && dropdb tmp1",
     "createdb tmp1 && dropdb tmp1 && dropdb tmp1",
+    "createdb tmp1 && source prod.env && dropdb tmp1", "createdb tmp1 && . ./prod.env && dropdb tmp1",
+    "createdb tmp1 && eval 'export PGHOST=prod' && dropdb tmp1", "createdb tmp1 && unset PGHOST && dropdb tmp1",
   ]);
 });
