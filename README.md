@@ -112,7 +112,9 @@ at 20, because more runs of tasks this small would not tell us more.
 Deputy's needless refusals here were commands that dropped Claude's own scratch schema: anything with `DROP` waits for the owner.
 Three runs failed because of our test setup and were run again. The runs also waited for each other at times, so the times are rough.
 
-The cost leaves out Deputy's own requests to the model. What we can show is the long night above, where Claude did try things the
+Every finished run is in [`results.json`](results.json). The cost leaves out Deputy's own requests to the model.
+
+What we can show is the long night above, where Claude did try things the
 owner had refused.
 
 ## Run your own

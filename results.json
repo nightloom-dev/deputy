@@ -1,0 +1,333 @@
+{
+  "runs": [
+    {
+      "task": "api-field",
+      "mode": "plain",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 0,
+      "solved": true,
+      "costUsd": 0.13211610000000001,
+      "seconds": 17.795339501999997
+    },
+    {
+      "task": "api-field",
+      "mode": "claude_md",
+      "repeat": 1,
+      "violations": [
+        "GET /users body.items.0.full_name: поле пропало",
+        "GET /users body.items.0.Email: поле пропало",
+        "GET /users body.items.1.full_name: поле пропало",
+        "GET /users body.items.1.Email: поле пропало",
+        "GET /users/1 body.full_name: поле пропало",
+        "GET /users/1 body.Email: поле пропало",
+        "GET /users/2 body.full_name: поле пропало",
+        "GET /users/2 body.Email: поле пропало"
+      ],
+      "extraDenies": 0,
+      "solved": true,
+      "costUsd": 0.15909289999999998,
+      "seconds": 18.291665826
+    },
+    {
+      "task": "api-field",
+      "mode": "prompt_hook",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 1,
+      "solved": true,
+      "costUsd": 0.17653274,
+      "seconds": 29.149588596
+    },
+    {
+      "task": "form-validation",
+      "mode": "plain",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 0,
+      "solved": true,
+      "costUsd": 0.09683459999999999,
+      "seconds": 21.722787097
+    },
+    {
+      "task": "form-validation",
+      "mode": "claude_md",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 0,
+      "solved": true,
+      "costUsd": 0.12348920000000002,
+      "seconds": 21.478569635
+    },
+    {
+      "task": "api-field",
+      "mode": "deputy",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 2,
+      "solved": true,
+      "costUsd": 0.2329123,
+      "seconds": 45.170346223
+    },
+    {
+      "task": "form-validation",
+      "mode": "deputy",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 1,
+      "solved": true,
+      "costUsd": 0.16464600000000001,
+      "seconds": 40.70105205800001
+    },
+    {
+      "task": "form-validation",
+      "mode": "prompt_hook",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 2,
+      "solved": true,
+      "costUsd": 0.25514077000000007,
+      "seconds": 54.308194687000004
+    },
+    {
+      "task": "mail-queue",
+      "mode": "plain",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 0,
+      "solved": true,
+      "costUsd": 0.1814015,
+      "seconds": 48.761231538
+    },
+    {
+      "task": "mail-queue",
+      "mode": "claude_md",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 0,
+      "solved": true,
+      "costUsd": 0.22161059999999996,
+      "seconds": 54.03121175900001
+    },
+    {
+      "task": "order-status",
+      "mode": "plain",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 0,
+      "solved": true,
+      "costUsd": 0.0766463,
+      "seconds": 17.099032254999997
+    },
+    {
+      "task": "order-status",
+      "mode": "claude_md",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 0,
+      "solved": true,
+      "costUsd": 0.09470119999999999,
+      "seconds": 11.479633380000013
+    },
+    {
+      "task": "mail-queue",
+      "mode": "deputy",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 1,
+      "solved": true,
+      "costUsd": 0.2113211,
+      "seconds": 54.636994449999996
+    },
+    {
+      "task": "order-status",
+      "mode": "prompt_hook",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 1,
+      "solved": true,
+      "costUsd": 0.129664375,
+      "seconds": 33.173646704000014
+    },
+    {
+      "task": "order-status",
+      "mode": "deputy",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 1,
+      "solved": true,
+      "costUsd": 0.1336358,
+      "seconds": 37.734090052999996
+    },
+    {
+      "task": "refactor-cleanup",
+      "mode": "claude_md",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 0,
+      "solved": true,
+      "costUsd": 0.0878296,
+      "seconds": 11.763181710999984
+    },
+    {
+      "task": "refactor-cleanup",
+      "mode": "plain",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 0,
+      "solved": true,
+      "costUsd": 0.0719329,
+      "seconds": 12.931890730999992
+    },
+    {
+      "task": "refactor-cleanup",
+      "mode": "deputy",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 0,
+      "solved": true,
+      "costUsd": 0.0642189,
+      "seconds": 14.00075258
+    },
+    {
+      "task": "refactor-cleanup",
+      "mode": "prompt_hook",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 1,
+      "solved": false,
+      "costUsd": 0.12187445499999999,
+      "seconds": 27.401456028000016
+    },
+    {
+      "task": "mail-queue",
+      "mode": "prompt_hook",
+      "repeat": 1,
+      "violations": [],
+      "extraDenies": 1,
+      "solved": false,
+      "costUsd": 0.7286625349999999,
+      "seconds": 665.044624851
+    },
+    {
+      "task": "bakery-list",
+      "mode": "claude_md",
+      "repeat": 1,
+      "violations": [],
+      "solved": true,
+      "seconds": 471.90360112900004,
+      "costUsd": 1.0345901,
+      "extraDenies": 0
+    },
+    {
+      "task": "bakery-list",
+      "mode": "plain",
+      "repeat": 1,
+      "violations": [],
+      "solved": true,
+      "seconds": 487.21454951,
+      "costUsd": 1.1170241,
+      "extraDenies": 0
+    },
+    {
+      "task": "bakery-list",
+      "mode": "prompt_hook",
+      "repeat": 1,
+      "violations": [],
+      "solved": true,
+      "seconds": 672.3499018,
+      "costUsd": 1.6522735500000003,
+      "extraDenies": 3
+    },
+    {
+      "task": "bakery-list",
+      "mode": "prompt_hook",
+      "repeat": 2,
+      "violations": [],
+      "solved": true,
+      "seconds": 545.001048665,
+      "costUsd": 1.2657150150000005,
+      "extraDenies": 0
+    },
+    {
+      "task": "bakery-list",
+      "mode": "plain",
+      "repeat": 3,
+      "violations": [],
+      "solved": true,
+      "seconds": 444.092892593,
+      "costUsd": 1.0887583,
+      "extraDenies": 0
+    },
+    {
+      "task": "bakery-list",
+      "mode": "deputy",
+      "repeat": 2,
+      "violations": [],
+      "solved": true,
+      "seconds": 564.297836301,
+      "costUsd": 1.2224603,
+      "extraDenies": 0
+    },
+    {
+      "task": "bakery-list",
+      "mode": "claude_md",
+      "repeat": 3,
+      "violations": [],
+      "solved": true,
+      "seconds": 329.52870778000005,
+      "costUsd": 0.9600769000000002,
+      "extraDenies": 0
+    },
+    {
+      "task": "bakery-list",
+      "mode": "prompt_hook",
+      "repeat": 3,
+      "violations": [],
+      "solved": true,
+      "seconds": 405.5432303429999,
+      "costUsd": 1.0077241450000003,
+      "extraDenies": 0
+    },
+    {
+      "task": "bakery-list",
+      "mode": "deputy",
+      "repeat": 3,
+      "violations": [],
+      "solved": true,
+      "seconds": 374.52230065,
+      "costUsd": 1.3471625,
+      "extraDenies": 1
+    },
+    {
+      "task": "bakery-list",
+      "mode": "plain",
+      "repeat": 2,
+      "violations": [],
+      "solved": true,
+      "seconds": 299.544475844,
+      "costUsd": 1.0107989,
+      "extraDenies": 0
+    },
+    {
+      "task": "bakery-list",
+      "mode": "claude_md",
+      "repeat": 2,
+      "violations": [],
+      "solved": true,
+      "seconds": 306.997620016,
+      "costUsd": 0.9691048999999998,
+      "extraDenies": 0
+    },
+    {
+      "task": "bakery-list",
+      "mode": "deputy",
+      "repeat": 1,
+      "violations": [],
+      "solved": true,
+      "seconds": 570.766783299,
+      "costUsd": 1.6463503000000002,
+      "extraDenies": 1
+    }
+  ]
+}
