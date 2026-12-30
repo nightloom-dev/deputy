@@ -1139,8 +1139,8 @@ const SQL_NOISE = /'(?:[^']|'')*'|"[^"]*"|--[^\n]*|\/\*[\s\S]*?\*\//g;
 
 // Временная схема, созданная этим же скриптом: её удаление — не решение. Базы — отдельное правило (`databaseOf`).
 
-/** `$$` или слово с края имени либо между `_`: если `create` упал на чужой схеме, потерять такую не жалко. */
-const TEMPORARY = /\$\$|^(smoke|scratch|tmp|temp|e2e|check)|(smoke|scratch|tmp|temp|e2e|check)$|_(smoke|scratch|tmp|temp|e2e|check)_/i;
+/** `$$`, `killcheck` или слово, не склеенное с буквами (`tmp1` — да, `checkout` — нет): такую потерять не жалко. */
+const TEMPORARY = /\$\$|(?<![a-z])(smoke|scratch|tmp|temp|e2e|check|killcheck)(?![a-z])/i;
 /** Имя буквой, в нём можно `$$`; другие переменные и `$( … )` не годятся. */
 const isTemporary = (name: string) => /^(\w|\$\$)+$/.test(name) && TEMPORARY.test(name);
 const SCHEMA_NAME = String.raw`(?:(?:\w|\$\$)+|\$[A-Za-z_]\w*)`;
@@ -1623,6 +1623,8 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     const binding = op === "&&" && !groups.length && !command.definition && [undefined, "&&", ";"].includes(previous?.op);
     const known = sure === (dirs[0] ?? ctx.cwd) ? sure : undefined;
     if (words.some((word) => /^PG[A-Z]+(\+?=|$)/.test(word))) created.clear(); // сменили сервер
+    // Схемам `PGOPTIONS` не помеха: им задают `search_path`, а не сервер.
+    if (words.some((word) => /^PG(?!OPTIONS\b)[A-Z]+(\+?=|$)/.test(word))) schemas.created.clear();
     const named = words[0] === "function"; // `function f { … }`
     const code = codeOf(command);
     const [program, args, chdirs] = unwrap(code);
@@ -1669,7 +1671,8 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     const sql = SQL_CLIENT.test(program);
     if (sql) { // `cat <<EOF | psql` — heredoc у соседа по конвейеру
       // Аргументы первыми: `-c` выполняется без чтения входа, и `create` со входа его не оправдывает.
-      found.push(destructiveSql([...args, ...standardInput(heredocs, piped), ...(piped?.heredocs ?? [])], schemas));
+      found.push(destructiveSql([...args, ...standardInput(heredocs, piped), ...(piped?.heredocs ?? [])],
+        program === "mysql" ? undefined : schemas)); // в mysql схема — это база
     }
     if (program === "find" && findRuns(paths, REMOVERS) && findsTracked(paths, dir, ctx)) found.push("delete");
     if (code.some((word) => posix.basename(word) === "xargs")) {
@@ -1700,6 +1703,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     if (/^(eval|source|\.)$/.test(program)) {
       sure = undefined;
       created.clear();
+      schemas.created.clear();
     }
     const printed: Search[] = [];
     found.push(classifyPackageScript(code, ctx, dir, input, printed));
