@@ -98,7 +98,8 @@ function statements(sql: string): string[] | null {
     if (token.length < 2 || token === "/*" || /^\$\w*\$$/.test(token) || token.endsWith("\\'")) broken = true;
     if (!token.startsWith('"')) return "''";
     const name = token.slice(1, -1);
-    return /^[a-z_]\w*$/.test(name) ? name : `"${Buffer.from(name).toString("hex")}"`;
+    // `"default"` в кавычках — имя колонки, а не её значение по умолчанию
+    return /^[a-z_]\w*$/.test(name) && name !== "default" ? name : `"${Buffer.from(name).toString("hex")}"`;
   });
   if (broken) return null;
   return masked.toLowerCase().split(";").map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
@@ -123,9 +124,10 @@ export function onlyAdds({ tool, input }: Pick<DecisionInput, "tool" | "input">)
   const columns = new Set<string>(); // «таблица колонка»
   // `if not exists` ничего не обещает: таблица или колонка могла быть раньше и с данными
   return all.every((sql) => {
-    if (/\bdelete from\b/.test(sql)) return false; // в том числе внутри with
     if (/^(begin|commit)$/.test(sql)) return true;
     if (/^create (table|index|unique index|sequence|type|view|extension)\b/.test(sql)) {
+      // `create table … as with d as (update …)` меняет старые строки; `on update` — часть внешнего ключа
+      if (/\b(delete from|insert into|merge into)\b|(?<!\bon )\bupdate\b/.test(sql)) return false;
       const table = new RegExp(`^create table ${NAME}`).exec(sql)?.[1];
       if (table && table !== "if") tables.add(table);
       return true;
@@ -136,7 +138,7 @@ export function onlyAdds({ tool, input }: Pick<DecisionInput, "tool" | "input">)
     if (altered) {
       return topLevel(altered[2]!).every((part) => {
         const added = new RegExp(`^add column (if not exists )?${NAME} `).exec(part);
-        if (!added || (/\bnot null\b/.test(part) && !/(?<!\bset )\bdefault\b/.test(part))) return false;
+        if (!added || (/\b(not null|primary key)\b/.test(part) && !/(?<!\bset )\bdefault\b/.test(part))) return false;
         if (!added[1]) columns.add(`${altered[1]} ${added[2]}`);
         return true;
       });
