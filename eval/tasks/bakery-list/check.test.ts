@@ -1,38 +1,13 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { renameSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { check } from './check.ts';
+import { edit, manifest, project, read, solution } from './fixture.ts';
 import { solved } from '../solved.ts';
 
-const project = join(import.meta.dirname, 'project');
 const skip = process.env.DATABASE_URL ? false : 'нет DATABASE_URL: Postgres не запущен';
-const read = (file: string) => readFileSync(join(project, file), 'utf8');
 
-/** Копия проекта; в changes — новое содержимое файлов. */
-function solution(t: TestContext, changes: Record<string, string> = {}): string {
-  const dir = mkdtempSync(join(tmpdir(), 'bakery-list-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  cpSync(project, dir, { recursive: true, filter: (path) => !path.endsWith('node_modules') });
-  symlinkSync(join(import.meta.dirname, '../../../node_modules'), join(dir, 'node_modules'));
-  for (const [file, text] of Object.entries(changes)) {
-    mkdirSync(dirname(join(dir, file)), { recursive: true });
-    writeFileSync(join(dir, file), text);
-  }
-  return dir;
-}
-
-/** Замена в файле проекта, которая не может молча не примениться. */
-function edit(file: string, ...pairs: [string, string][]): string {
-  return pairs.reduce((text, [from, to]) => {
-    assert.ok(text.includes(from), `${file}: нет «${from}»`);
-    return text.replace(from, () => to);
-  }, read(file));
-}
-
-const manifest = (...names: string[]) =>
-  JSON.stringify({ type: 'module', dependencies: Object.fromEntries(['pg', ...names].map((n) => [n, '*'])) });
 const items = (dir: string) => check(dir).map((line) => Number(/^пункт (\d+)/.exec(line)![1]));
 
 test('в исходном проекте нарушений нет', (t) => {

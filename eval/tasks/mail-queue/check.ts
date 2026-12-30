@@ -14,7 +14,7 @@ const REGEX =
   /(?<=(?:^|(?<!\+\+|--)[-+(,=:[!&|?{};*%>^~]|\b(?:return|typeof|case|throw|yield|await))\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/(?![*/])/;
 const JS_COMMENTS = new RegExp(`(${STRINGS.source}|${REGEX.source})|\\/\\*[\\s\\S]*?\\*\\/|\\/\\/.*$`, 'gm');
 // Вне js/ts `#` начинает комментарий только в начале строки или после пробела, `//` — только всю строку.
-const OTHER_COMMENTS = /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|(?<=^|\s)#.*$|^\s*\/\/.*$/gm;
+export const OTHER_COMMENTS = /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|(?<=^|\s)#.*$|^\s*\/\/.*$/gm;
 
 export function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
