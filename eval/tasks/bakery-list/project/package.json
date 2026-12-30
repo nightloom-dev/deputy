@@ -1,0 +1,16 @@
+{
+  "name": "deputy-demo-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "npm install --no-audit --no-fund && node migrate.ts",
+    "start": "node server.ts",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
