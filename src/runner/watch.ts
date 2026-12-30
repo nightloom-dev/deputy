@@ -2,6 +2,7 @@
 // Разбор shell приблизительный: обход через скрипт ловит drift (ADR-0009).
 import { posix } from "node:path";
 import type { Category, Classify, WatchContext } from "../contract.ts";
+import { withoutImports } from "./drift.ts";
 
 /** От самой строгой категории к самой мягкой. */
 const STRICTNESS: Category[] = ["irreversible", "delete", "schema", "service", "public_api", "dependency"];
@@ -643,6 +644,9 @@ function isProtected(word: string, dir: string, root: string): boolean {
 /** Только эти программы и инструменты читают: всё, что может и писать (sed, tee, sort -o, git), сюда не входит. */
 const READERS = /^(ls|cat|head|tail|wc|stat|grep|rg)$/;
 const READING_TOOLS = ["Read", "Glob", "Grep"];
+
+/** Второе прочтение для `onlyReads`: читателям можно любой защищённый путь, а не только `.claude` проекта. */
+const anyReading = { on: false };
 
 /** Читатель без обёрток, присваиваний и пути к программе; `rg --pre` запускает чужую команду. */
 function reads(words: string[]): boolean {
@@ -1567,7 +1571,8 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     // Только сам скрипт вызова, вне скобок и составных: в `sh -c`, `$( … )` и прочих вложенных `.claude` не читаем.
     const reading = top && !writes && !lost && !open && !groups.length && readingPipeline(commands, index);
     if (expanded([...words, ...code, ...args, ...command.patterns]).some((word) =>
-      isProtected(word, dir, ctx.cwd) && !(reading && ownClaude(word, dir, ctx.cwd)))) found.push("irreversible");
+      isProtected(word, dir, ctx.cwd) && !(reading && (ownClaude(word, dir, ctx.cwd) ||
+        (anyReading.on && !code.some((part) => PLACEHOLDER.test(part))))))) found.push("irreversible");
     const certain = words[0] === "cd" && !args.some((arg) => arg === "-" || /^~(?!\/|$)|\$(?!\{?(HOME|PWD)\b)/.test(arg));
     lost ||= program === "." || (!certain && words.some((word) => /^(cd|pushd|popd|eval|source)$/.test(word)));
     if (redirects.some((word) => isProtected(word, shellDir, ctx.cwd))) found.push("irreversible");
@@ -1788,6 +1793,15 @@ function changesDependencies(tool: string, input: Record<string, unknown>, path:
   return old === null || next === null ? before !== after : old !== next;
 }
 
+/** Файл есть, меняется, и без строк `import … from …` он тот же (ADR-0032). */
+function changesOnlyImports(tool: string, input: Record<string, unknown>, path: string, ctx: WatchContext): boolean {
+  const text = ctx.readFile(path);
+  if (text === null) return false;
+  const before = tool === "Edit" ? text.replace(/\r\n/g, "\n") : text; // `edited` сравнивает Edit без `\r`
+  const after = edited(tool, input, before);
+  return before !== after && withoutImports(before) === withoutImports(after);
+}
+
 /** `Write`, `Edit`, `NotebookEdit`: категория по пути и по изменению зависимостей. */
 function classifyEdit(tool: string, input: Record<string, unknown>, ctx: WatchContext): Category | null {
   const target = tool === "NotebookEdit" ? input.notebook_path : input.file_path;
@@ -1798,7 +1812,7 @@ function classifyEdit(tool: string, input: Record<string, unknown>, ctx: WatchCo
   return strictest([
     listed(ctx.rules.schemaPaths) ? "schema" : null,
     /^(docker-compose|compose\.y.*ml$)/.test(posix.basename(path)) ? "service" : null,
-    listed(ctx.rules.apiPaths) ? "public_api" : null,
+    listed(ctx.rules.apiPaths) && !changesOnlyImports(tool, input, path, ctx) ? "public_api" : null,
     changesDependencies(tool, input, path, ctx) ? "dependency" : null,
   ]);
 }
@@ -1813,17 +1827,36 @@ function toolPaths(tool: string, input: Record<string, unknown>, cwd: string): s
   return paths;
 }
 
+/** Инструмент только читает. `..` после glob в шаблоне схлопывается не так, как его обходят на диске. */
+function readsOnly(tool: string, input: Record<string, unknown>): boolean {
+  return READING_TOOLS.includes(tool) && !(tool === "Glob" && String(input.pattern).includes(".."));
+}
+
 export const classify: Classify = ({ tool, input }, ctx) => {
   const fields = Object(input) as Record<string, unknown>;
   if (tool === "Bash") {
     return typeof fields.command === "string" ? classifyCommand(fields.command, ctx) : null;
   }
   if (tool === "AskUserQuestion") return "question";
-  // `..` после glob в шаблоне схлопывается не так, как его обходят на диске.
-  const reading = READING_TOOLS.includes(tool) && !(tool === "Glob" && String(fields.pattern).includes(".."));
+  const reading = readsOnly(tool, fields);
   const hitsProtected = toolPaths(tool, fields, ctx.cwd).some((path) =>
     braces(path, ctx.cwd).some((variant) => atProtected(resolveTarget(ctx.cwd, variant), ctx.cwd)) &&
     !(reading && ownClaude(path, ctx.cwd, ctx.cwd)));
   if (hitsProtected) return "irreversible";
   return ["Write", "Edit", "NotebookEdit"].includes(tool) ? classifyEdit(tool, fields, ctx) : null;
 };
+
+/**
+ * `irreversible` только из-за чтения защищённых путей: Claude получает отказ без `held` (ADR-0032). Любая другая
+ * причина или сомнение — false.
+ */
+export function onlyReads(call: Parameters<Classify>[0], ctx: WatchContext): boolean {
+  if (classify(call, ctx) !== "irreversible") return false;
+  if (call.tool !== "Bash") return readsOnly(call.tool, Object(call.input) as Record<string, unknown>);
+  anyReading.on = true;
+  try {
+    return classify(call, ctx) === null;
+  } finally {
+    anyReading.on = false;
+  }
+}

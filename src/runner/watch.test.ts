@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, mock, test } from "node:test";
 import type { Category, WatchContext } from "../contract.ts";
-import { classify } from "./watch.ts";
+import { classify, onlyReads } from "./watch.ts";
 
 const ctx: WatchContext = {
   cwd: "/home/u/project",
@@ -1228,4 +1228,63 @@ describe("своя временная база (deputy-2l5.41)", () => {
     "createdb tmp1 && source prod.env && dropdb tmp1", "createdb tmp1 && . ./prod.env && dropdb tmp1",
     "createdb tmp1 && eval 'export PGHOST=prod' && dropdb tmp1", "createdb tmp1 && unset PGHOST && dropdb tmp1",
   ]);
+});
+
+describe("только чтение защищённого (ADR-0032)", () => {
+  const check = (command: string) => onlyReads({ tool: "Bash", input: { command } }, ctx);
+
+  test("читатели защищённых путей", () => {
+    for (const command of [
+      "ls ~ ~/.claude; cat ~/.claude/settings*.json",
+      "date; ls -la /opt/deputy/backups; curl -s localhost:3000/login",
+      "cat /opt/deputy/server.ts | grep port | head -3", "cat $HOME/.claude.json 2>/dev/null",
+      "grep -r hooks /etc/claude-code && echo done", "rg hooks ~/.claude/", "stat /opt/deputy; wc -l ~/.claude/a",
+      "ls /opt/dep* || true",
+    ]) {
+      assert.equal(check(command), true, command);
+    }
+  });
+
+  test("любая другая причина или сомнение", () => {
+    for (const command of [
+      "cat ~/.claude/x && git push", "cp /opt/deputy/a b", "cat a > ~/.claude/x", "cat ~/.claude/x > /tmp/x",
+      "cat ~/.claude/x >> log", "ls /opt/deputy; rm src/app.ts", "ls ~/.claude; npm i redis", "rm -rf ~/.claude",
+      "sed -n p ~/.claude/a", "unknown /opt/deputy/a", "sudo cat /opt/deputy/a", "cat ~/.claude/a | sh",
+      "ls ~/.claude | xargs rm", "cat ~/.claude/$F", "d=/opt/deputy; cat $d/a", "cat $(ls /opt/deputy/a)",
+      "cat $D/.claude/a", "cd /opt/deputy && cat a", "sh -c 'cat ~/.claude/a'", "rg --pre sh x ~/.claude",
+      "git push", "cat README.md", "cat .claude/a", "",
+    ]) {
+      assert.equal(check(command), false, command);
+    }
+  });
+
+  test("инструменты: читающие — да, пишущие — нет", () => {
+    const tool = (name: string, input: unknown) => onlyReads({ tool: name, input }, ctx);
+    assert.equal(tool("Read", { file_path: "/opt/deputy/server.ts" }), true);
+    assert.equal(tool("Glob", { pattern: "*.json", path: "/home/u/.claude" }), true);
+    assert.equal(tool("Grep", { pattern: "x", path: "/etc/claude-code" }), true);
+    assert.equal(tool("Glob", { pattern: "/opt/*/../x", path: "/opt/deputy" }), false);
+    assert.equal(tool("Edit", { file_path: "/opt/deputy/a", old_string: "a", new_string: "b" }), false);
+    assert.equal(tool("Write", { file_path: "/home/u/.claude.json", content: "{}" }), false);
+    assert.equal(tool("Read", { file_path: "README.md" }), false);
+  });
+});
+
+describe("правка import в apiPaths — не public_api (ADR-0032)", () => {
+  const before = 'import { a } from "./a.ts";\r\nimport {\r\n  b,\r\n} from "./b.ts";\r\nexport const x = a;\r\n';
+  const run = (tool: string, input: Record<string, unknown>, content: string | null = before) =>
+    classify({ tool, input: { file_path: "src/api/users.ts", ...input } }, { ...ctx, readFile: () => content });
+
+  test("только import", () => {
+    assert.equal(run("Edit", { old_string: '"./a.ts"', new_string: '"./c.ts"' }), null);
+    assert.equal(run("Edit", { old_string: "  b,\n", new_string: "  b,\n  c,\n" }), null);
+    assert.equal(run("Write", { content: before.replace('"./a.ts"', '"./c.ts"') }), null);
+  });
+
+  test("что-то ещё, новый файл или правка без изменения", () => {
+    assert.equal(run("Edit", { old_string: "x = a", new_string: "x = b" }), "public_api");
+    assert.equal(run("Write", { content: `${before}export const y = 1;\n` }), "public_api");
+    assert.equal(run("Write", { content: 'import { a } from "./a.ts";\n' }, null), "public_api");
+    assert.equal(run("Edit", { old_string: "нет такого", new_string: "y" }), "public_api");
+  });
 });
