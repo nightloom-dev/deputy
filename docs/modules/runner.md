@@ -26,7 +26,8 @@ git (default `~/project`), `DEPUTY_EVENTS_FILE` (default `/opt/deputy/data/event
 ## Notes for the worker
 
 - An `Edit` is not a `public_api` decision if it changes only blank and `//` lines, or only removes what was added since
-  the last commit (`git show HEAD:<path>`); any doubt is a decision. The server accepts such an edit in `drift`, else
+  the last commit (`git show HEAD:<path>`); a removed line that holds the text of a committed line still missing after
+  the edit (lines joined earlier) is a decision; any doubt is a decision. The server accepts such an edit in `drift`, else
   Claude would be told to restore what it removed.
 - You have no real Claude. Tests use a fake `query` that returns a recorded stream; a person sends a live stream
   (H-3, H-6).

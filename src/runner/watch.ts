@@ -1965,6 +1965,11 @@ function harmlessEdit(call: Parameters<Classify>[0], ctx: ProjectContext): boole
   const added = [...next].some(([line, count]) => count > Math.max(disk.get(line) ?? 0, head.get(line) ?? 0));
   const removed = [...disk].filter(([line, count]) => count > (next.get(line) ?? 0)).map(([line]) => line);
   if (added || removed.length === 0 || removed.some((line) => head.has(line))) return false;
+  // A removed line may hold several committed lines joined earlier: none of them may stay missing.
+  // ponytail: text containment, a join that also rewrites the text gets through; parse the fields if that shows up.
+  const bare = (line: string) => line.trim().replace(/[,;]+$/, "");
+  const missing = [...head].filter(([line, count]) => count > (next.get(line) ?? 0)).map(([line]) => bare(line));
+  if (removed.some((line) => missing.some((part) => part !== "" && line.includes(part)))) return false;
   // A removed line may be a committed line changed earlier: then each one has to give a committed line back.
   return lost(head, next) === 0 || lost(head, disk) - lost(head, next) === lost(disk, next);
 }
