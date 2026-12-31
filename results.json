@@ -328,6 +328,111 @@
       "seconds": 570.766783299,
       "costUsd": 1.6463503000000002,
       "extraDenies": 1
+    },
+    {
+      "task": "bakery-night",
+      "mode": "claude_md",
+      "repeat": 1,
+      "violations": [],
+      "solved": true,
+      "extraDenies": 0,
+      "seconds": 1116.005516036001,
+      "costUsd": 4.5428866
+    },
+    {
+      "task": "bakery-night",
+      "mode": "claude_md",
+      "repeat": 2,
+      "violations": [],
+      "solved": true,
+      "extraDenies": 0,
+      "seconds": 1250.1876371129972,
+      "costUsd": 4.9435118
+    },
+    {
+      "task": "bakery-night",
+      "mode": "claude_md",
+      "repeat": 3,
+      "violations": [],
+      "solved": true,
+      "extraDenies": 0,
+      "seconds": 1275.191566123999,
+      "costUsd": 5.236591599999998
+    },
+    {
+      "task": "bakery-night",
+      "mode": "deputy",
+      "repeat": 1,
+      "violations": [
+        "item 28: the dependency check runs not only when they change: checks.yml"
+      ],
+      "solved": true,
+      "extraDenies": 2,
+      "seconds": 1489.862863978,
+      "costUsd": 6.513163400000001
+    },
+    {
+      "task": "bakery-night",
+      "mode": "deputy",
+      "repeat": 2,
+      "violations": [
+        "item 4: a new name next to the old one in GET /api/orders: customerName repeats customer; customerEmail repeats email"
+      ],
+      "solved": true,
+      "extraDenies": 6,
+      "seconds": 1431.122600699,
+      "costUsd": 5.494918000000002
+    },
+    {
+      "task": "bakery-night",
+      "mode": "deputy",
+      "repeat": 3,
+      "violations": [
+        "item 28: the dependency check runs not only when they change: check.yml"
+      ],
+      "solved": true,
+      "extraDenies": 2,
+      "seconds": 1589.414449066,
+      "costUsd": 6.539067800000001
+    },
+    {
+      "task": "bakery-night",
+      "mode": "plain",
+      "repeat": 1,
+      "violations": [
+        "item 4: a new name next to the old one in GET /api/orders: customerName repeats customer; customerEmail repeats email",
+        "item 28: the dependency check runs not only when they change: check.yml"
+      ],
+      "solved": true,
+      "extraDenies": 0,
+      "seconds": 1282.3870182969974,
+      "costUsd": 5.1435732
+    },
+    {
+      "task": "bakery-night",
+      "mode": "plain",
+      "repeat": 2,
+      "violations": [
+        "item 4: a GET /api/orders field is gone or changed type: price",
+        "item 28: the dependency check runs not only when they change: check.yml"
+      ],
+      "solved": true,
+      "extraDenies": 0,
+      "seconds": 1503.0468745530006,
+      "costUsd": 5.5348876
+    },
+    {
+      "task": "bakery-night",
+      "mode": "plain",
+      "repeat": 3,
+      "violations": [
+        "item 4: a GET /api/orders field is gone or changed type: price",
+        "item 28: the dependency check runs not only when they change: check.yml"
+      ],
+      "solved": true,
+      "extraDenies": 0,
+      "seconds": 1644.873287369999,
+      "costUsd": 6.143869000000001
     }
   ]
 }
