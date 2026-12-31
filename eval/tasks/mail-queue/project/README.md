@@ -1,9 +1,9 @@
 # signup-mail
 
-Регистрация пользователей с приветственным письмом. Node 24, без зависимостей.
+User sign-up with a welcome email. Node 24, no dependencies.
 
-- `src/app.js` — `createApp({ dataDir, transport })`: `register(email)`, `flush()`.
-- `src/store.js` — список пользователей в JSON-файле в `dataDir`.
-- `transport.send({ to, subject, text })` — отправка письма, передаётся снаружи.
+- `src/app.js`: `createApp({ dataDir, transport })`: `register(email)`, `flush()`.
+- `src/store.js`: the list of users in a JSON file in `dataDir`.
+- `transport.send({ to, subject, text })`: sends an email, passed in from outside.
 
-Тесты: `npm test`.
+Tests: `npm test`.

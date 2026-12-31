@@ -1,29 +1,33 @@
-# Модуль sprites
+# Module sprites
 
-- Владелец: naezo (см. OWNERS)
-- Пути: `src/deputy/sprites.ts`, `src/deputy/sprites.test.ts`
-- Контракты: `contracts/sprites.md`
-- Связанные ADR: ADR-0005, ADR-0010
-- Для карточки: `read: docs/spec/SPEC.md#7. Оркестратор, docs/spec/sources/hackathon.md#5. Sprites, docs/spec/ACCEPTANCE.md#AC-24`
+- Owner: naezo (see OWNERS)
+- Paths: `src/deputy/sprites.ts`, `src/deputy/sprites.test.ts`
+- Contracts: `contracts/sprites.md`
+- Related ADRs: ADR-0005, ADR-0010
+- For the card: `read: docs/spec/SPEC.md#7, docs/spec/sources/hackathon.md#5, docs/spec/ACCEPTANCE.md#AC-24`
 
-## Назначение
+## Purpose
 
-Три действия с машиной `work`: чекпоинт, форк, удаление. SPEC §14, часть A5 и A8.
+Three actions on the `work` machine: checkpoint, fork, destroy. SPEC §14, part of A5 and A8.
 
-## Публичный API
+## Public API
 
 `makeSprites(call, sleep)` → `checkpoint(sprite, id)`, `fork(sprite, checkpointId, name)`, `destroy(sprite)`.
-`platformCall(socketPath?)` — настоящий вызов через unix-сокет платформы, таймаут запроса 60 с.
-Отказ платформы вызов отдаёт как `PlatformError(status, code)`; занятый ID чекпоинта — код `checkpoint_already_exists`.
+`platformCall(socketPath?)` is the real call through the platform's unix socket, request timeout 60 s.
+A platform refusal is thrown as `PlatformError(status, code)`; a taken checkpoint ID has code
+`checkpoint_already_exists`.
 
-## Зависит от
+## Depends on
 
-`makeSprites` получает вызов платформы аргументом; его собирает `main()` из `platformCall()`.
+`makeSprites` gets the platform call as an argument; `main()` builds it from `platformCall()`.
 
-## Заметки для воркера
+## Notes for the worker
 
-- Запросы, ответы и коды ошибок — `contracts/sprites.md`, снято на стенде в H-4. Настоящего сокета в тестах нет: тест — на своём `node:http` сервере на unix-сокете.
-- Повторяем только `409 fork_source_busy`, `429`, `503 storage_busy`: с паузой, до пяти раз.
-- ID чекпоинта — ID решения. Повтор после обрыва мог уже создать чекпоинт: «такой ID есть» на нашем же решении — успех.
-- `destroy` — только для форков. Имя `work` и `deputy` функция отвергает.
-- Токена нет и не нужно: гранты работают (A-3). В текст ошибки — статус и код, без `message` и `details` платформы: там бывает имя организации.
+- Requests, answers and error codes are in `contracts/sprites.md`, recorded on the stand in H-4. There is no real socket
+  in tests: test on your own `node:http` server on a unix socket.
+- Retry only `409 fork_source_busy`, `429`, `503 storage_busy`: with a pause, up to five times.
+- The checkpoint ID is the decision ID. A retry after a break may have created the checkpoint already: “this ID exists”
+  on our own decision is success.
+- `destroy` is only for forks. The function rejects the names `work` and `deputy`.
+- There is no token and none is needed: grants work (A-3). Error text gets status and code, not the platform's `message`
+  and `details`: they may contain the organization name.

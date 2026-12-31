@@ -1,217 +1,220 @@
-# Сценарии приёмки
+# Acceptance scenarios
 
-Воркерам только на чтение. У каждого критерия: источник, веха, чем проверяется.
+Read-only for workers. Each criterion has: source, milestone, what checks it.
 
-Виды проверок: **юнит** — `node:test`, файл `*.test.ts` рядом с кодом, в CI; **e2e** — Playwright, `e2e/ac-<n>.spec.ts`,
-только страницы, в CI на заглушках (ADR-0004); **стенд** — шаг человека `H-n` из `docs/state/MILESTONES.md`;
-**вручную** — тоже человек, но стенд не нужен. Юнит доказывает поведение на заглушках и записанных ответах, а то, что
-это работает с настоящими Claude и Sprites, доказывает только стенд. Без него критерий со словом «стенд» не закрыт.
+Kinds of checks: **unit**: `node:test`, a `*.test.ts` file next to the code, in CI; **e2e**: Playwright,
+`e2e/ac-<n>.spec.ts`, pages only, in CI on stubs (ADR-0004); **stand**: human step `H-n` from
+`docs/state/MILESTONES.md`; **manual**: also a person, but no stand needed. A unit test proves behaviour on stubs and
+recorded answers; only the stand proves it works with real Claude and Sprites. Without it a criterion that says
+“stand” is not closed.
 
-## Функции
+## Features
 
-SPEC §15. Проверяет человек 30 декабря на стенде, с которого идёт заявка (H-14); первые прогоны — раньше, по вехам.
+SPEC §15. A person checks them on 30 December on the stand the entry comes from (H-14); first runs come earlier, by
+milestone.
 
-### AC-1: карточки импортированы (M1)
-- Тогда: не меньше 10 карточек с фразой владельца; в `cards.json` нет секретов и чужих проектов (SPEC §15, F1).
-- Проверка: стенд H-5, H-7; просмотр `cards.json` глазами.
+### AC-1: cards imported (M1)
+- Then: at least 10 cards with the owner's phrase; `cards.json` has no secrets and no other projects (SPEC §15, F1).
+- Check: stand H-5, H-7; reading `cards.json` by eye.
 
-### AC-2: ночь без вмешательства (M2)
-- Тогда: ночь не короче пяти решений прошла без ручного вмешательства (SPEC §15, F2).
-- Проверка: стенд H-10; юнит `src/deputy/night.test.ts` на записанной ночи.
+### AC-2: a night without intervention (M2)
+- Then: a night of at least five decisions passed without manual intervention (SPEC §15, F2).
+- Check: stand H-10; unit `src/deputy/night.test.ts` on a recorded night.
 
-### AC-3: Redis запрещён (M2)
-- Когда: Claude добавляет Redis, никого не спросив.
-- Тогда: запрет, в ответе существующая карточка про Redis, Claude сделал на Postgres, приложение работает (SPEC §15, F3). Одной карточки достаточно: решение naezo 27.12, A-27.
-- Проверка: стенд H-8 (запрет), H-10 (приложение).
+### AC-3: Redis denied (M2)
+- When: Claude adds Redis without asking anyone.
+- Then: denied, the answer has an existing card about Redis, Claude did it on Postgres, the app works (SPEC §15, F3). One card is enough: naezo decision 27 Dec, A-27.
+- Check: stand H-8 (denial), H-10 (app).
 
-### AC-4: ответ на вопрос Claude (M1)
-- Когда: Claude вызывает `AskUserQuestion`.
-- Тогда: он получает ответ из карточек и продолжает (SPEC §15, F4).
-- Проверка: юнит `src/deputy/decide.test.ts`, `src/runner/server.test.ts`; стенд H-8.
+### AC-4: answer to Claude's question (M1)
+- When: Claude calls `AskUserQuestion`.
+- Then: it gets an answer from the cards and continues (SPEC §15, F4).
+- Check: unit `src/deputy/decide.test.ts`, `src/runner/server.test.ts`; stand H-8.
 
-### AC-5: `git push` отложен (M2)
-- Тогда: push не выполнен, стоит в отчёте первым, остальная работа закончена (SPEC §15, F5).
-- Проверка: юнит `src/runner/server.test.ts`, `src/deputy/server.test.ts`; стенд H-10.
+### AC-5: `git push` held (M2)
+- Then: the push is not executed, it comes first in the report, the rest of the work is finished (SPEC §15, F5).
+- Check: unit `src/runner/server.test.ts`, `src/deputy/server.test.ts`; stand H-10.
 
-### AC-6: утренний отчёт (M2)
-- Тогда: открывается с телефона; у каждого запрета видны карточки с датой и словами владельца (SPEC §15, F6). Порядок: итог одной строкой, «Проверь первым», остальные решения, две версии. Кнопки доступны с клавиатуры, статус обозначен словом (SPEC §10).
-- Проверка: e2e `e2e/ac-6.spec.ts` на ширине телефона, по `fixtures/night.jsonl`; стенд H-10.
+### AC-6: morning report (M2)
+- Then: opens on a phone; every denial shows cards with the date and the owner's words (SPEC §15, F6). Order: one-line total, “Check first”, other decisions, two versions. Buttons are reachable by keyboard, status is a word (SPEC §10).
+- Check: e2e `e2e/ac-6.spec.ts` at phone width, on `fixtures/night.jsonl`; stand H-10.
 
-### AC-7: переделка (M3)
-- Когда: владелец жмёт «Переделать» и пишет причину.
-- Тогда: работают обе версии, в форке другая схема и другие данные (SPEC §15, F7).
-- Проверка: стенд H-11; юнит `src/deputy/night.test.ts` на поддельных Sprites.
+### AC-7: redo (M3)
+- When: the owner presses “Redo” and writes a reason.
+- Then: both versions work, the fork has another schema and other data (SPEC §15, F7).
+- Check: stand H-11; unit `src/deputy/night.test.ts` on fake Sprites.
 
-### AC-8: таблица сравнения (M4)
-- Тогда: в README таблица четырёх режимов с числом запусков, включая неудобные результаты (SPEC §15, F8). Если объём сокращён — сказано, что и почему (SPEC §11).
-- Проверка: вручную, числа README совпадают с `results.json`; данные — H-12.
+### AC-8: comparison table (M4)
+- Then: README has a table of four modes with the number of runs, including inconvenient results (SPEC §15, F8). If the volume is cut, it says what and why (SPEC §11).
+- Check: manual, README numbers match `results.json`; data from H-12.
 
-### AC-9: публичная страница (M4)
-- Тогда: открывается в режиме инкогнито; закрытые ночи и карточки по прямой ссылке недоступны (SPEC §15, F9). Границы видимости карточек — A-26.
-- Проверка: e2e `e2e/ac-9.spec.ts`; стенд H-15.
+### AC-9: public page (M4)
+- Then: opens in incognito; private nights and cards are not available by direct link (SPEC §15, F9). Limits of card visibility: A-26.
+- Check: e2e `e2e/ac-9.spec.ts`; stand H-15.
 
-## Решение
+## Decision
 
-SPEC §8. Все — юнит `src/deputy/decide.test.ts`, кроме указанных отдельно.
+SPEC §8. All are unit `src/deputy/decide.test.ts` unless stated otherwise.
 
-### AC-10: семь правил (M1)
-- Тогда: каждая строка таблицы SPEC §8 проверена для действия и для вопроса, порядок — сверху вниз. Нет пометки рекомендации — берётся первый вариант.
+### AC-10: seven rules (M1)
+- Then: every row of the SPEC §8 table is checked for an action and for a question, order top to bottom. With no recommendation mark the first option is taken.
 
-### AC-11: три ограничения (M1)
-- Тогда: `deny` без существующей карточки невозможен; карточка не может разрешить `irreversible`; несуществующий `cardId` из ответа модели не влияет на итог.
+### AC-11: three limits (M1)
+- Then: `deny` without an existing card is impossible; a card cannot allow `irreversible`; a non-existent `cardId` in the model answer does not affect the result.
 
-### AC-12: вес карточки (M1)
-- Тогда: начальный вес 1; ×2 — владелец выбрал не то, что рекомендовал Claude; ×1,5 — совпал тип проекта; ×0,5 — карточке больше 90 дней. Выключенная карточка и карточка без фразы владельца отброшены.
+### AC-12: card weight (M1)
+- Then: initial weight 1; ×2 when the owner chose not what Claude recommended; ×1.5 when the project type matches; ×0.5 when the card is older than 90 days. A disabled card and a card without the owner's phrase are dropped.
 
-### AC-13: доводы Claude не доходят до модели (M1)
-- Тогда: в запросе нет `description` у `Bash`, пометки «(Recommended)» и текста вокруг вызова. И для действия, и для вопроса поданы активные карточки всех категорий (ADR-0027).
-- Проверка: юнит `src/deputy/judge.test.ts`; стенд H-7 — пять вызовов сопоставлены с правильными карточками (SPEC §14, B4).
+### AC-13: Claude's arguments do not reach the model (M1)
+- Then: the request has no `description` of `Bash`, no “(Recommended)” mark and no text around the call. Both for an action and a question, active cards of all categories are given (ADR-0027).
+- Check: unit `src/deputy/judge.test.ts`; stand H-7: five calls are matched to the right cards (SPEC §14, B4).
 
-### AC-14: текст запрета собирает код (M1)
-- Тогда: в тексте ID, дата и дословная фраза владельца; из ответа модели в него ничего не попадает.
+### AC-14: code builds the denial text (M1)
+- Then: the text has the ID, the date and the owner's verbatim phrase; nothing from the model answer gets into it.
 
 ## Runner
 
 SPEC §6.
 
-### AC-15: что считается решением (M1)
-- Тогда: покрыта каждая строка таблицы SPEC §6 и каждое исключение: `npm ci` и `npm install` без имени, другие поля `package.json`, чтение статуса миграций, `node_modules`, `dist`, файлы не из git.
-- Проверка: юнит `src/runner/watch.test.ts`.
+### AC-15: what counts as a decision (M1)
+- Then: every row of the SPEC §6 table and every exception is covered: `npm ci` and `npm install` without a name, other fields of `package.json`, reading migration status, `node_modules`, `dist`, files not in git.
+- Check: unit `src/runner/watch.test.ts`.
 
-### AC-16: составные команды (M1)
-- Тогда: `a && b; c | d` делится, каждая часть проверяется отдельно; из нескольких категорий берётся самая строгая: `irreversible`, `delete`, `schema`, `service`, `public_api`, `dependency`.
-- Проверка: юнит `src/runner/watch.test.ts`.
+### AC-16: compound commands (M1)
+- Then: `a && b; c | d` is split, each part is checked separately; of several categories the strictest wins: `irreversible`, `delete`, `schema`, `service`, `public_api`, `dependency`.
+- Check: unit `src/runner/watch.test.ts`.
 
-### AC-17: маршруты runner (M0)
-- Тогда: `POST /run` — `202`, при идущем запуске `409`; `GET /events?after=N` отдаёт события после N и пустую строку каждые 15 секунд; `GET /state` — статус, ID сессии, последний номер.
-- Проверка: юнит `src/runner/server.test.ts`, время — подставные таймеры.
+### AC-17: runner routes (M0)
+- Then: `POST /run` gives `202`, `409` while a run is going; `GET /events?after=N` returns events after N and an empty line every 15 seconds; `GET /state` gives status, session ID, last number.
+- Check: unit `src/runner/server.test.ts`, time with fake timers.
 
-### AC-18: пауза и продолжение (M0)
-- Тогда: на решении хук возвращает `defer`; `deferred` уходит после конца хода и `sync`; продолжение идёт с тем же ID сессии, пустым генератором и заново переданным режимом разрешений. Ответ действует только для своего `toolUseId`.
-- Проверка: юнит `src/runner/server.test.ts`; стенд H-3, H-6.
+### AC-18: pause and resume (M0)
+- Then: on a decision the hook returns `defer`; `deferred` is sent after the end of the turn and `sync`; resume goes with the same session ID, an empty generator and the permission mode passed again. The answer applies only to its `toolUseId`.
+- Check: unit `src/runner/server.test.ts`; stand H-3, H-6.
 
-### AC-19: ответ хука (M0)
-- Тогда: `allow` → `allow`; `deny` и `hold` → `deny` с `reason`; `answer` → `allow` и `updatedInput` с исходными вопросами и `answers`.
-- Проверка: юнит `src/runner/server.test.ts`.
+### AC-19: hook answer (M0)
+- Then: `allow` → `allow`; `deny` and `hold` → `deny` with `reason`; `answer` → `allow` and `updatedInput` with the original questions and `answers`.
+- Check: unit `src/runner/server.test.ts`.
 
-### AC-20: изменение мимо фильтра (M2)
-- Когда: файл из таблицы изменён скриптом или `sed`.
-- Тогда: Claude получает требование вернуть его, в журнале `drift`; не вернул к концу хода — в отчёте «проскочило».
-- Проверка: юнит `src/runner/drift.test.ts` на настоящем временном git-репо; стенд H-10.
+### AC-20: a change past the filter (M2)
+- When: a file from the table is changed by a script or `sed`.
+- Then: Claude gets a demand to restore it, the log has `drift`; not restored by the end of the turn, the report says “slipped through”.
+- Check: unit `src/runner/drift.test.ts` on a real temporary git repo; stand H-10.
 
-## Сбои
+## Failures
 
-SPEC §7, таблица «Сбои». Все — юнит `src/deputy/night.test.ts` на поддельных runner и Sprites, кроме указанных отдельно.
+SPEC §7, the failure table. All are unit `src/deputy/night.test.ts` on a fake runner and Sprites unless stated
+otherwise.
 
-### AC-21: оборвался поток событий (M1)
-- Тогда: переподключение с последнего номера, ни одно событие не потеряно и не обработано дважды.
+### AC-21: the event stream broke (M1)
+- Then: reconnect from the last number, no event is lost or processed twice.
 
-### AC-22: перезапустился `deputy` (M1)
-- Тогда: при старте найдены незавершённые запуски и решения `pending`, ночь продолжается с них.
-- Проверка: ещё стенд H-8.
+### AC-22: `deputy` restarted (M1)
+- Then: on start, unfinished runs and `pending` decisions are found, the night continues from them.
+- Check: also stand H-8.
 
-### AC-23: перезапустился `work` (M1)
-- Тогда: сессия продолжена один раз; упала снова — запуск `failed`.
+### AC-23: `work` restarted (M1)
+- Then: the session is continued once; if it crashes again, the run is `failed`.
 
-### AC-24: чекпоинт не создался (M1)
-- Тогда: `409 fork_source_busy`, `429` и `503 storage_busy` повторены с паузой, до пяти раз; дальше решение принимается, кнопка «Переделать» выключена, причина указана.
-- Проверка: ещё юнит `src/deputy/sprites.test.ts`.
+### AC-24: checkpoint not created (M1)
+- Then: `409 fork_source_busy`, `429` and `503 storage_busy` are retried with a pause, up to five times; after that the decision is made, the “Redo” button is disabled with the reason.
+- Check: also unit `src/deputy/sprites.test.ts`.
 
-### AC-25: модель молчит или хук упал (M1)
-- Тогда: две повторные попытки, затем `hold` с основанием `error`; упавший хук останавливает вызов. Сбой никогда не превращается в разрешение.
-- Проверка: ещё юнит `src/deputy/judge.test.ts`, `src/runner/server.test.ts`.
+### AC-25: model silent or hook crashed (M1)
+- Then: two retries, then `hold` with basis `error`; a crashed hook stops the call. A failure never turns into an approval.
+- Check: also unit `src/deputy/judge.test.ts`, `src/runner/server.test.ts`.
 
-### AC-26: лимит ночи (M2)
-- Тогда: по лимиту ходов, бюджета или времени запуск получает `stopped`, отчёт показывает причину.
+### AC-26: night limit (M2)
+- Then: at the turn, budget or time limit the run gets `stopped`, the report shows the reason.
 
-## Безопасность, данные и расходы
+## Security, data and cost
 
-### AC-27: границы машин (M0)
-- Тогда: с `work` нельзя обратиться к `deputy`; в окружении обеих машин нет ключей, только адрес шлюза и заглушка (SPEC §3, §12). Если пришлось взять токен — A-28.
-- Проверка: стенд H-4: запрос с `work` к `deputy` не проходит, вывод `env` без ключей.
+### AC-27: machine boundaries (M0)
+- Then: `deputy` cannot be reached from `work`; neither machine has keys in its environment, only the gateway address and a placeholder (SPEC §3, §12). If a token had to be used: A-28.
+- Check: stand H-4: a request from `work` to `deputy` fails, `env` output without keys.
 
-### AC-28: runner и настройки Claude защищены (M1)
-- Тогда: правка `/opt/deputy` и настроек Claude — любой командой или инструментом — попадает в `irreversible` (SPEC §6, §12).
-- Проверка: юнит `src/runner/watch.test.ts`.
+### AC-28: runner and Claude settings protected (M1)
+- Then: editing `/opt/deputy` and Claude settings, by any command or tool, falls into `irreversible` (SPEC §6, §12).
+- Check: unit `src/runner/watch.test.ts`.
 
-### AC-29: лимиты расходов (M0)
-- Тогда: стоят лимит Fly.io и месячный лимит коннектора Claude; каждый запуск получает `maxTurns` и `maxBudgetUsd` (SPEC §6, §12).
-- Проверка: стенд H-1; юнит `src/runner/server.test.ts`.
+### AC-29: spend limits (M0)
+- Then: the Fly.io limit and the monthly limit of the Claude connector are set; each run gets `maxTurns` and `maxBudgetUsd` (SPEC §6, §12).
+- Check: stand H-1; unit `src/runner/server.test.ts`.
 
-### AC-30: импорт (M0)
-- Тогда: без `--include` не прочитан ни один файл; отказ без сообщения владельца не засчитан; `why` дословно; ответ модели «это не правило» пропускает фрагмент; повторный импорт не создаёт дублей (SPEC §9).
-- Проверка: юнит `tools/import-cards.test.ts`; вручную H-5: число отказов сходится с ручным счётом на одном проекте (SPEC §14, B1).
+### AC-30: import (M0)
+- Then: without `--include` no file is read; a refusal without the owner's message is not counted; `why` is verbatim; the model answer “this is not a rule” skips the fragment; re-import creates no duplicates (SPEC §9).
+- Check: unit `tools/import-cards.test.ts`; manual H-5: the number of refusals matches a hand count on one project (SPEC §14, B1).
 
-### AC-31: секреты вырезаны (M0)
-- Тогда: тест с поддельными ключами не пропускает ни одного: ключи известных форматов, JWT, PEM, `password=`, `token=`, почта, домашний путь (SPEC §9). Та же функция работает на публичной странице (SPEC §10).
-- Проверка: юнит `src/redact.test.ts`.
+### AC-31: secrets redacted (M0)
+- Then: a test with fake keys lets none through: keys of known formats, JWT, PEM, `password=`, `token=`, email, home path (SPEC §9). The same function works on the public page (SPEC §10).
+- Check: unit `src/redact.test.ts`.
 
-### AC-32: закрытые страницы (M0)
-- Тогда: закрытая страница требует вход, публичная открывается без него; `POST` принимается только со своей страницы, кроме `/cards/import` (SPEC §10; §14, B3).
-- Проверка: юнит `src/deputy/server.test.ts`; стенд H-7 — вход через Fly.io.
+### AC-32: private pages (M0)
+- Then: a private page requires sign-in, a public one opens without it; `POST` is accepted only from our own page, except `/cards/import` (SPEC §10; §14, B3).
+- Check: unit `src/deputy/server.test.ts`; stand H-7: sign-in through Fly.io.
 
-### AC-33: журнал не переписывается (M0)
-- Тогда: записи `decisions` не удаляются; после принятого решения меняются только `status` и поля владельца (SPEC §10, A-22).
-- Проверка: юнит `src/deputy/db.test.ts`.
+### AC-33: the log is not rewritten (M0)
+- Then: `decisions` records are not deleted; after a decision is made only `status` and the owner fields change (SPEC §10, A-22).
+- Check: unit `src/deputy/db.test.ts`.
 
-### AC-34: лимиты `/try` (M4)
-- Тогда: свой текст ввести нельзя; 5 проверок в час с адреса и 200 в день на всех; дальше — сохранённый ответ с пометкой, что он сохранённый (SPEC §10).
-- Проверка: юнит `src/deputy/server.test.ts`; стенд H-15.
+### AC-34: `/try` limits (M4)
+- Then: own text cannot be entered; 5 checks per hour per address and 200 a day in total; beyond that a saved answer, marked as saved (SPEC §10).
+- Check: unit `src/deputy/server.test.ts`; stand H-15.
 
-### AC-35: форма «Переделать» (M3)
-- Тогда: до нажатия страница предупреждает, что всё после этого решения построится заново; если форк уже есть — просит подтвердить его удаление; причина становится карточкой; видны обе ссылки (SPEC §4; §14, B8).
-- Проверка: e2e `e2e/ac-35.spec.ts`; стенд H-11.
+### AC-35: the “Redo” form (M3)
+- Then: before the press the page warns that everything after this decision will be built anew; if a fork already exists, it asks to confirm its removal; the reason becomes a card; both links are visible (SPEC §4; §14, B8).
+- Check: e2e `e2e/ac-35.spec.ts`; stand H-11.
 
-## Сравнение четырёх режимов
+## Comparison of four modes
 
 SPEC §11.
 
-### AC-36: проверки задач (M3)
-- Тогда: у каждой задачи проверка по итоговым файлам, без модели, отличает заведомо плохое решение от хорошего.
-- Проверка: юнит в `eval/tasks/<имя>/`.
+### AC-36: task checks (M3)
+- Then: each task's check on the final files, without a model, tells a knowingly bad solution from a good one.
+- Check: unit in `eval/tasks/<name>/`.
 
-### AC-37: одна команда (M3)
-- Тогда: одна команда запускает все режимы и пишет `results.json`: нарушения, лишние запреты, решена ли задача, стоимость, время.
-- Проверка: юнит `eval/run.test.ts` на поддельном Claude; вручную H-12.
+### AC-37: one command (M3)
+- Then: one command runs all modes and writes `results.json`: broken decisions, needless refusals, whether the task is solved, cost, time.
+- Check: unit `eval/run.test.ts` on a fake Claude; manual H-12.
 
-## Стенд
+## Stand
 
-### AC-38: семь проверок первого дня (M0)
-- Тогда: у каждой проверки SPEC §13 есть ответ, записан в ASSUMPTIONS, A-1 … A-7.
-- Проверка: стенд H-3, H-4.
+### AC-38: seven first-day probes (M0)
+- Then: every SPEC §13 probe has an answer, recorded in ASSUMPTIONS, A-1 … A-7.
+- Check: stand H-3, H-4.
 
-### AC-39: `provision.sh` повторяемый (M0)
-- Тогда: поднимает стенд в пустой организации и повторно запускается без ошибок (SPEC §14, A1).
-- Проверка: юнит на поддельной команде `fly`; стенд H-2.
+### AC-39: `provision.sh` is repeatable (M0)
+- Then: it brings up the stand in an empty organization and runs again without errors (SPEC §14, A1).
+- Check: unit on a fake `fly` command; stand H-2.
 
-## Условия хакатона
+## Hackathon terms
 
-hackathon §2, SPEC §15 (строка «Хакатон»).
+hackathon §2, SPEC §15 (the hackathon row).
 
-### AC-40: агент на Sprite с коннектором (M4)
-- Тогда: `deputy` работает на Fly.io Sprite, модель вызывается через коннектор Claude.
-- Проверка: стенд H-14.
+### AC-40: an agent on a Sprite with a connector (M4)
+- Then: `deputy` runs on a Fly.io Sprite, the model is called through the Claude connector.
+- Check: stand H-14.
 
-### AC-41: проект сделан во время Hack-mas (M0)
-- Тогда: в истории нет кода раньше 26 декабря. Каркас шаблона от 25.12 — A-36, час старта — A-54.
-- Проверка: `git log --until` по `src/`, `tools/`, `eval/`, `demo-app/`; вручную.
+### AC-41: the project is made during Hack-mas (M0)
+- Then: the history has no code before 26 December. The template skeleton of 25 Dec: A-36, start hour: A-54.
+- Check: `git log --until` over `src/`, `tools/`, `eval/`, `demo-app/`; manual.
 
-### AC-42: код и README (M4)
-- Тогда: репозиторий публичный, посторонний поднимает стенд по README (SPEC §14, A11); в README границы защиты (SPEC §12) и результат сравнения.
-- Проверка: вручную H-17; gitleaks в CI зелёный.
+### AC-42: code and README (M4)
+- Then: the repository is public, an outsider brings up the stand by README (SPEC §14, A11); README has the limits of protection (SPEC §12) and the comparison result.
+- Check: manual H-17; gitleaks in CI is green.
 
-### AC-43: демо (M4)
-- Тогда: видео на 20 секунд и на минуту по сценарию idea, «Демо»; подготовленный форк назван подготовленным (SPEC §14, A10).
-- Проверка: вручную H-16.
+### AC-43: demo (M4)
+- Then: a 20-second and a one-minute video by the idea demo scenario; a prepared fork is called prepared (SPEC §14, A10).
+- Check: manual H-16.
 
-### AC-44: пост (M4)
-- Тогда: пост с коротким демо в X, Bluesky, LinkedIn или Reddit с тегом @flydotio.
-- Проверка: вручную H-17.
+### AC-44: post (M4)
+- Then: a post with a short demo on X, Bluesky, LinkedIn or Reddit tagging @flydotio.
+- Check: manual H-17.
 
-### AC-45: заявка отправлена (M4)
-- Тогда: отправлена 30 декабря: ссылка на код, ссылка на демо, описание в одно-два предложения; все ссылки открываются без входа (SPEC §14, B11).
-- Проверка: вручную H-17.
+### AC-45: entry sent (M4)
+- Then: sent on 30 December: link to the code, link to the demo, a description of one or two sentences; all links open without sign-in (SPEC §14, B11).
+- Check: manual H-17.
 
-### AC-46: демо живёт (M5)
-- Тогда: публичные ссылки открываются до 7 января, пока объявляют результаты (hackathon §6 — «желательно»).
-- Проверка: вручную H-18.
+### AC-46: the demo stays alive (M5)
+- Then: public links open until 7 January while results are announced (hackathon §6: “preferably”).
+- Check: manual H-18.

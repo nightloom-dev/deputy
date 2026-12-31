@@ -1,41 +1,48 @@
-# ADR-0020: `source` карточки строится от ID вызова
+# ADR-0020: A card's `source` is built from the call ID
 
-- Статус: accepted
-- Дата: 2026-12-26
-- Машина/автор: naezo (лид)
-- Задача: deputy-rca
+- Status: accepted
+- Date: 2026-12-26
+- Machine/author: naezo (lead)
+- Task: deputy-rca
 
-## Контекст
+## Context
 
-`source` — ключ: повторный импорт не создаёт дублей (SPEC §9 п. 7, AC-30). Сейчас это `session:<id сессии>:<строка>`.
-Продолженная сессия может скопировать историю в новый файл. Импорт берёт первый файл по имени, поэтому появление копии
-меняет `source` того же отказа, и на `deputy` ложится вторая карточка. Ревью это воспроизвело.
+`source` is the key: a repeated import creates no duplicates (SPEC §9 item 7, AC-30). Now it is
+`session:<session id>:<line>`. A continued session may copy the history into a new file. Import takes the first file by
+name, so the appearance of a copy changes the `source` of the same refusal, and a second card lands on `deputy`. Review
+reproduced this.
 
-Формат в SPEC и правило без дублей здесь противоречат друг другу. Главное — правило, формат там дан комментарием к полю.
+The format in the spec and the no-duplicates rule contradict each other here. The rule matters more, the format is
+given there as a comment on the field.
 
-## Варианты
+## Options
 
-1. Ключ от `tool_use_id`. От имён файлов, их порядка и номеров строк не зависит.
-2. Дождаться образцов (H-5) и искать исходную сессию. H-5 сама ждёт готового импорта, а признак может не найтись.
-3. Помнить прежний `source` по старому `cards.json`. Файл перезаписывает каждый импорт, в том числе другого проекта.
+1. A key from `tool_use_id`. It does not depend on file names, their order or line numbers.
+2. Wait for samples (H-5) and look for the source session. H-5 itself waits for a finished import, and the sign may not
+   be found.
+3. Remember the former `source` from the old `cards.json`. Every import overwrites the file, also one of another
+   project.
 
-## Решение
+## Decision
 
-Вариант 1: `source` = `session:<tool_use_id>:<номер>`.
+Option 1: `source` = `session:<tool_use_id>:<number>`.
 
-- Номер — порядковый номер вопроса в вызове `AskUserQuestion`, с 1. У отказа всегда 1. Суффикса `#2` больше нет.
-- `id` карточки, как и раньше, — хэш от `source`, поэтому тоже не меняется.
-- ID сессии и номер строки в карточку не пишем. Место в логах владелец находит поиском по `tool_use_id`.
-- Карточки из переделки — по-прежнему `redo:<id решения>`. Заменено ADR-0026.
+- The number is the ordinal of the question in an `AskUserQuestion` call, from 1. A refusal always has 1. The `#2`
+  suffix is gone.
+- The card's `id` is a hash of `source`, as before, so it does not change either.
+- The session ID and the line number are not written into the card. The owner finds the place in the logs by searching
+  for `tool_use_id`.
+- Cards from a redo are still `redo:<decision id>`. Replaced by ADR-0026.
 
-Нового предположения нет: импорт и сейчас узнаёт копию по тому же `tool_use_id`. Что он одинаков в копиях, на настоящих
-логах не проверено — сверяем в H-5 (A-56).
+There is no new assumption: import already recognizes a copy by the same `tool_use_id`. That it is the same in copies
+is not checked on real logs: we verify in H-5 (A-56).
 
-## Последствия
+## Consequences
 
-- Инварианты: нет новых, правило держит тест AC-30 на два запуска, между которыми появилась копия.
-- Зависимости: нет новых.
-- Затронутые модули и контракты: `contracts/cards.md`, комментарий в `src/contract.ts`; `cards` — задача deputy-8e7.13.
-  `db` и `web` не меняются: для них `source` — просто строка.
-- Перенос не нужен: импорт ещё ни разу не отправлял карточки на `deputy`.
-- Окажется, что копия меняет `tool_use_id`, — будут дубли и в одном запуске; тогда новый ADR по образцам.
+- Invariants: no new ones, the AC-30 test holds the rule on two runs between which a copy appeared.
+- Dependencies: no new ones.
+- Modules and contracts: `contracts/cards.md`, a comment in `src/contract.ts`; `cards`: task deputy-8e7.13.
+  `db` and `web` do not change: to them `source` is just a string.
+- No migration is needed: import has never yet sent cards to `deputy`.
+- If it turns out that a copy changes `tool_use_id`, there will be duplicates within one run too; then a new ADR based
+  on samples.

@@ -1,48 +1,49 @@
-# ADR-0015: Контракт в коде и закрытые дыры ТЗ
+# ADR-0015: The contract is in code, and the gaps of the spec are closed
 
-- Статус: accepted
-- Дата: 2026-12-26
-- Машина/автор: naezo (лид)
-- Задача: deputy-8e7.1
+- Status: accepted
+- Date: 2026-12-26
+- Machine/author: naezo (lead)
+- Task: deputy-8e7.1
 
-## Контекст
+## Context
 
-Контракт замораживаем до кода. В SPEC §5, §7, §8 и §10 остались места, где модули договорились бы по-разному: A-20,
-A-22 … A-25, A-37, A-39, A-46.
+We freeze the contract before the code. SPEC §5, §7, §8 and §10 left places where modules would agree differently:
+A-20, A-22 … A-25, A-37, A-39, A-46.
 
-## Варианты
+## Options
 
-1. Только типы из SPEC §5, дыры закрывает каждый модуль сам. Три воркера получат три ответа.
-2. Схемы `zod` в `src/contract.ts`, типы выводятся из них, дыры закрыты здесь.
+1. Only the types from SPEC §5, each module closes the gaps itself. Three workers give three answers.
+2. `zod` schemas in `src/contract.ts`, types are inferred from them, the gaps are closed here.
 
-## Решение
+## Decision
 
-Вариант 2. Поля из SPEC не переименованы и не убраны, только добавлены.
+Option 2. The fields from the spec are not renamed or removed, only added.
 
-| Дыра | Решение |
+| Gap | Decision |
 | --- | --- |
-| A-20: чистый `decide.ts` и асинхронный `decide(input)` | `applyRules` — чистая, `makeDecide` — обёртка: карточки, `judge` и часы приходят аргументами |
-| A-22: «меняются только `status` и поля владельца» | Поля итога пишутся один раз, из пустого |
-| A-23: несколько вопросов в одном вызове | `makeDecide` зовёт `judge` на каждый вопрос и складывает ответы в один `Verdict`. `needsOwner` — если нужен хоть одному. Хоть один `hold` — весь вызов `hold` |
-| A-24: `drift` и «проскочило» неразличимы | `drift` — замечено, Claude просят вернуть. Новое событие `slipped` — к концу хода не вернул; уходит до `deferred`, `done` и `stopped` |
-| A-25: нет расхода у паузы, времени и «стоп» | `costUsd` и `turns` в `deferred`, `done`, `stopped` — за отрезок от `POST /run`. Новый `POST /stop`. Новое событие `stopped` с причиной `turns`, `budget` или `request`. Время считает `night`: вышло — `/stop` |
-| A-37: `rules` и `limits` после перезапуска | `runs.rules_json`, `runs.limits_json` |
-| A-39: статусы | Список — `contracts/db.md` |
-| A-46: где счётчики `/try` | Четвёртая таблица `try_log` |
-| Причины остановки и сбоя чекпоинта | `runs.stop_reason`, `decisions.checkpoint_error`: отчёту нужно их показать |
+| A-20: pure `decide.ts` and async `decide(input)` | `applyRules` is pure, `makeDecide` wraps it: cards, `judge` and clock come as arguments |
+| A-22: “only `status` and the owner's fields change” | Outcome fields are written once, from empty |
+| A-23: several questions in one call | `makeDecide` calls `judge` for each question and puts the answers into one `Verdict`. `needsOwner` if at least one needs it. At least one `hold` makes the whole call `hold` |
+| A-24: `drift` and “slipped through” look the same | `drift`: noticed, Claude is asked to revert. New event `slipped`: not reverted by the end of the turn; sent before `deferred`, `done` and `stopped` |
+| A-25: no cost for a pause, time and “stop” | `costUsd` and `turns` in `deferred`, `done`, `stopped` are for the segment since `POST /run`. New `POST /stop`. New event `stopped` with reason `turns`, `budget` or `request`. `night` counts time: when it is up, `/stop` |
+| A-37: `rules` and `limits` after a restart | `runs.rules_json`, `runs.limits_json` |
+| A-39: statuses | The list is in `contracts/db.md` |
+| A-46: where the `/try` counters are | A fourth table, `try_log` |
+| Reasons for a stop and a failed checkpoint | `runs.stop_reason`, `decisions.checkpoint_error`: the report has to show them |
 
-Ещё решено:
+Also decided:
 
-- `resume` на запуск, который ждёт после `deferred`, — `202`, а не `409`.
-- Функции между модулями тоже типы контракта: `Classify`, `DriftTracker`, `Judge`, `Decide`, `Sprites`, `Night`.
-  Тип базы экспортирует `src/deputy/db.ts`: его берут только соседи по машине.
-- Лимиты ночи — `NightLimits` с часами. В runner уходит остаток на отрезок.
-- `src/contract.ts` воркеру закрыт. Не хватает поля — `decision` лиду.
+- `resume` on a run that waits after `deferred` is `202`, not `409`.
+- Functions between modules are contract types too: `Classify`, `DriftTracker`, `Judge`, `Decide`, `Sprites`, `Night`.
+  The database type is exported by `src/deputy/db.ts`: only neighbours on the same machine use it.
+- Night limits are `NightLimits` with hours. The runner gets the remainder for the segment.
+- `src/contract.ts` is closed to the worker. A field is missing: a `decision` to the lead.
 
-## Последствия
+## Consequences
 
-- Инварианты: INV-10, INV-11, INV-20 — в «Действуют».
-- Зависимости: нет новых, `zod` разрешён ADR-0003.
-- Затронутые модули и контракты: все файлы `contracts/`; `runner`, `night`, `db`, `web`, `decide`, `judge`, `drift`.
-- Цена ошибки: события `slipped` и `stopped` и расход в `deferred` держатся на полях SDK, которые покажет H-3. Не отдаёт
-  расход до паузы — `costUsd: 0`, бюджет ночи тогда считаем по `done`, и это пишем в отчёт.
+- Invariants: INV-10, INV-11, INV-20 go to the active ones.
+- Dependencies: no new ones, `zod` is allowed by ADR-0003.
+- Modules and contracts: all files of `contracts/`; `runner`, `night`, `db`, `web`, `decide`, `judge`, `drift`.
+- Cost of a mistake: the `slipped` and `stopped` events and the cost in `deferred` rest on SDK fields that H-3 will
+  show. If it gives no cost before a pause, then `costUsd: 0`, we count the night budget by `done` and say so in the
+  report.

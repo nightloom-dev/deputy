@@ -6,7 +6,7 @@ import { RunRequestSchema, RunnerEventSchema } from "./contract.ts";
 const events = readFileSync(new URL("../fixtures/night.jsonl", import.meta.url), "utf8")
   .trim().split("\n").map((line) => RunnerEventSchema.parse(JSON.parse(line)));
 
-test("fixtures/night.jsonl: номера подряд, есть все события успешной ночи", () => {
+test("fixtures/night.jsonl: sequence numbers are consecutive, all events of a successful night are present", () => {
   assert.deepEqual(events.map((e) => e.seq), events.map((_, i) => i + 1));
   assert.deepEqual(
     [...new Set(events.map((e) => e.type))].sort(),
@@ -14,15 +14,15 @@ test("fixtures/night.jsonl: номера подряд, есть все собы�
   );
 });
 
-test("в придуманной ночи не меньше пяти решений, toolUseId не повторяются", () => {
+test("the made-up night has at least five decisions, toolUseId values do not repeat", () => {
   const ids = events.flatMap((e) => (e.type === "deferred" ? [e.toolUseId] : []));
   assert.ok(ids.length >= 5);
   assert.equal(new Set(ids).size, ids.length);
 });
 
-test("resume без toolUseId не проходит", () => {
+test("resume without toolUseId does not pass", () => {
   const base = {
-    runId: "r1", rules: { apiPaths: [], schemaPaths: [], projectType: "хакатон" },
+    runId: "r1", rules: { apiPaths: [], schemaPaths: [], projectType: "hackathon" },
     limits: { maxTurns: 10, maxBudgetUsd: 1 }, mode: "resume", sessionId: "s1",
     verdict: { kind: "allow", reason: "" },
   };
@@ -30,9 +30,9 @@ test("resume без toolUseId не проходит", () => {
   assert.equal(RunRequestSchema.safeParse({ ...base, toolUseId: "t1" }).success, true);
 });
 
-test("continue: нужен sessionId, без toolUseId и решения", () => {
+test("continue: needs sessionId, without toolUseId and without a decision", () => {
   const base = {
-    runId: "r1", rules: { apiPaths: [], schemaPaths: [], projectType: "хакатон" },
+    runId: "r1", rules: { apiPaths: [], schemaPaths: [], projectType: "hackathon" },
     limits: { maxTurns: 10, maxBudgetUsd: 1 }, mode: "continue",
   };
   assert.equal(RunRequestSchema.safeParse(base).success, false);

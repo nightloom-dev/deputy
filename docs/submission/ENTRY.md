@@ -1,21 +1,21 @@
-# Пост и заявка
+# Post and entry
 
-Для H-17. Черновики на английском (A-47, Q-11). Текст в `[скобках]` подставить. Отправляет человек.
+For H-17. Drafts are in English (A-47, Q-11). Fill in the text in `[brackets]`. A person sends them.
 
-## Описание для заявки
+## Description for the entry
 
 > Deputy is an agent on a Fly.io Sprite that stands in for us while Claude Code works overnight. It blocks changes we have
 > refused before, quoting the refusal, and answers Claude's questions from our past decisions. In the morning we can redo a
 > decision from the point where it was made, in a forked Sprite with its own database.
 
-Короче, если поле маленькое:
+Shorter, if the field is small:
 
 > Deputy stands in for us while Claude Code works overnight: it blocks what we've refused before, answers from our past
 > decisions, and lets us redo a decision in a forked Sprite.
 
-## Пост
+## Post
 
-X, до 280 знаков вместе со ссылкой; видео на 20 секунд прикрепить файлом:
+X, up to 280 characters including the link; attach the 20-second video as a file:
 
 > Claude Code works while we sleep. Our deputy says no for us.
 >
@@ -24,12 +24,13 @@ X, до 280 знаков вместе со ссылкой; видео на 20 с
 >
 > Disagree in the morning? Redo it from that decision.
 >
-> [ссылка на демо]
+> [demo link]
 
 TODO before posting: compare the quote with the English text of card d-b0de61bb802d, and check in the night's log that Claude
 then wrote its own `phone.ts`. Neither is in this repository. If the final video shows no prepared fork, drop the line about it.
 
-LinkedIn, Bluesky или Reddit, если X не подходит (в Bluesky лимит 300 знаков — брать текст выше). К минутному видео:
+LinkedIn, Bluesky or Reddit if X does not fit (Bluesky limits to 300 characters: take the text above). For the
+one-minute video:
 
 > We let Claude Code work overnight. The problem was never the questions it asked, it was the decisions it didn't ask about.
 >
@@ -42,24 +43,24 @@ LinkedIn, Bluesky или Reddit, если X не подходит (в Bluesky л
 >
 > The fork in the video was prepared in advance.
 >
-> Demo: [ссылка] Code: [ссылка]
+> Demo: [link] Code: [link]
 
-Тег обязателен: `@flydotio`. Там, где у Fly.io другое имя, упоминаем его и всё равно пишем `@flydotio` текстом.
+The tag is mandatory: `@flydotio`. Where Fly.io has another handle, mention it and still write `@flydotio` as text.
 
-## Поля формы
+## Form fields
 
-Поля прошлого хакатона (hackathon §7). Новую форму сверить перед отправкой.
+The fields of the previous hackathon (hackathon §7). Check the new form before sending.
 
-| Поле | Что писать |
+| Field | What to write |
 | --- | --- |
-| Имя, email, email аккаунта Fly.io | своё, в репозиторий не записывать |
-| Название агента | Deputy |
-| Что он делает | описание выше |
-| Коннекторы | Claude: модель сопоставляет действие с прошлыми решениями, на нём же работает Claude Code. Ключа модели на Sprites нет |
-| Код | [ссылка на репозиторий] |
-| Демо | [адрес публичной страницы] |
-| Пост | [ссылка] |
-| Комментарий судьям | текст ниже |
+| Name, email, Fly.io account email | your own, do not record in the repository |
+| Agent name | Deputy |
+| What it does | the description above |
+| Connectors | Claude: the model matches an action to past decisions, and Claude Code runs on it too. No model key on either Sprite |
+| Code | [repository link] |
+| Demo | [public page address] |
+| Post | [link] |
+| Comment to the contest judges | the text below |
 
 > Start with the public page: you can run one of five prepared calls there without signing in.
 > The model matches an action to past decisions; plain code picks the verdict, and a failed check never turns into a yes.
@@ -68,11 +69,12 @@ LinkedIn, Bluesky или Reddit, если X не подходит (в Bluesky л
 
 TODO: once a night is published, add "and read the log of a real night" to the first sentence.
 
-## Перед отправкой
+## Before sending
 
-1. Верно ли каждое утверждение на день подачи. `/try` не успели — убрать фразу про five prepared calls. Ночь не
-   опубликована — нет фразы про её лог. Переделка на стенде не прошла (H-11) — убрать её из описания, поста и видео.
-2. Правила перечитаны: дедлайн, ограничения по странам (hackathon §2). Заявок может быть несколько, на каждый проект своя.
-3. Репозиторий, демо, видео и пост открываются в режиме инкогнито.
-4. В `git log` нет кода раньше 26 декабря.
-5. Порядок: видео → пост → заявка со ссылкой на пост.
+1. Is every statement true on the day of submission. If `/try` did not make it, remove the phrase about five prepared
+   calls. If no night is published, drop the phrase about its log. If the redo failed on the stand (H-11), remove it
+   from the description, post and video.
+2. Rules reread: deadline, country restrictions (hackathon §2). There may be several entries, one per project.
+3. The repository, demo, video and post open in incognito.
+4. `git log` has no code before 26 December.
+5. Order: video → post → entry with a link to the post.

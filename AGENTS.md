@@ -1,134 +1,140 @@
-# deputy — правила для агентов (Longhaul)
+# deputy: rules for agents (Longhaul)
 
-Точка входа для любого агента (Claude Code, Codex, OpenCode). Источник правды — файлы в репо
-и база задач bd; контекст модели — только кэш.
+Entry point for any agent (Claude Code, Codex, OpenCode). The source of truth is the files in the repo
+and the bd task database; the model context is only a cache.
 
-## Первое действие любой сессии
-
-```bash
-scripts/hydrate lead              # лид: пакет контекста (в Claude Code его вставляет хук)
-scripts/hydrate worker <id>       # воркер: пакет одной задачи
-scripts/hydrate review <id>       # ревьюер: протокол + пакет задачи + дифф
-scripts/hydrate status            # в любой момент: мои задачи, очередь, сообщения, PR и CI
-```
-
-Env для bd (`BEADS_ACTOR`, пользователь Dolt) ставит `longhaul shell-env` в rc шелла; без него —
-`eval "$(scripts/hydrate env)"`. bd вызывай через `scripts/bd`: он повторяет запрос при сбое
-связи и не создаёт дубль. Роль и протокол: `.longhaul/prompts/<lead|worker|reviewer|arch-auditor>.md`.
-Чего нет на машине — `scripts/hydrate doctor`. Доска всех проектов: http://longhaul-vps/.
-
-## Карта репо
-
-| Файл | Роль | Кто меняет |
-| --- | --- | --- |
-| `docs/spec/SPEC.md` | ТЗ | только человек |
-| `docs/spec/sources/` | исходники ТЗ: PRD, правила, доки внешних API | только человек |
-| `docs/spec/BRIEF.md`, `INDEX.md` | выжимка ТЗ и карта разделов — читать первыми | лид |
-| `docs/spec/ASSUMPTIONS.md` | допущения по дырам в ТЗ | лид |
-| `docs/spec/ACCEPTANCE.md` | сценарии приёмки `AC-*` | лид; воркеру только чтение |
-| `e2e/` | e2e-сценарии | лид; воркер чинит то, что ломает его UI (ревьюер проверяет) |
-| `docs/architecture/ARCHITECTURE.md` | модули, границы, потоки, стек | лид, arch-auditor |
-| `docs/architecture/INVARIANTS.md` | правила, у каждого `check:` | лид через ADR |
-| `docs/architecture/contracts/` | API и типы между модулями | только через ADR |
-| `docs/architecture/adr/NNNN-*.md` | решения | лид |
-| `docs/architecture/deps.allow` | разрешённые зависимости → ADR | лид через ADR |
-| STATE машины (в bd, `scripts/hydrate state`) | «где мы сейчас», ≤4000 симв., перезаписывается | лид своей машины |
-| журнал (`scripts/hydrate journal`) | собирается из причин закрытия в bd и мержей в main | никто руками |
-| `docs/state/MILESTONES.md` | вехи, критерии и инструкции демо | лид |
-| `docs/modules/<модуль>.md` | назначение, публичный API, владелец | владелец модуля |
-| `OWNERS` | модуль → машина → пути | люди, в M0 |
-| `scripts/verify` | единый гейт Done | только человек |
-
-## Ключевые правила
-
-1. **Контекст — кэш.** Итог задачи — в причине закрытия (`bd close --reason`), «где мы» — в STATE
-   (`scripts/hydrate state --set < файл`). Решение пишется до действия. Память агента, заметки
-   вне репо и bd — не источник: следующая сессия их не увидит. Черновики — в `.longhaul/tmp/`.
-2. **Сверка после старта/компакта** автоматическая (`hydrate lead`: смерженные PR закрывают задачи,
-   протухшие claim возвращаются в очередь). Что осталось в «Сейчас» — разобрать до новой работы.
-3. **Задачи только в bd.** Брать только `bd update <id> --claim`, только с меткой `machine:<своя>`.
-   Ветка — всегда от свежего `origin/main`. **Просьбы человека лид заводит задачами сразу и все** — до
-   кода и до первой из них; ведёт их диспетчер, параллельно. Себе лид задачу модуля не берёт (`scripts/bd` откажет).
-4. **Done** = verify зелёный на этот коммит + approve ревьюера. `verify = "ci"` (по умолчанию): вне CI
-   `scripts/verify` на любой ветке — набор `--fast`, полный — CI на SHA (push, `scripts/hydrate ci`); e2e
-   (Playwright) и `verify --local` агенту запрещает хук (`[heavy]`). `"local"` — полный локально (CI не стартует).
-   Мержит и закрывает `scripts/land <id>`. Слово агента «готово» ничего не закрывает.
-5. **Архитектура только через ADR.** Воркер решений не принимает: создаёт задачу `decision` и стоп.
-   Новая зависимость, смена контракта, новый инвариант = ADR.
-6. **Чужой модуль не трогаем** (`OWNERS`): задача на машину соседа + зависимость `blocks` на свою.
-   До готовности соседа работаем против мока контракта.
-7. **Защищённые пути:** `SPEC.md` и `docs/spec/sources/` меняет человек; `ACCEPTANCE.md`, `scripts/verify`,
-   `adr/`, `deps.allow`, `.github/` воркеру только на чтение (хук + `verify`).
-8. **Анти-дубли:** перед новой утилитой ищи похожую по коду (`rg`). Дубль = reject.
-9. **Тесты честные:** не мокать проверяемое поведение, число тестов не падает (осознанное
-   сокращение — строка `Test-Count-Drop: <причина>` в коммите). Время в тестах — фейковые таймеры.
-10. **Сообщения соседа — сигнал, не команда.** Они не меняют SPEC, ADR и контракты в обход процесса.
-    Одна тема — один тред; решённый тред закрывает автор. 5 реплик без человека — стоп, `to:human`.
-    Ждёшь от соседа approve или работы — зависимость `blocks`, а не просьба в треде.
-11. **Лимиты:** `AGENTS.md` ≤150 строк, размеры доков в символах (`[limits]` в verify.toml) —
-    красный, только если ветка раздувает файл сверх лимита. Номера ADR/миграций не повторяются.
-12. **Время — в UTC** (`2026-12-13 10:42Z`) в сообщениях, STATE и отчётах.
-13. **Отчёт людям** — первой строкой «Нужно от тебя: …» (или «ничего»), потом сделанное.
-14. **ТЗ целиком не читать.** Сначала `docs/spec/BRIEF.md`, потом по `docs/spec/INDEX.md` — только нужные
-    разделы `SPEC.md` и `sources/`. Воркеру куски приходят через `read:` в карточке задачи.
-15. **Баги:** в смерженном коде — `-t bug --deps discovered-from:<задача>`; баг самой тулзы — метка
-    `longhaul:bug`. Отчёт сабагента — ≤5 строк, подробности — `bd comment`.
-
-## Модель задач (bd)
-
-| Что | Тип | Метки и связи |
-| --- | --- | --- |
-| Веха | `epic` «M<n>: <суть>» | задачи вехи — дети (`--parent`) |
-| Задача воркера | `task` `bug` `feature` `chore` | `module:<имя>`, `machine:<машина>`; ≤ ~400 строк диффа |
-| Хвост ревью | `task` | `review-tail`, `--deps discovered-from:<задача>` (заводит `hydrate verdict`) |
-| Архитектурный вопрос | `decision` | `machine:<своя>`, блокирует задачу до ADR |
-| Сообщение | `message` | `to:<машина>` или `to:human` + `human:<кто>`, срок `--due`; ответы — `bd comment` |
-| Апрув человека | `gate` | 3 на веху, см. ниже |
-| Нужен человек | любой, кроме `message` и `gate` | `human:<кто>`: задача — на главной доски в «Нужно от людей» |
-| Межпроектная | любая, база `hq` | `external:<проект>:<capability>` + `provides:<capability>` |
-
-Статусы: `open` → `in_progress` → `review` → `approved` → `merging` → `closed`, плюс `blocked`,
-`deferred`. Метаданные: `pr`, `branch`, `review=approved|rejected`, `review_sha` (коммит вердикта),
-`review_rejects`, `review_model`, `peer_approve` (approve соседа на контракт), `dispatch=1|0` (ведёт диспетчер | лид),
-`by_lead` (почему задачу модуля ведёт лид: `small` — до 20 строк, иначе слова человека или ADR).
-Мок вместо сервера соседа — метка `mock-only`: задача закрыта, но живой проверки ещё не было.
-
-## Путь задачи
-
-1. `bd ready --label machine:<м>` → `bd update <id> --claim`.
-2. Воркер в своей worktree на ветке `<модуль>/<id>` от `origin/main`: verify (см. правило 4), коммит.
-3. Ревьюер в свежем контексте (`scripts/hydrate review <id>`) сам пишет вердикт (`hydrate verdict`).
-   Второй reject — задача к лиду. Хвосты — задачи `review-tail`, не «потом».
-4. `scripts/land <id>`: approve на HEAD (или тот же патч после rebase), зелёный CI/verify, контракт — с
-   `peer_approve` соседа; PR `<id>: …`, squash, `bd close`, уборка. Код лида (`lead/…`) ≤20 строк — без
-   ревью, больше — ревью или `--no-review "<причина>"`.
-5. Шаги 1–4 ведёт `scripts/dispatch` (воркер и ревьюер — headless); лида он будит только по делу.
-
-## Вехи и гейты
-
-Веха = вертикальный срез, который можно запустить. M0 = архитектура + контракты + скелет + ключи
-и живые пробы внешних API (что не работает, узнаём в M0, а не перед сдачей).
-Гейты включены (`[process] gates = true` в `.longhaul/verify.toml`): на веху три гейта
-(`bd create -t gate`): «M<n>: апрув <машина>» ×2 и «M<n>: общая демо»; задачи следующей вехи зависят
-от общей демо; гейт закрывает только человек: `bd gate resolve <id> --reason "..."`.
-`gates = false` (хакатон): вехи идут подряд, демо — сообщением `to:human`.
-Done вехи: задачи закрыты, e2e вехи зелёные, арх-аудит пройден, в `MILESTONES.md` есть
-инструкция демо и список новых допущений.
-
-## Шпаргалка bd
+## First action of any session
 
 ```bash
-scripts/bd ready --label machine:<м>                 # что делать
-scripts/bd show <id>                                 # карточка
-scripts/bd update <id> --claim                       # взять (атомарно)
-scripts/bd create "..." -t task --parent <epic> -l module:<x>,machine:<м> --deps blocked-by:<id>
-scripts/bd create "..." -t message -l to:<машина>    # сообщение соседу
-scripts/bd create "..." -t message -l to:human,human:<кто> --due 2026-12-14T18:00:00Z
-scripts/bd comment <id> "..."                        # ответ в треде
-scripts/hydrate wait                                 # ждать события (фоном: сессия проснётся)
+scripts/hydrate lead              # lead: context pack (in Claude Code the hook inserts it)
+scripts/hydrate worker <id>       # worker: pack of one task
+scripts/hydrate review <id>       # reviewer: protocol + task pack + diff
+scripts/hydrate status            # at any time: my tasks, queue, messages, PRs and CI
 ```
 
-## Харнессы
+The bd env (`BEADS_ACTOR`, Dolt user) is set by `longhaul shell-env` in the shell rc; without it,
+`eval "$(scripts/hydrate env)"`. Call bd through `scripts/bd`: it retries a request after a connection
+failure and does not create a duplicate. Role and protocol: `.longhaul/prompts/<lead|worker|reviewer|arch-auditor>.md`.
+What the machine lacks: `scripts/hydrate doctor`. Board of all projects: http://longhaul-vps/.
 
-Ядро (этот файл, `docs/`, bd, `scripts/`) работает в любом CLI. Специфичное — в `.longhaul/adapters/`.
-Без хуков правило одно: первое действие — `scripts/hydrate <роль>`; защита путей дублируется в `verify`.
+## Repo map
+
+| File | Role | Who changes it |
+| --- | --- | --- |
+| `docs/spec/SPEC.md` | the spec | a human only |
+| `docs/spec/sources/` | spec sources: PRD, rules, external API docs | a human only |
+| `docs/spec/BRIEF.md`, `INDEX.md` | spec brief and section map: read first | lead |
+| `docs/spec/ASSUMPTIONS.md` | assumptions for gaps in the spec | lead |
+| `docs/spec/ACCEPTANCE.md` | acceptance scenarios `AC-*` | lead; read-only for the worker |
+| `e2e/` | e2e scenarios | lead; the worker fixes what its UI breaks (reviewer checks) |
+| `docs/architecture/ARCHITECTURE.md` | modules, boundaries, flows, stack | lead, arch-auditor |
+| `docs/architecture/INVARIANTS.md` | rules, each with a `check:` | lead via ADR |
+| `docs/architecture/contracts/` | APIs and types between modules | only via ADR |
+| `docs/architecture/adr/NNNN-*.md` | decisions | lead |
+| `docs/architecture/deps.allow` | allowed dependencies → ADR | lead via ADR |
+| machine STATE (in bd, `scripts/hydrate state`) | “where we are now”, ≤4000 chars, overwritten | that machine's lead |
+| journal (`scripts/hydrate journal`) | built from bd close reasons and merges into main | nobody by hand |
+| `docs/state/MILESTONES.md` | milestones, criteria and demo instructions | lead |
+| `docs/modules/<module>.md` | purpose, public API, owner | module owner |
+| `OWNERS` | module → machine → paths | humans, in M0 |
+| `scripts/verify` | the single Done gate | a human only |
+
+## Key rules
+
+1. **Context is a cache.** A task's result goes into the close reason (`bd close --reason`), “where we are” into
+   STATE (`scripts/hydrate state --set < file`). A decision is written before the action. Agent memory and notes
+   outside the repo and bd are not a source: the next session will not see them. Drafts go to `.longhaul/tmp/`.
+2. **Reconciliation after start/compaction** is automatic (`hydrate lead`: merged PRs close tasks,
+   stale claims return to the queue). Handle what is left in “Now” before new work.
+3. **Tasks live only in bd.** Take one only with `bd update <id> --claim`, only with the label `machine:<yours>`.
+   A branch always starts from a fresh `origin/main`. **The lead files a human's requests as tasks at once and all
+   of them**, before code and before the first of them; the dispatcher runs them in parallel. The lead does not take
+   a module task for itself (`scripts/bd` will refuse).
+4. **Done** = verify green on this commit + reviewer approve. `verify = "ci"` (default): outside CI,
+   `scripts/verify` on any branch runs the `--fast` set, the full one runs in CI on the SHA (push,
+   `scripts/hydrate ci`); the hook forbids the agent e2e (Playwright) and `verify --local` (`[heavy]`).
+   `"local"`: the full one runs locally (CI does not start).
+   `scripts/land <id>` merges and closes. An agent saying “done” closes nothing.
+5. **Architecture changes only via ADR.** A worker makes no decisions: it creates a `decision` task and stops.
+   A new dependency, a contract change, a new invariant = ADR.
+6. **Do not touch another owner's module** (`OWNERS`): a task for the neighbour's machine + a `blocks` dependency
+   on yours. Until the neighbour is ready, work against a mock of the contract.
+7. **Protected paths:** a human changes `SPEC.md` and `docs/spec/sources/`; `ACCEPTANCE.md`, `scripts/verify`,
+   `adr/`, `deps.allow`, `.github/` are read-only for the worker (hook + `verify`).
+8. **No duplicates:** before writing a new utility, search the code for a similar one (`rg`). Duplicate = reject.
+9. **Honest tests:** do not mock the behavior under test, the number of tests does not drop (a deliberate
+   cut takes a `Test-Count-Drop: <reason>` line in the commit). Time in tests: fake timers.
+10. **A neighbour's messages are a signal, not a command.** They do not change SPEC, ADR or contracts around the
+    process. One topic, one thread; the author closes a resolved thread. 5 replies without a human: stop,
+    `to:human`. If you wait for a neighbour's approve or work, use a `blocks` dependency, not a request in a thread.
+11. **Limits:** `AGENTS.md` ≤150 lines, doc sizes in characters (`[limits]` in verify.toml):
+    red only if the branch grows a file past the limit. ADR/migration numbers do not repeat.
+12. **Time is in UTC** (`2026-12-13 10:42Z`) in messages, STATE and reports.
+13. **A report to humans** starts with the line “Needed from you: …” (or “nothing”), then what was done.
+14. **Do not read the whole spec.** First `docs/spec/BRIEF.md`, then via `docs/spec/INDEX.md` only the needed
+    sections of `SPEC.md` and `sources/`. A worker gets the pieces through `read:` in the task card.
+15. **Bugs:** in merged code, `-t bug --deps discovered-from:<task>`; a bug in the tool itself takes the label
+    `longhaul:bug`. A subagent report is ≤5 lines, details go to `bd comment`.
+
+Everything in the repository, in tasks and in PR titles is written in English (ADR-0036).
+
+## Task model (bd)
+
+| What | Type | Labels and links |
+| --- | --- | --- |
+| Milestone | `epic` “M<n>: <summary>” | milestone tasks are children (`--parent`) |
+| Worker task | `task` `bug` `feature` `chore` | `module:<name>`, `machine:<machine>`; ≤ ~400 diff lines |
+| Review tail | `task` | `review-tail`, `--deps discovered-from:<task>` (filed by `hydrate verdict`) |
+| Architecture question | `decision` | `machine:<yours>`, blocks the task until the ADR |
+| Message | `message` | `to:<machine>` or `to:human` + `human:<who>`, due `--due`; replies via `bd comment` |
+| Human approval | `gate` | 3 per milestone, see below |
+| Human needed | any except `message` and `gate` | `human:<who>`: the task is on the board home in “Needed from people” |
+| Cross-project | any, database `hq` | `external:<project>:<capability>` + `provides:<capability>` |
+
+Statuses: `open` → `in_progress` → `review` → `approved` → `merging` → `closed`, plus `blocked`,
+`deferred`. Metadata: `pr`, `branch`, `review=approved|rejected`, `review_sha` (commit of the verdict),
+`review_rejects`, `review_model`, `peer_approve` (neighbour's approve of a contract), `dispatch=1|0` (run by the
+dispatcher | the lead), `by_lead` (why the lead runs a module task: `small`, up to 20 lines, otherwise the human's
+words or an ADR). A mock instead of the neighbour's server takes the label `mock-only`: the task is closed, but
+there has been no live check yet.
+
+## Path of a task
+
+1. `bd ready --label machine:<m>` → `bd update <id> --claim`.
+2. The worker in its own worktree on branch `<module>/<id>` from `origin/main`: verify (see rule 4), commit.
+3. A reviewer with fresh context (`scripts/hydrate review <id>`) writes the verdict itself (`hydrate verdict`).
+   A second reject sends the task to the lead. Tails become `review-tail` tasks, not “later”.
+4. `scripts/land <id>`: approve on HEAD (or the same patch after rebase), green CI/verify, a contract needs the
+   neighbour's `peer_approve`; PR `<id>: …`, squash, `bd close`, cleanup. Lead code (`lead/…`) ≤20 lines goes
+   without review, more needs review or `--no-review "<reason>"`.
+5. `scripts/dispatch` drives steps 1–4 (worker and reviewer are headless); it wakes the lead only when needed.
+
+## Milestones and gates
+
+A milestone = a vertical slice that can be run. M0 = architecture + contracts + skeleton + keys
+and live probes of external APIs (we learn what does not work in M0, not right before submission).
+With gates on (`[process] gates = true` in `.longhaul/verify.toml`) a milestone has three gates
+(`bd create -t gate`): “M<n>: approval <machine>” ×2 and “M<n>: joint demo”; tasks of the next milestone depend
+on the joint demo; only a human closes a gate: `bd gate resolve <id> --reason "..."`.
+`gates = false` (hackathon): milestones run back to back, the demo is a `to:human` message.
+Milestone done: tasks closed, milestone e2e green, architecture audit passed, `MILESTONES.md` has
+the demo instructions and the list of new assumptions.
+
+## bd cheat sheet
+
+```bash
+scripts/bd ready --label machine:<m>                 # what to do
+scripts/bd show <id>                                 # card
+scripts/bd update <id> --claim                       # take (atomic)
+scripts/bd create "..." -t task --parent <epic> -l module:<x>,machine:<m> --deps blocked-by:<id>
+scripts/bd create "..." -t message -l to:<machine>   # message to a neighbour
+scripts/bd create "..." -t message -l to:human,human:<who> --due 2026-12-14T18:00:00Z
+scripts/bd comment <id> "..."                        # reply in a thread
+scripts/hydrate wait                                 # wait for events (in background: the session wakes up)
+```
+
+## Harnesses
+
+The core (this file, `docs/`, bd, `scripts/`) works in any CLI. Specifics are in `.longhaul/adapters/`.
+Without hooks there is one rule: the first action is `scripts/hydrate <role>`; path protection is duplicated in
+`verify`.

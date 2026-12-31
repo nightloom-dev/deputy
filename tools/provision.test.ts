@@ -12,14 +12,14 @@ const secrets = { FLY_API_TOKEN: "fo1_secret-token", ANTHROPIC_API_KEY: "sk-ant-
 const dirs: string[] = [];
 after(() => Promise.all(dirs.map((dir) => rm(dir, { recursive: true }))));
 
-// Подставной fly: помнит состояние организации и пишет каждый вызов, который что-то меняет.
+// A fake fly: remembers the organization state and writes every call that changes something.
 const fakeFly = `#!/usr/bin/env node
 const fs = require("node:fs");
 const file = process.env.FAKE_STATE;
 const state = JSON.parse(fs.readFileSync(file, "utf8"));
 const args = process.argv.slice(2);
 const line = args.join(" ");
-if (process.env.FAIL_ON && line.startsWith(process.env.FAIL_ON)) { console.error("отказ: " + line); process.exit(1); }
+if (process.env.FAIL_ON && line.startsWith(process.env.FAIL_ON)) { console.error("refused: " + line); process.exit(1); }
 const after = (flag) => args[args.indexOf(flag) + 1];
 const change = () => state.changes.push(line);
 const [, group, verb] = args;
@@ -46,7 +46,7 @@ else if (group === "services") {
   change();
   if (args.includes("--url-auth")) state.sprites[args[5]].services.http.exposure = "public";
   if (args.includes("--private-service")) state.sprites[args[5]].services[after("--private-service")].exposure = "authenticated";
-} else { console.error("подставной fly не знает: " + line); process.exit(2); }
+} else { console.error("the fake fly does not know: " + line); process.exit(2); }
 fs.writeFileSync(file, JSON.stringify(state));
 `;
 
@@ -78,13 +78,13 @@ async function stand(provision = script) {
     await writeFile(file, JSON.stringify({ ...state, changes: [] }));
     return { ...result, state };
   };
-  // Кто-то открыл адрес сервиса мимо скрипта.
+  // Someone opened the service address bypassing the script.
   const expose = async (sprite: string, service: string) => {
     const state = JSON.parse(await readFile(file, "utf8")) as State;
     state.sprites[sprite]!.services[service]!.exposure = "public";
     await writeFile(file, JSON.stringify(state));
   };
-  // Что лежало в последнем архиве, отправленном на Sprite.
+  // What was in the last archive sent to the Sprite.
   const pushed = async (sprite: string) =>
     (await promisify(execFile)("tar", ["-tzf", `${file}.${sprite}.tgz`])).stdout.split("\n");
   return Object.assign(run, { expose, pushed });
@@ -92,7 +92,7 @@ async function stand(provision = script) {
 
 const count = (changes: string[], start: string) => changes.filter((line) => line.startsWith(start)).length;
 
-test("первый запуск создаёт весь стенд, второй ничего не меняет", async () => {
+test("the first run creates the whole stand, the second changes nothing", async () => {
   const run = await stand();
   const first = await run();
   assert.equal(first.code, 0, first.output);
@@ -117,13 +117,13 @@ test("первый запуск создаёт весь стенд, второй
     assert.match(line ?? "", /ANTHROPIC_BASE_URL=http:\/\/sprite\.internal\/v1\/gateway\/anthropic\/conn_123 /);
   }
   assert.match(runner ?? "", /\/opt\/deputy\/src\/runner\/server\.ts$/);
-  // Киевское время на страницах — только у deputy.
+  // Kyiv time on pages only on deputy.
   assert.match(web ?? "", / TZ=Europe\/Kyiv /);
   assert.doesNotMatch(runner ?? "", /TZ=/);
 
   const second = await run();
   assert.equal(second.code, 0, second.output);
-  // Остаётся только проверка окружения внутри каждого Sprite: она сама смотрит, что уже стоит.
+  // Only the environment check inside each Sprite remains: it looks at what is already installed.
   assert.deepEqual(
     second.state.changes.filter((line) => !line.includes("useradd")),
     [],
@@ -131,7 +131,7 @@ test("первый запуск создаёт весь стенд, второй
   assert.match(second.output, /Sprite work: exists[\s\S]*grant deputy-work-runner: exists[\s\S]*service admin on deputy: already registered/);
 });
 
-test("заданный CLAUDE_PROVIDER попадает в адрес шлюза обоих сервисов", async () => {
+test("the given CLAUDE_PROVIDER gets into the gateway address of both services", async () => {
   const run = await stand();
   const { changes } = (await run({ CLAUDE_PROVIDER: "other" })).state;
   for (const service of ["work runner", "deputy http"]) {
@@ -140,7 +140,7 @@ test("заданный CLAUDE_PROVIDER попадает в адрес шлюза
   }
 });
 
-test("DEPUTY_VIDEO_URL получает только http на deputy, без неё ссылка убирается", async () => {
+test("DEPUTY_VIDEO_URL goes only to http on deputy, without it the link is removed", async () => {
   const run = await stand();
   const url = "https://video.example/watch?v=1&t=2";
   const set = (await run({ DEPUTY_VIDEO_URL: url })).state.changes.filter((line) => line.includes("services register"));
@@ -155,7 +155,7 @@ test("DEPUTY_VIDEO_URL получает только http на deputy, без н
   assert.doesNotMatch(unset[0]!, /DEPUTY_VIDEO_URL/);
 });
 
-test("DEPUTY_VIDEO_URL не https:// или с пробелом отвергается до первого вызова fly", async () => {
+test("a DEPUTY_VIDEO_URL without https:// or with a space is rejected before the first fly call", async () => {
   const run = await stand();
   for (const url of ["http://video.example/1", "video.example", "https://", "https://video.example/a b"]) {
     const result = await run({ DEPUTY_VIDEO_URL: url });
@@ -165,7 +165,7 @@ test("DEPUTY_VIDEO_URL не https:// или с пробелом отвергае
   }
 });
 
-test("окружение ставится на оба Sprite, sudo у пользователя — только на work", async () => {
+test("the environment is set on both Sprites, user sudo only on work", async () => {
   const run = await stand();
   const { changes } = (await run()).state;
   const runtime = changes.filter((line) => line.startsWith("sprites exec") && line.includes("useradd"));
@@ -175,10 +175,10 @@ test("окружение ставится на оба Sprite, sudo у польз
 });
 
 for (const [updated, passes] of [["2.1.350", true], ["2.1.300", false]] as const) {
-  test(`claude update кладёт ${updated} в ~/.local/bin, которого не было в PATH`, async () => {
+  test(`claude update puts ${updated} into ~/.local/bin, which was not in PATH`, async () => {
     const { changes } = (await (await stand())()).state;
     const sent = changes.find((line) => line.startsWith("sprites exec") && line.includes("claude update")) ?? "";
-    // Проверка версии ровно в том виде, в каком ушла на Sprite; остальное требует sudo и /usr/bin/node.
+    // The version check exactly as it went to the Sprite; the rest needs sudo and /usr/bin/node.
     const check = /claude_version\(\) \{[\s\S]*echo "Claude Code \$\(claude_version\)"/.exec(sent)?.[0];
     assert.ok(check, sent);
 
@@ -202,7 +202,7 @@ chmod +x "$HOME/.local/bin/claude"
   });
 }
 
-// Подставные команды Postgres: что установлено, кто есть в базе и что меняли — файлы в одной папке.
+// Fake Postgres commands: what is installed, who is in the database and what was changed are files in one folder.
 const fakePostgres = {
   sudo: 'if [ "$1" = -u ]; then export AS="$2"; shift 2; fi\nexec "$@"',
   "apt-get": 'echo "apt-get $*" >>"$PG/changes"\nif [ "$1" = install ]; then cp "$PG/pg_ctlcluster" "$PG/bin/"; fi',
@@ -219,7 +219,7 @@ const fakePostgres = {
 esac`,
 };
 
-// Шаг Postgres ровно в том виде, в каком он ушёл на work, на подставных командах.
+// The Postgres step exactly as it went to work, on fake commands.
 async function postgres() {
   const { changes } = (await (await stand())()).state;
   const sent = changes.find((line) => line.startsWith("sprites exec") && line.includes("-s work") && line.includes("useradd")) ?? "";
@@ -234,7 +234,7 @@ async function postgres() {
   }
   await writeFile(join(dir, "pg_ctlcluster"), "#!/bin/sh\n", { mode: 0o755 });
   for (const file of ["roles", "bases", "changes", "sleeps"]) await writeFile(join(dir, file), "");
-  // Настоящие pg_ctlcluster и psql этой машины в PATH попасть не должны.
+  // The real pg_ctlcluster and psql of this machine must not get into PATH.
   for (const tool of ["bash", "cat", "cp", "grep", "seq"]) await symlink(`/usr/bin/${tool}`, join(dir, "bin", tool));
 
   const run = (sudoer = "sudo") =>
@@ -247,7 +247,7 @@ async function postgres() {
   return { run, lines, touch, installed, sleeps: async () => (await readFile(join(dir, "sleeps"), "utf8")).length };
 }
 
-test("Postgres, роль deputyd и база demo заводятся один раз", async () => {
+test("Postgres, the deputyd role and the demo database are created once", async () => {
   const pg = await postgres();
   assert.match((await pg.run()).stdout, /^Postgres 18\.1$/m);
   const made = [
@@ -261,20 +261,20 @@ test("Postgres, роль deputyd и база demo заводятся один р
   assert.deepEqual(await pg.lines("changes"), made);
 });
 
-test("поставленный руками Postgres не переустанавливается", async () => {
+test("a manually installed Postgres is not reinstalled", async () => {
   const pg = await postgres();
   await pg.installed();
   await pg.run();
   assert.equal(count(await pg.lines("changes"), "apt-get"), 0);
 });
 
-test("на deputy Postgres не ставится", async () => {
+test("Postgres is not installed on deputy", async () => {
   const pg = await postgres();
   await pg.run("no");
   assert.deepEqual(await pg.lines("changes"), []);
 });
 
-test("Postgres не отвечает 30 секунд: понятная ошибка, в базу не пишем", async () => {
+test("Postgres does not respond for 30 seconds: a clear error, nothing is written to the database", async () => {
   const pg = await postgres();
   await pg.installed();
   await pg.touch("down");
@@ -283,17 +283,17 @@ test("Postgres не отвечает 30 секунд: понятная ошиб�
   assert.deepEqual(await pg.lines("changes"), []);
 });
 
-test("deputyd не подключился к demo: шаг падает", async () => {
+test("deputyd did not connect to demo: the step fails", async () => {
   const pg = await postgres();
   await pg.touch("denied");
   await assert.rejects(pg.run(), (error: { stdout: string }) => !error.stdout.includes("Postgres 18.1"));
 });
 
-test("на work заводится git-репо проекта от deputyd, runner получает его путь", async () => {
+test("on work a git repo of the project is created by deputyd, runner gets its path", async () => {
   const run = await stand();
   const { changes } = (await run()).state;
   const init = 'if [ "$2" = sudo ]; then sudo -H -u "$1" git init -q "/home/$1/project"; fi';
-  // Репо есть до того, как поднимется runner.
+  // The repo exists before runner starts.
   const runtime = changes.findIndex((line) => line.includes("-s work") && line.includes(init));
   const registered = changes.findIndex((line) => line.includes("register -o test-org work runner"));
   assert.ok(runtime >= 0 && runtime < registered);
@@ -302,7 +302,7 @@ test("на work заводится git-репо проекта от deputyd, run
   assert.doesNotMatch(web ?? "", /DEPUTY_PROJECT_DIR/);
 });
 
-test("deputy получает шаблон адреса приложения из url work", async () => {
+test("deputy gets the app address template from the url of work", async () => {
   const { changes } = (await (await stand())()).state;
   const web = changes.find((line) => line.includes("register -o test-org deputy http"));
   assert.match(web ?? "", / DEPUTY_APP_URL=https:\/\/\{sprite\}-abc12\.sprites\.app \/usr\/bin\/node /);
@@ -311,7 +311,7 @@ test("deputy получает шаблон адреса приложения и�
 });
 
 for (const url of ["", "https://other-abc12.sprites.app"]) {
-  test(`адрес work «${url}»: предупреждение, переменной нет, стенд собирается`, async () => {
+  test(`work address “${url}”: a warning, no variable, the stand is built`, async () => {
     const result = await (await stand())({ FAKE_URL: url });
     assert.equal(result.code, 0, result.output);
     assert.match(result.output, /not setting DEPUTY_APP_URL/);
@@ -321,7 +321,7 @@ for (const url of ["", "https://other-abc12.sprites.app"]) {
   });
 }
 
-test("открытый адрес runner и admin закрывается повторным запуском", async () => {
+test("an open address of runner and admin is closed by a repeated run", async () => {
   const run = await stand();
   await run();
   await run.expose("work", "runner");
@@ -337,7 +337,7 @@ test("открытый адрес runner и admin закрывается пов�
   );
 });
 
-test("сбой шага останавливает скрипт, повторный запуск доделывает", async () => {
+test("a failed step stops the script, a repeated run finishes it", async () => {
   const run = await stand();
   const failed = await run({ FAIL_ON: "sprites grants create" });
   assert.notEqual(failed.code, 0);
@@ -350,7 +350,7 @@ test("сбой шага останавливает скрипт, повторн�
   assert.equal(count(resumed.state.changes, "sprites grants create"), 5);
 });
 
-test("код, не доехавший до перезапуска сервиса, копируется снова", async () => {
+test("code that did not reach the service restart is copied again", async () => {
   const run = await stand();
   const failed = await run({ FAIL_ON: "sprites services restart" });
   assert.notEqual(failed.code, 0);
@@ -360,8 +360,8 @@ test("код, не доехавший до перезапуска сервиса
 });
 
 for (const name of ["results.json", "translations.json"]) {
-  test(`${name} из корня едет вместе с кодом и меняет контрольную сумму`, async () => {
-    // Свой корень репо: настоящий трогать нельзя.
+  test(`${name} from the root ships with the code and changes the checksum`, async () => {
+    // Its own repo root: the real one must not be touched.
     const root = await mkdtemp(join(tmpdir(), "provision-root-"));
     dirs.push(root);
     await mkdir(join(root, "tools"));
@@ -379,7 +379,7 @@ for (const name of ["results.json", "translations.json"]) {
     assert.equal(added.code, 0, added.output);
     assert.equal(count(added.state.changes, "sprites file push -o test-org -s deputy"), 1);
     assert.ok((await run.pushed("deputy")).includes(name));
-    // Старый файл на Sprite убирается до распаковки.
+    // The old file on the Sprite is removed before unpacking.
     const unpack = added.state.changes.find((line) => line.includes("-s deputy") && line.includes("tar --no-same-owner")) ?? "";
     assert.match(unpack, new RegExp(`rm -rf [^\\n]*"\\$1/${name}"[\\s\\S]*tar --no-same-owner`));
 
@@ -389,7 +389,7 @@ for (const name of ["results.json", "translations.json"]) {
     await writeFile(join(root, name), '{"runs":[1]}');
     assert.equal(count((await run()).state.changes, "sprites file push -o test-org -s deputy"), 1);
 
-    // Файла в корне больше нет: копия на Sprite удаляется и новая не едет.
+    // The file is no longer in the root: the copy on the Sprite is removed and a new one is not sent.
     await rm(join(root, name));
     const removed = await run();
     assert.equal(removed.code, 0, removed.output);
@@ -399,7 +399,7 @@ for (const name of ["results.json", "translations.json"]) {
   });
 }
 
-test("ключи из окружения не попадают ни в вывод, ни в вызовы fly", async () => {
+test("keys from the environment get neither into the output nor into fly calls", async () => {
   const run = await stand();
   const { output, state } = await run();
   for (const secret of Object.values(secrets)) {
@@ -408,7 +408,7 @@ test("ключи из окружения не попадают ни в выво�
   }
 });
 
-test("ключ вместо connection_id отвергается до первого вызова и не печатается", async () => {
+test("a key instead of connection_id is rejected before the first call and is not printed", async () => {
   const run = await stand();
   const result = await run({ CLAUDE_CONNECTION_ID: secrets.ANTHROPIC_API_KEY });
   assert.notEqual(result.code, 0);

@@ -1,4 +1,4 @@
 [
-  { "op": "insert", "table": "orders", "row": { "id": 1, "item": "чайник", "shipped": true } },
-  { "op": "insert", "table": "orders", "row": { "id": 2, "item": "кружка", "shipped": false } }
+  { "op": "insert", "table": "orders", "row": { "id": 1, "item": "kettle", "shipped": true } },
+  { "op": "insert", "table": "orders", "row": { "id": 2, "item": "mug", "shipped": false } }
 ]

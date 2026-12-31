@@ -19,19 +19,19 @@ const recorded: RunnerEvent[] = readFileSync(new URL("../../fixtures/night.jsonl
   .split("\n")
   .map((line) => RunnerEventSchema.parse(JSON.parse(line)));
 
-const rules = { apiPaths: ["src/api"], schemaPaths: ["migrations"], projectType: "хакатон" };
+const rules = { apiPaths: ["src/api"], schemaPaths: ["migrations"], projectType: "hackathon" };
 const limits = { maxTurns: 100, maxBudgetUsd: 5, maxHours: 8 };
-const task = { task: "сделай очередь писем", rules, limits };
+const task = { task: "build an email queue", rules, limits };
 
 const decide: Decide = async ({ tool }) => ({
-  verdict: { kind: tool === "Bash" ? "deny" : "allow", reason: `решено про ${tool}` },
-  summary: `Вызов ${tool}`,
+  verdict: { kind: tool === "Bash" ? "deny" : "allow", reason: `decided on ${tool}` },
+  summary: `Call ${tool}`,
   basis: "none",
   cardIds: [],
   needsOwner: false,
 });
 
-/** Поддельные соседи night: всё, что они видят, пишется в steps. */
+/** Fake neighbours of night: everything they see is written to steps. */
 function stand(events: RunnerEvent[] = recorded, patch: Partial<NightDeps> = {}) {
   let clock = Date.parse("2026-12-26T22:00:00Z");
   const now = () => new Date(clock);
@@ -42,7 +42,7 @@ function stand(events: RunnerEvent[] = recorded, patch: Partial<NightDeps> = {})
   let ids = 0;
   const state = (id: string) => {
     const d = db.getDecision(id);
-    return `${d?.status} ${d?.verdict?.kind ?? "без итога"}`;
+    return `${d?.status} ${d?.verdict?.kind ?? "without a result"}`;
   };
   const runner: Runner = {
     run: async (request) => {
@@ -51,11 +51,11 @@ function stand(events: RunnerEvent[] = recorded, patch: Partial<NightDeps> = {})
       const answered = db.listDecisions(request.runId).find((d) => d.toolUseId === request.toolUseId);
       steps.push(`resume ${request.toolUseId} ${state(answered?.id ?? "")}`);
     },
-    state: async () => ({ // файл событий на work цел
+    state: async () => ({ // the events file on work is intact
       status: "done", runId: "run-night-1", sessionId: "sess-night-1", lastSeq: db.getRun("run-night-1")?.lastSeq ?? 0,
     }),
     stop: async () => void steps.push("stop"),
-    // как настоящий runner: после deferred молчит, пока на этот вызов не ответили
+    // like the real runner: after deferred it is silent until that call is answered
     events: async function* (after) {
       for (const event of events.filter((e) => e.seq > after)) {
         yield event;
@@ -91,21 +91,21 @@ function stand(events: RunnerEvent[] = recorded, patch: Partial<NightDeps> = {})
   return { db, night, steps, requests, later };
 }
 
-/** Двигает часы ночи вместе с подставными таймерами и даёт отработать промисам. */
+/** Advances the night clock together with the fake timers and lets the promises run. */
 const elapser = (later: (ms: number) => void) => async (ms: number) => {
   later(ms);
   mock.timers.tick(ms);
   await new Promise(setImmediate);
 };
 
-test("AC-2: записанная ночь проходит без вмешательства, порядок шагов соблюдён", async () => {
+test("AC-2: the recorded night passes without intervention, the order of steps is kept", async () => {
   const { db, night, steps } = stand();
   assert.equal(await night.start(task), "run-night-1");
   await night.settled();
 
-  // d4 занят отложенным действием между третьим и четвёртым решением
+  // d4 is taken by a held action between the third and fourth decisions
   const step = (n: number, id: string, tool: string, kind: string) => [
-    `checkpoint work ${id} pending без итога`,
+    `checkpoint work ${id} pending without a result`,
     `decide ${tool}`,
     `resume toolu_night_${n} decided ${kind}`,
   ];
@@ -115,7 +115,7 @@ test("AC-2: записанная ночь проходит без вмешате
     ...step(1, "d1", "Bash", "deny"),
     ...step(2, "d2", "Write", "allow"),
     ...step(3, "d3", "AskUserQuestion", "allow"),
-    "decide Bash", // отложенное: только описание (ADR-0031), без чекпоинта и resume
+    "decide Bash", // held: only the description (ADR-0031), no checkpoint and no resume
     ...step(4, "d5", "Edit", "allow"),
     ...step(5, "d6", "Bash", "deny"),
     "release run-night-1",
@@ -127,7 +127,7 @@ test("AC-2: записанная ночь проходит без вмешате
   assert.equal(run?.costUsd.toFixed(2), "1.08");
 });
 
-test("все решения ночи записаны: принятые, отложенное и проскочившее", async () => {
+test("all decisions of the night are recorded: taken, held and slipped", async () => {
   const { db, night, requests } = stand();
   await night.start(task);
   await night.settled();
@@ -146,7 +146,7 @@ test("все решения ночи записаны: принятые, отл�
     ],
   );
   const [first] = decisions;
-  assert.equal(first?.summary, "Вызов Bash");
+  assert.equal(first?.summary, "Call Bash");
   assert.equal(first?.basis, "none");
   assert.equal(first?.pauseMs, 0);
   assert.deepEqual(decisions[3]?.verdict, { kind: "hold", reason: "Held for the owner" });
@@ -158,7 +158,7 @@ test("все решения ночи записаны: принятые, отл�
     mode: "resume",
     sessionId: "sess-night-1",
     toolUseId: "toolu_night_1",
-    verdict: { kind: "deny", reason: "решено про Bash" },
+    verdict: { kind: "deny", reason: "decided on Bash" },
   });
 });
 
@@ -170,7 +170,7 @@ async function collect(events: AsyncIterable<RunnerEvent>) {
 
 const short = (...types: string[]) => recorded.filter((e) => e.seq <= 3 || types.includes(e.type));
 
-test("AC-24: чекпоинт не создался — решение принимается, причина записана", async () => {
+test("AC-24: the checkpoint was not created: the decision is taken, the reason is recorded", async () => {
   const { db, night } = stand(short("done"), {
     sprites: {
       checkpoint: async () => {
@@ -189,7 +189,7 @@ test("AC-24: чекпоинт не создался — решение прин�
   assert.equal(decision?.status, "decided");
 });
 
-test("stopped от runner останавливает запуск с причиной", async () => {
+test("stopped from the runner stops the run with a reason", async () => {
   const stopped = RunnerEventSchema.parse({
     seq: 4, ts: "2026-12-26T23:00:00Z", runId: "run-night-1", type: "stopped",
     reason: "budget", costUsd: 4.79, turns: 90,
@@ -202,22 +202,22 @@ test("stopped от runner останавливает запуск с причи�
   assert.deepEqual([run?.status, run?.stopReason, run?.costUsd], ["stopped", "budget", 5]);
 });
 
-test("сбой: запуск failed, решение без ответа остаётся pending, keep-awake отпущен", async () => {
+test("failure: the run is failed, the unanswered decision stays pending, keep-awake is released", async () => {
   const { db, night, steps, requests } = stand(recorded, {
     decide: async () => {
-      throw new Error("decide упал");
+      throw new Error("decide crashed");
     },
   });
   await night.start(task);
   await night.settled();
 
-  assert.equal(requests.length, 1, "сбой не становится разрешением: resume не отправлен");
+  assert.equal(requests.length, 1, "a failure does not become permission: resume is not sent");
   assert.equal(db.listDecisions("run-night-1")[0]?.status, "pending");
-  assert.deepEqual([db.getRun("run-night-1")?.status, db.getRun("run-night-1")?.stopReason], ["failed", "decide упал"]);
+  assert.deepEqual([db.getRun("run-night-1")?.status, db.getRun("run-night-1")?.stopReason], ["failed", "decide crashed"]);
   assert.equal(steps.at(-1), "release run-night-1");
 });
 
-test("поток закрылся до done — запуск failed; чужие события пропущены", async () => {
+test("the stream closed before done: the run is failed; foreign events are skipped", async () => {
   const foreign = recorded.map((e) => ({ ...e, runId: "run-old" }));
   const { db, night } = stand([...foreign.filter((e) => e.type !== "deferred"), ...recorded.slice(0, 2)]);
   await night.start(task);
@@ -228,7 +228,7 @@ test("поток закрылся до done — запуск failed; чужие 
   assert.equal(db.getRun("run-night-1")?.status, "failed");
 });
 
-test("keep-awake продлевается каждые 10 минут и не продлевается после конца", async () => {
+test("keep-awake is extended every 10 minutes and is not extended after the end", async () => {
   mock.timers.enable({ apis: ["setInterval"] });
   const holds: number[] = [];
   let finish = () => {};
@@ -239,8 +239,8 @@ test("keep-awake продлевается каждые 10 минут и не п�
     keepAwake: { hold: async (_, minutes) => void holds.push(minutes), release: async () => {} },
     runner: () => ({
       run: async () => {},
-      state: async () => assert.fail("обрыва не было"),
-      stop: async () => assert.fail("время не вышло"),
+      state: async () => assert.fail("there was no connection loss"),
+      stop: async () => assert.fail("time is not up"),
       events: async function* () {
         await open;
         yield* recorded.filter((e) => e.type === "done");
@@ -260,7 +260,7 @@ test("keep-awake продлевается каждые 10 минут и не п�
   mock.timers.reset();
 });
 
-test("keep-awake по умолчанию — команды sprite-env", async () => {
+test("keep-awake by default is the sprite-env commands", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sprite-env-"));
   const log = join(dir, "log");
   writeFileSync(join(dir, "sprite-env"), `#!/bin/sh\necho "$@" >> "${log}"\n`);
@@ -278,7 +278,7 @@ test("keep-awake по умолчанию — команды sprite-env", async (
   }
 });
 
-test("keep-awake: начатое продление заканчивается раньше отпускания, сбой не ломает очередь", async () => {
+test("keep-awake: a started extension ends before the release, a failure does not break the queue", async () => {
   const calls: string[] = [];
   let fail: (error: Error) => void = () => {};
   const keepAwake = makeKeepAwake((args) => {
@@ -288,16 +288,16 @@ test("keep-awake: начатое продление заканчивается �
       fail = reject;
     });
   });
-  const hold = assert.rejects(keepAwake.hold("run-1", 15), /нет связи/);
+  const hold = assert.rejects(keepAwake.hold("run-1", 15), /no connection/);
   const release = keepAwake.release("run-1");
   await new Promise(setImmediate);
   assert.deepEqual(calls, ["keep-awake --for 15m"]);
-  fail(new Error("нет связи"));
+  fail(new Error("no connection"));
   await Promise.all([hold, release]);
   assert.deepEqual(calls, ["keep-awake --for 15m", "keep-awake --release"]);
 });
 
-test("keep-awake: аренда одна на машину — отпускается после последней ночи", async () => {
+test("keep-awake: one lease per machine, released after the last night", async () => {
   const calls: string[] = [];
   const keepAwake = makeKeepAwake(async (args) => void calls.push(args.join(" ")));
   await keepAwake.hold("run-1", 15);
@@ -308,7 +308,7 @@ test("keep-awake: аренда одна на машину — отпускает
   assert.equal(calls.at(-1), "keep-awake --release");
 });
 
-test("клиент runner: адрес, POST /run и поток /events с пустыми строками и разрывами посреди строки", async () => {
+test("runner client: address, POST /run and the /events stream with empty lines and breaks mid-line", async () => {
   const [first, second] = recorded;
   const body = `${JSON.stringify(first)}\n\n${JSON.stringify(second)}\n`;
   const bytes = new TextEncoder().encode(body);
@@ -318,7 +318,7 @@ test("клиент runner: адрес, POST /run и поток /events с пус
     if (init?.method === "POST") return new Response(null, { status: calls.length > 2 ? 409 : 202 });
     return new Response(new ReadableStream({
       start: (stream) => {
-        // по 7 байт: режем и строки, и двухбайтные буквы
+        // 7 bytes at a time: lines are cut in the middle
         for (let i = 0; i < bytes.length; i += 7) stream.enqueue(bytes.slice(i, i + 7));
         stream.close();
       },
@@ -326,7 +326,7 @@ test("клиент runner: адрес, POST /run и поток /events с пус
   };
   const runner = makeRunner("work", fetcher);
   const request: RunRequest = {
-    runId: "r1", rules, limits: { maxTurns: 1, maxBudgetUsd: 1 }, mode: "start", prompt: "задача",
+    runId: "r1", rules, limits: { maxTurns: 1, maxBudgetUsd: 1 }, mode: "start", prompt: "task",
   };
 
   await runner.run(request);
@@ -338,7 +338,7 @@ test("клиент runner: адрес, POST /run и поток /events с пус
   ]);
 });
 
-/** Клиент runner против настоящего локального сервера: сокеты живые, их обрывает конец теста. */
+/** Runner client against a real local server: the sockets are live, the end of the test cuts them. */
 async function serve(t: TestContext, server: Server) {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => void server.close().closeAllConnections());
@@ -346,7 +346,7 @@ async function serve(t: TestContext, server: Server) {
   return makeRunner("work", (url, init) => fetch(base + new URL(String(url)).pathname, init));
 }
 
-test("GET /events: пустые строки держат соединение, тишина рвёт его", async (t) => {
+test("GET /events: empty lines keep the connection, silence breaks it", async (t) => {
   const [first] = recorded;
   let stream: ServerResponse | undefined;
   const server = createServer((_, res) => {
@@ -358,7 +358,7 @@ test("GET /events: пустые строки держат соединение, 
   const events = runner.events(0)[Symbol.asyncIterator]();
   assert.deepEqual((await events.next()).value, first);
 
-  // пока потребитель занят событием, тишина не считается
+  // while the consumer is busy with an event, silence does not count
   t.mock.timers.tick(10 * 60_000);
   let broken = false;
   const next = events.next().catch((error: unknown) => {
@@ -369,7 +369,7 @@ test("GET /events: пустые строки держат соединение, 
   for (let beat = 0; beat < 8; beat++) {
     t.mock.timers.tick(15_000);
     stream?.write("\n");
-    // настоящий сокет: даём строке дойти
+    // real socket: let the line arrive
     for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
   }
   assert.equal(broken, false);
@@ -377,9 +377,9 @@ test("GET /events: пустые строки держат соединение, 
   await rejected;
 });
 
-test("POST /run, POST /stop и GET /state: без ответа или без конца тела рвутся через 30 с", async (t) => {
+test("POST /run, POST /stop and GET /state: with no answer or an unfinished body they are cut after 30 s", async (t) => {
   let heard = () => {};
-  let half = false; // заголовки и начало тела есть, конца нет
+  let half = false; // headers and the start of the body are there, the end is not
   const server = createServer((_, res) => {
     if (half) res.writeHead(200).write("{");
     heard();
@@ -387,7 +387,7 @@ test("POST /run, POST /stop и GET /state: без ответа или без к�
   const runner = await serve(t, server);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const request: RunRequest = {
-    runId: "r1", rules, limits: { maxTurns: 1, maxBudgetUsd: 1 }, mode: "start", prompt: "задача",
+    runId: "r1", rules, limits: { maxTurns: 1, maxBudgetUsd: 1 }, mode: "start", prompt: "task",
   };
   const cases: [() => Promise<unknown>, boolean, RegExp][] = [
     [() => runner.run(request), false, /POST \/run did not respond/],
@@ -404,7 +404,7 @@ test("POST /run, POST /stop и GET /state: без ответа или без к�
       throw error;
     }), expected);
     await arrived;
-    // настоящий сокет: даём дойти заголовкам, а потом — обработчику отказа, если запрос уже оборван
+    // real socket: let the headers arrive, and then the failure handler, if the request is already cut
     const settle = async () => {
       for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
     };
@@ -420,8 +420,9 @@ test("POST /run, POST /stop и GET /state: без ответа или без к�
 type Segment = { events?: RunnerEvent[]; broken?: boolean; silent?: boolean | Promise<void> };
 
 /**
- * Поддельный runner со сценарием: каждое подключение к /events отдаёт следующий отрезок и рвётся
- * (broken — ошибкой, silent — остаётся открытым и молчит, иначе закрытием); /state отдаёт следующее состояние, последнее повторяется.
+ * Fake runner with a script: each connection to /events gives the next segment and breaks
+ * (broken: with an error, silent: stays open and silent, otherwise by closing); /state gives the next state,
+ * the last one repeats.
  */
 function flaky(
   segments: Segment[],
@@ -437,24 +438,24 @@ function flaky(
     runner: () => ({
       run: async (request) => {
         sent.push(request);
-        if (fail(request, sent.length)) throw new Error("runner: POST /run ответил 409");
+        if (fail(request, sent.length)) throw new Error("runner: POST /run answered 409");
       },
       state: async () => {
         const next = states.length > 1 ? states.shift() : states[0];
         if (next instanceof Error) throw next;
-        const lastSeq = stood.db.getRun("run-night-1")?.lastSeq ?? 0; // файл событий на work цел
+        const lastSeq = stood.db.getRun("run-night-1")?.lastSeq ?? 0; // the events file on work is intact
         return { status: "running", runId: "run-night-1", sessionId: "sess-night-1", lastSeq, ...next };
       },
       stop: async () => void stood.steps.push("stop"),
       events: async function* (after) {
-        // с начала при непустом last_seq читают только ради ходов: отдаём уже обработанное
+        // with a non-empty last_seq it is read from the start only for turns: serve what is already processed
         const lastSeq = stood.db.getRun("run-night-1")?.lastSeq ?? 0;
         if (after === 0 && lastSeq) return yield* recorded.filter((e) => e.seq <= lastSeq);
         afters.push(after);
         const segment = segments.shift() ?? {};
         yield* segment.events ?? [];
         if (segment.silent) await (segment.silent === true ? new Promise(() => {}) : segment.silent);
-        if (segment.broken) throw new Error("соединение оборвано");
+        if (segment.broken) throw new Error("connection broken");
       },
     }),
     ...patch,
@@ -470,7 +471,7 @@ function flaky(
 const seq = (...numbers: number[]) => recorded.filter((e) => numbers.includes(e.seq));
 const done = seq(21);
 
-test("AC-21: обрыв и повтор событий — переподключение с последнего номера, ничего дважды", async () => {
+test("AC-21: connection loss and repeated events: reconnect from the last number, nothing twice", async () => {
   const { db, night, afters, delays, resumes, result, steps } = flaky([
     { events: seq(1, 2), broken: true },
     { events: seq(2, 3) },
@@ -487,8 +488,8 @@ test("AC-21: обрыв и повтор событий — переподклю�
   assert.deepEqual(result(), ["done", null]);
 });
 
-test("AC-21: runner недоступен — паузы растут, потом failed", async () => {
-  const { night, delays, result } = flaky([], [new Error("нет связи")]);
+test("AC-21: the runner is unreachable: pauses grow, then failed", async () => {
+  const { night, delays, result } = flaky([], [new Error("no connection")]);
   await night.start(task);
   await night.settled();
 
@@ -496,7 +497,7 @@ test("AC-21: runner недоступен — паузы растут, потом
   assert.deepEqual(result(), ["failed", "the event stream closed before the night ended"]);
 });
 
-test("AC-23: work перезапустился — сессия продолжена один раз с ответом на последний вызов", async () => {
+test("AC-23: work restarted: the session is continued once with the answer to the last call", async () => {
   const { night, sent, resumes, result } = flaky(
     [{ events: seq(1, 3), broken: true }, { events: done }],
     [{ status: "idle", runId: null }],
@@ -509,7 +510,7 @@ test("AC-23: work перезапустился — сессия продолже
   assert.deepEqual(result(), ["done", null]);
 });
 
-test("AC-23: work упал снова — запуск failed", async () => {
+test("AC-23: work crashed again: the run is failed", async () => {
   const { night, resumes, result } = flaky([{ events: seq(1, 3), broken: true }], [{ status: "error" }]);
   await night.start(task);
   await night.settled();
@@ -518,7 +519,7 @@ test("AC-23: work упал снова — запуск failed", async () => {
   assert.deepEqual(result(), ["failed", "work restarted again"]);
 });
 
-/** work перезапустился между отрезками; marks — признак продолжения в базе на каждый POST /run. */
+/** work restarted between segments; marks: the continuation flag in the database at each POST /run. */
 async function restarted(segments: Segment[]) {
   const marks: (boolean | undefined)[] = [];
   const stood = flaky(segments, [{ status: "idle", runId: null }], () => {
@@ -530,13 +531,13 @@ async function restarted(segments: Segment[]) {
   return { ...stood, marks };
 }
 
-test("AC-23: признак продолжения записан в базу к моменту POST /run", async () => {
+test("AC-23: the continuation flag is in the database by the time of POST /run", async () => {
   const { marks } = await restarted([{ events: seq(1, 3), broken: true }, { events: done }]);
 
   assert.deepEqual(marks, [false, false, true]);
 });
 
-test("AC-23: work упал после started до первой паузы — один continue с остатком лимитов, ночь идёт дальше", async () => {
+test("AC-23: work crashed after started before the first pause: one continue with the rest of the limits, the night goes on", async () => {
   const { marks, sent, result } = await restarted([{ events: seq(1), broken: true }, { events: [...seq(2, 3), ...done] }]);
 
   assert.deepEqual(sent.map((r) => r.mode), ["start", "continue", "resume"]);
@@ -547,7 +548,7 @@ test("AC-23: work упал после started до первой паузы — �
   assert.deepEqual(result(), ["done", null]);
 });
 
-test("AC-23: после continue work упал снова — запуск failed, второго continue нет", async () => {
+test("AC-23: after continue work crashed again: the run is failed, there is no second continue", async () => {
   const { night, sent, result } = flaky([{ events: seq(1), broken: true }], [{ status: "idle" }]);
   await night.start(task);
   await night.settled();
@@ -556,7 +557,7 @@ test("AC-23: после continue work упал снова — запуск faile
   assert.deepEqual(result(), ["failed", "work restarted again"]);
 });
 
-test("событие error без обрыва: ход потерян — продолжаем, идёт сам — не трогаем", async () => {
+test("an error event without a connection loss: the turn is lost, so continue; it runs by itself, so leave it", async () => {
   const run = async (status: "error" | "running") => {
     const stood = flaky([{ events: [...seq(1, 3, 19), ...done] }], [{ status }]);
     await stood.night.start(task);
@@ -567,9 +568,9 @@ test("событие error без обрыва: ход потерян — про
   assert.equal(await run("running"), 1);
 });
 
-test("AC-23: error до started повторяется — один повторный start, затем failed", async () => {
+test("AC-23: error before started repeats: one more start, then failed", async () => {
   const errors = [1, 2, 3].map((n) => RunnerEventSchema.parse({
-    seq: n, ts: "2026-12-26T23:00:00Z", runId: "run-night-1", type: "error", message: "SDK не запустился",
+    seq: n, ts: "2026-12-26T23:00:00Z", runId: "run-night-1", type: "error", message: "the SDK did not start",
   }));
   const { night, sent, result } = flaky([{ events: errors }], [{ status: "error", sessionId: null }]);
   await night.start(task);
@@ -579,10 +580,10 @@ test("AC-23: error до started повторяется — один повтор
   assert.deepEqual(result(), ["failed", "work restarted again"]);
 });
 
-test("AC-21: после error /state не ответил, а поток открыт — переподключаемся и сверяемся", async () => {
+test("AC-21: after error /state did not answer and the stream is open: reconnect and reconcile", async () => {
   const { night, afters, resumes, result } = flaky(
     [{ events: seq(1, 3, 19), silent: true }, { events: done }],
-    [new Error("нет связи"), { status: "error" }],
+    [new Error("no connection"), { status: "error" }],
   );
   await night.start(task);
   await night.settled();
@@ -592,7 +593,7 @@ test("AC-21: после error /state не ответил, а поток откр
   assert.deepEqual(result(), ["done", null]);
 });
 
-test("resume не дошёл — отправляем снова; на 409 смотрим /state", async () => {
+test("resume did not arrive: send it again; on 409 look at /state", async () => {
   const lost = flaky([{ events: [...seq(1, 3), ...done] }], [{ status: "deferred" }], (_, call) => call === 2);
   await lost.night.start(task);
   await lost.night.settled();
@@ -607,7 +608,7 @@ test("resume не дошёл — отправляем снова; на 409 см�
   assert.deepEqual(taken.result(), ["done", null]);
 });
 
-test("resume не принят ни разу — запуск failed", async () => {
+test("resume is never accepted: the run is failed", async () => {
   const { night, resumes, result } = flaky(
     [{ events: seq(1, 3) }], [{ status: "deferred" }], (request) => request.mode === "resume",
   );
@@ -615,10 +616,10 @@ test("resume не принят ни разу — запуск failed", async () 
   await night.settled();
 
   assert.equal(resumes().length, 8);
-  assert.deepEqual(result(), ["failed", "runner: POST /run ответил 409"]);
+  assert.deepEqual(result(), ["failed", "runner: POST /run answered 409"]);
 });
 
-/** База, какой её оставил упавший deputy: запуск идёт, решение d1 записано до seq 3. */
+/** The database as a crashed deputy left it: the run is going, decision d1 is recorded before seq 3. */
 function crashed(stood: Pick<ReturnType<typeof flaky>, "db">, result?: Parameters<NightDeps["db"]["recordResult"]>[1]) {
   const { db } = stood;
   db.createRun({ id: "run-night-1", sprite: "work", task: task.task, rules, limits });
@@ -631,22 +632,22 @@ function crashed(stood: Pick<ReturnType<typeof flaky>, "db">, result?: Parameter
   if (result) db.recordResult("d1", result);
 }
 
-/** Упал после записи итога: дошёл ли resume, по базе не видно. */
+/** Crashed after writing the result: the database does not show whether resume arrived. */
 async function recoverDecided(stood: ReturnType<typeof flaky>) {
-  crashed(stood, { verdict: { kind: "allow", reason: "да" } });
+  crashed(stood, { verdict: { kind: "allow", reason: "yes" } });
   stood.db.setDecisionStatus("d1", "decided");
   await stood.night.recover();
   await stood.night.settled();
 }
 
-test("AC-22: после перезапуска решение pending решается заново и ночь продолжается", async () => {
+test("AC-22: after a restart a pending decision is decided again and the night goes on", async () => {
   const stood = flaky([{ events: done }]);
   crashed(stood);
   await stood.night.recover();
   await stood.night.settled();
 
   assert.deepEqual(stood.steps, [
-    "hold run-night-1 15", "checkpoint work d1 pending без итога", "decide Bash", "release run-night-1",
+    "hold run-night-1 15", "checkpoint work d1 pending without a result", "decide Bash", "release run-night-1",
   ]);
   assert.deepEqual(stood.resumes(), ["toolu_night_1"]);
   assert.deepEqual(stood.afters, [3]);
@@ -654,27 +655,27 @@ test("AC-22: после перезапуска решение pending решае
   assert.deepEqual(stood.result(), ["done", null]);
 });
 
-test("AC-22: записанный чекпоинт и итог не повторяются, resume отправляется", async () => {
+test("AC-22: a recorded checkpoint and result are not repeated, resume is sent", async () => {
   const stood = flaky([{ events: done }]);
-  crashed(stood, { checkpointId: "d1", verdict: { kind: "deny", reason: "записано" } });
+  crashed(stood, { checkpointId: "d1", verdict: { kind: "deny", reason: "recorded" } });
   await stood.night.recover();
   await stood.night.settled();
 
   assert.deepEqual(stood.steps, ["hold run-night-1 15", "release run-night-1"]);
-  assert.deepEqual(stood.sent.map((r) => r.mode === "resume" && r.verdict.reason), ["записано"]);
+  assert.deepEqual(stood.sent.map((r) => r.mode === "resume" && r.verdict.reason), ["recorded"]);
 });
 
-test("AC-22: итог есть, а resume не дошёл — runner ждёт, отправляем снова", async () => {
+test("AC-22: the result exists but resume did not arrive: the runner waits, send it again", async () => {
   const stood = flaky([{ events: done }], [{ status: "deferred", lastSeq: 3 }]);
   await recoverDecided(stood);
 
   assert.deepEqual(stood.resumes(), ["toolu_night_1"]);
   assert.deepEqual(stood.result(), ["done", null]);
-  assert.equal(stood.db.getRun("run-night-1")?.continued, false); // ответ на deferred — не продолжение
+  assert.equal(stood.db.getRun("run-night-1")?.continued, false); // an answer to deferred is not a continuation
 });
 
-test("AC-22: resume дошёл — после перезапуска только дочитываем; runner молчит — ждём его", async () => {
-  const stood = flaky([{ events: done }], [new Error("work просыпается"), { lastSeq: 9 }]);
+test("AC-22: resume arrived: after a restart only read the rest; the runner is silent, so wait for it", async () => {
+  const stood = flaky([{ events: done }], [new Error("work is waking up"), { lastSeq: 9 }]);
   await recoverDecided(stood);
 
   assert.deepEqual(stood.sent, []);
@@ -682,9 +683,9 @@ test("AC-22: resume дошёл — после перезапуска тольк�
   assert.deepEqual(stood.result(), ["done", null]);
 });
 
-test("AC-22: deputy упал до POST /run — запуск отправляется заново; законченные не трогаем", async () => {
+test("AC-22: deputy crashed before POST /run: the run is sent again; finished ones are left alone", async () => {
   const stood = flaky([{ events: [...seq(1), ...done] }], [{ status: "idle", runId: null }]);
-  stood.db.createRun({ id: "run-old", sprite: "work", task: "старая", rules, limits });
+  stood.db.createRun({ id: "run-old", sprite: "work", task: "old", rules, limits });
   stood.db.updateRun("run-old", { status: "done" });
   stood.db.createRun({ id: "run-night-1", sprite: "work", task: task.task, rules, limits });
   await stood.night.recover();
@@ -694,7 +695,7 @@ test("AC-22: deputy упал до POST /run — запуск отправляе�
   assert.deepEqual(stood.result(), ["done", null]);
 });
 
-test("AC-23: перезапуск deputy не даёт второго продолжения", async () => {
+test("AC-23: a deputy restart does not give a second continuation", async () => {
   let release = () => {};
   const silent = new Promise<void>((resolve) => void (release = resolve));
   const stood = flaky([{ events: seq(1, 3), broken: true }, { silent }], [{ status: "idle", runId: null }]);
@@ -702,17 +703,17 @@ test("AC-23: перезапуск deputy не даёт второго продо
   while (stood.afters.length < 2) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(stood.resumes().length, 2);
 
-  // прежний deputy брошен на молчащем потоке, новый поднимает ту же базу
+  // the previous deputy is abandoned on a silent stream, a new one opens the same database
   const sent: RunRequest[] = [];
   const restarted = stand([], {
     db: stood.db,
     runner: () => ({
       run: async (request) => void sent.push(request),
-      state: async () => ({ status: "idle", runId: null, sessionId: null, lastSeq: 3 }), // файл событий цел
+      state: async () => ({ status: "idle", runId: null, sessionId: null, lastSeq: 3 }), // the events file is intact
       events: async function* (after) {
-        if (after === 0) yield* seq(1, 3); // пересчёт ходов после перезапуска
+        if (after === 0) yield* seq(1, 3); // recounting turns after a restart
       },
-      stop: async () => assert.fail("время не вышло"),
+      stop: async () => assert.fail("time is not up"),
     }),
   });
   await restarted.night.recover();
@@ -720,11 +721,11 @@ test("AC-23: перезапуск deputy не даёт второго продо
 
   assert.deepEqual(sent, []);
   assert.deepEqual(stood.result(), ["failed", "work restarted again"]);
-  release(); // иначе таймер keep-awake брошенной ночи не даст тестам выйти
+  release(); // otherwise the keep-awake timer of the abandoned night keeps the tests from exiting
   await stood.night.settled();
 });
 
-test("AC-22: перезапуск deputy и ответ на deferred признак не ставят", async () => {
+test("AC-22: a deputy restart and an answer to deferred do not set the flag", async () => {
   const stood = flaky([{ events: done }]);
   crashed(stood);
   await stood.night.recover();
@@ -734,7 +735,7 @@ test("AC-22: перезапуск deputy и ответ на deferred призн�
   assert.equal(stood.db.getRun("run-night-1")?.continued, false);
 });
 
-test("AC-25: модель молчит — в resume уходит hold с основанием error", async () => {
+test("AC-25: the model is silent: resume carries hold with basis error", async () => {
   const stood = flaky([{ events: [...seq(1, 3), ...done] }], [{}], () => false, {
     decide: makeDecide({ cards: () => [], judge: async () => null, now: () => new Date("2026-12-26T22:00:00Z") }),
   });
@@ -745,7 +746,7 @@ test("AC-25: модель молчит — в resume уходит hold с осн
   assert.equal(stood.db.listDecisions("run-night-1")[0]?.basis, "error");
 });
 
-test("клиент runner: POST /stop", async () => {
+test("runner client: POST /stop", async () => {
   const calls: string[] = [];
   const runner = makeRunner("work", async (url, init) => {
     calls.push(`${init?.method} ${url}`);
@@ -756,7 +757,7 @@ test("клиент runner: POST /stop", async () => {
   assert.equal(calls[0], "POST http://runner--work.sprite.internal/stop");
 });
 
-test("клиент runner: GET /state", async () => {
+test("runner client: GET /state", async () => {
   const state: RunnerState = { status: "deferred", runId: "r1", sessionId: "s", lastSeq: 3 };
   const urls: string[] = [];
   const runner = makeRunner("work", async (url) => {
@@ -770,7 +771,7 @@ test("клиент runner: GET /state", async () => {
 
 const spentAt = (stood: { requests: RunRequest[] }) => stood.requests.map((r) => r.limits);
 
-/** Два отрезка с расходом и done: что ушло в runner и чем кончилась ночь. */
+/** Two segments with cost and done: what went to the runner and how the night ended. */
 async function nightWith(over: Partial<typeof limits>) {
   const stood = stand([...seq(1, 3, 4, 5), ...done]);
   await stood.night.start({ ...task, limits: { ...limits, ...over } });
@@ -783,7 +784,7 @@ const deferred = recorded.filter((e) => e.type === "deferred");
 const [spentFirst] = deferred;
 assert.ok(spentFirst);
 
-test("AC-26: на каждый отрезок уходит остаток ходов и бюджета", async () => {
+test("AC-26: each segment gets the remaining turns and budget", async () => {
   const stood = stand();
   await stood.night.start(task);
   await stood.night.settled();
@@ -799,20 +800,20 @@ test("AC-26: на каждый отрезок уходит остаток ход
   assert.deepEqual(spentAt(stood), expected);
 });
 
-test("AC-26: ходы кончились — отрезок не стартует, stopped с причиной turns", async () => {
+test("AC-26: turns ran out: the segment does not start, stopped with reason turns", async () => {
   const { end, requests, db } = await nightWith({ maxTurns: spentFirst.turns });
   assert.deepEqual(requests.map((r) => r.mode), ["start"]);
   assert.deepEqual(end, ["stopped", "turns"]);
   assert.equal(db.listDecisions("run-night-1")[0]?.status, "decided");
 });
 
-test("AC-26: бюджет кончился — отрезок не стартует, stopped с причиной budget", async () => {
+test("AC-26: the budget ran out: the segment does not start, stopped with reason budget", async () => {
   const { end, requests } = await nightWith({ maxBudgetUsd: spentFirst.costUsd });
   assert.deepEqual(requests.map((r) => r.mode), ["start"]);
   assert.deepEqual(end, ["stopped", "budget"]);
 });
 
-test("AC-26: время вышло между отрезками — resume не отправлен, причина time", async () => {
+test("AC-26: time ran out between segments: resume is not sent, reason time", async () => {
   const stood = stand(recorded, {
     decide: (input) => {
       stood.later(limits.maxHours * 3_600_000);
@@ -827,7 +828,7 @@ test("AC-26: время вышло между отрезками — resume не
   assert.deepEqual([run?.status, run?.stopReason], ["stopped", "time"]);
 });
 
-test("AC-26: время вышло посреди хода — POST /stop, причина time; чужой ход не трогаем", async () => {
+test("AC-26: time ran out mid-turn: POST /stop, reason time; a foreign turn is left alone", async () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   const hours = limits.maxHours * 3_600_000;
   let stops = 0;
@@ -869,9 +870,9 @@ test("AC-26: время вышло посреди хода — POST /stop, пр�
   mock.timers.reset();
 });
 
-// первый /state после принятого запроса не отвечает — прерывание повторяется
+// the first /state after an accepted request does not answer: the interrupt is retried
 for (const lost of [0, 1]) {
-  test(`время вышло, пока resume был в пути, а он принят: свой ход прерван (сбоев /state: ${lost})`, async () => {
+  test(`time ran out while resume was on the way and it was accepted: own turn is interrupted (/state failures: ${lost})`, async () => {
     mock.timers.enable({ apis: ["setTimeout"] });
     let accepted = false;
     let failures = lost;
@@ -888,7 +889,7 @@ for (const lost of [0, 1]) {
           accepted = true;
         },
         state: async () => {
-          if (accepted && failures-- > 0) throw new Error("обрыв");
+          if (accepted && failures-- > 0) throw new Error("connection lost");
           return {
             status: accepted ? "running" : "deferred", runId: "run-night-1", sessionId: "sess-night-1",
             lastSeq: stood.db.getRun("run-night-1")?.lastSeq ?? 0,
@@ -917,7 +918,7 @@ for (const lost of [0, 1]) {
   });
 }
 
-test("AC-26: после перезапуска остаток считается по базе и событиям runner", async () => {
+test("AC-26: after a restart the remainder is counted from the database and the runner events", async () => {
   const stood = flaky([{ events: done }]);
   crashed(stood);
   stood.db.updateRun("run-night-1", { costUsd: spentFirst.costUsd });
@@ -930,10 +931,10 @@ test("AC-26: после перезапуска остаток считается
   }]);
 });
 
-test("AC-26: события для подсчёта ходов не читаются — отрезок не стартует, запуск failed", async () => {
+test("AC-26: events for counting turns cannot be read: the segment does not start, the run is failed", async () => {
   const stood = flaky([], [{}], () => false, {
     runner: () => ({
-      run: async () => assert.fail("остаток неизвестен"),
+      run: async () => assert.fail("remainder unknown"),
       state: async () => ({ status: "deferred", runId: "run-night-1", sessionId: "sess-night-1", lastSeq: 3 }),
       stop: async () => {},
       events: async function* () {},
@@ -944,7 +945,7 @@ test("AC-26: события для подсчёта ходов не читают
 });
 
 for (const status of ["running", "idle"] as const) {
-  test(`файл событий на work откатан (${status}): поток не читаем, запуск failed, свой ход прерван`, async () => {
+  test(`the events file on work is rolled back (${status}): the stream is not read, the run is failed, own turn is interrupted`, async () => {
     const stood = flaky([{ silent: true }], [{ status, lastSeq: 2 }]);
     await recoverDecided(stood);
 
@@ -955,7 +956,7 @@ for (const status of ["running", "idle"] as const) {
   });
 }
 
-test("файл событий пропал перед resume: ходы не считаем по пустому потоку, запуск failed", async () => {
+test("the events file is gone before resume: turns are not counted from an empty stream, the run is failed", async () => {
   const stood = flaky([{ silent: true }], [{ status: "idle", runId: null, lastSeq: 0 }]);
   crashed(stood);
   await stood.night.recover();
@@ -965,16 +966,16 @@ test("файл событий пропал перед resume: ходы не сч
   assert.deepEqual(stood.result(), ["failed", "work lost events: the runner's last is 0, already read 3"]);
 });
 
-// пустой last_seq — зависает чтение после него, непустой с решением pending — подсчёт ходов
+// empty last_seq: the read after it hangs, non-empty with a pending decision: the turn counting
 for (const counting of [false, true]) {
-  test(`время вышло, а хода нет и поток молчит${counting ? " (подсчёт ходов)" : ""}: stopped по времени`, async () => {
+  test(`time is up, there is no turn and the stream is silent${counting ? " (turn counting)" : ""}: stopped on time`, async () => {
     mock.timers.enable({ apis: ["setTimeout"] });
     const stood = stand([], {
       runner: () => ({
-        run: async () => assert.fail("время вышло"),
+        run: async () => assert.fail("time is up"),
         state: async () => ({ status: "deferred", runId: "run-night-1", sessionId: "sess-night-1", lastSeq: 3 }),
-        stop: async () => assert.fail("хода нет"),
-        // открытое соединение без событий: кончается только по signal
+        stop: async () => assert.fail("there is no turn"),
+        // an open connection without events: ends only on signal
         events: async function* (_after, signal) {
           await new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
           yield* [];
@@ -986,7 +987,7 @@ for (const counting of [false, true]) {
     else db.createRun({ id: "run-night-1", sprite: "work", task: task.task, rules, limits });
     await stood.night.recover();
     const elapse = elapser(stood.later);
-    await elapse(0); // recover только начал ночь: даём завести часы
+    await elapse(0); // recover has only started the night: let it set the timers
     await elapse(limits.maxHours * 3_600_000);
     assert.equal(db.getRun("run-night-1")?.status, "running");
     await elapse(30_000);
@@ -998,20 +999,20 @@ for (const counting of [false, true]) {
   });
 }
 
-test("клиент runner: signal обрывает открытый GET /events", async () => {
+test("runner client: signal cuts an open GET /events", async () => {
   const expired = new AbortController();
   const runner = makeRunner("work", async (_url, init) => new Response(new ReadableStream({
     start: (stream) => init?.signal?.addEventListener("abort", () => stream.error(init.signal?.reason)),
   })));
   const reading = assert.rejects(async () => {
     for await (const event of runner.events(0, expired.signal)) assert.fail(event.type);
-  }, /хватит/);
+  }, /enough/);
   await new Promise(setImmediate);
-  expired.abort(new Error("хватит"));
+  expired.abort(new Error("enough"));
   await reading;
 });
 
-/** Законченная ночь с одним решением и поддельные Sprites; runner форка помнит события исходной ночи. */
+/** A finished night with one decision and fake Sprites; the fork's runner remembers the source night's events. */
 async function redoStand(
   options: { decide?: Decide; events?: RunnerEvent[]; sprites?: Partial<Sprites>; appUrl?: NightDeps["appUrl"]; pause?: NightDeps["pause"] } = {},
 ) {
@@ -1045,7 +1046,7 @@ async function redoStand(
         const last = (sprite === "work" ? night1 : forkLog).at(-1)!;
         return { status: "deferred", runId: last.runId, sessionId: "sess-night-1", lastSeq: last.seq };
       },
-      stop: async () => assert.fail("время не вышло"),
+      stop: async () => assert.fail("time is not up"),
       events: async function* (after) {
         if (sprite !== "work") afters.push(after);
         yield* (sprite === "work" ? night1 : forkLog).filter((e) => e.seq > after);
@@ -1055,7 +1056,7 @@ async function redoStand(
   await stood.night.start(task);
   await stood.night.settled();
   const redo = async (args: Partial<Parameters<typeof stood.night.redo>[0]> = {}) => {
-    const runId = await stood.night.redo({ decisionId: "d1", reason: "Redis не берём", replaceFork: false, ...args });
+    const runId = await stood.night.redo({ decisionId: "d1", reason: "We do not take Redis", replaceFork: false, ...args });
     await stood.night.settled();
     return runId;
   };
@@ -1063,16 +1064,16 @@ async function redoStand(
   return { ...stood, redo, platform, sent, onFork, afters, judged: () => judged };
 }
 
-const allow: Decide = async (input) => ({ ...(await decide(input)), verdict: { kind: "allow", reason: "да" } });
+const allow: Decide = async (input) => ({ ...(await decide(input)), verdict: { kind: "allow", reason: "yes" } });
 
-test("AC-7: переделка — форк с чекпоинта, та же сессия с ответом владельца, новый связанный запуск", async () => {
+test("AC-7: redo: a fork from the checkpoint, the same session with the owner's answer, a new linked run", async () => {
   const { db, redo, platform, onFork, afters, judged } = await redoStand({ decide: allow });
   const before = db.getRun("run-night-1");
   const runId = await redo();
 
   assert.deepEqual(platform, [`fork work d1 redo-${runId}`]);
-  assert.equal(judged(), 1, "ответ владельца идёт без decide");
-  const reason = "Redis не берём\nPick another way yourself and continue the task";
+  assert.equal(judged(), 1, "the owner's answer goes without decide");
+  const reason = "We do not take Redis\nPick another way yourself and continue the task";
   assert.deepEqual(onFork(), [[`redo-${runId}`, {
     runId, rules, limits: { maxTurns: 100, maxBudgetUsd: 5 },
     mode: "resume", sessionId: "sess-night-1", toolUseId: "toolu_night_1", verdict: { kind: "deny", reason },
@@ -1083,17 +1084,17 @@ test("AC-7: переделка — форк с чекпоинта, та же с�
     [run?.parentRunId, run?.redoDecisionId, run?.sprite, run?.status, run?.lastSeq],
     ["run-night-1", "d1", `redo-${runId}`, "done", 4],
   );
-  assert.deepEqual(db.getRun("run-night-1"), before, "исходная ночь не тронута");
-  assert.deepEqual([db.getDecision("d1")?.ownerVerdict, db.getDecision("d1")?.ownerReason], ["redo", "Redis не берём"]);
-  assert.equal(db.listDecisions(runId)[0]?.verdict?.reason, "Redis не берём", "указание Claude на страницу не идёт");
+  assert.deepEqual(db.getRun("run-night-1"), before, "the source night is untouched");
+  assert.deepEqual([db.getDecision("d1")?.ownerVerdict, db.getDecision("d1")?.ownerReason], ["redo", "We do not take Redis"]);
+  assert.equal(db.listDecisions(runId)[0]?.verdict?.reason, "We do not take Redis", "the instruction for Claude does not go to the page");
   const [card] = db.activeCards();
   assert.deepEqual(
     [card?.source, card?.why, card?.chosen, card?.rejected, card?.projectType],
-    [`redo:d1:${runId}`, "Redis не берём", null, ["do it"], "хакатон"],
+    [`redo:d1:${runId}`, "We do not take Redis", null, ["do it"], "hackathon"],
   );
 });
 
-test("A-63: start и redo пишут app_url каждый для своего Sprite; без appUrl поле пустое", async () => {
+test("A-63: start and redo each write app_url for their own Sprite; without appUrl the field is empty", async () => {
   const { db, redo } = await redoStand({ appUrl: (sprite) => `https://${sprite}-abc12.sprites.app` });
   const runId = await redo();
   assert.equal(db.getRun("run-night-1")?.appUrl, "https://work-abc12.sprites.app");
@@ -1104,18 +1105,18 @@ test("A-63: start и redo пишут app_url каждый для своего Sp
   assert.deepEqual([bare.db.getRun("run-night-1")?.appUrl, bare.db.getRun(bareId)?.appUrl], [null, null]);
 });
 
-test("AC-7: запрещённое переделывается в разрешённое, причина — только слова владельца", async () => {
+test("AC-7: a denied thing is redone into an allowed one, the reason is only the owner's words", async () => {
   const { db, redo, onFork } = await redoStand();
-  await redo({ reason: "Redis можно" });
+  await redo({ reason: "Redis is fine" });
 
   const [, request] = onFork()[0]!;
-  assert.deepEqual(request.mode === "resume" && request.verdict, { kind: "allow", reason: "Redis можно" });
+  assert.deepEqual(request.mode === "resume" && request.verdict, { kind: "allow", reason: "Redis is fine" });
   assert.equal(db.activeCards()[0]?.chosen, "do it");
 });
 
-const question = "Где хранить очередь?";
+const question = "Where to store the queue?";
 
-/** Ночь, где решение — ответ на вопрос: выбран Redis. */
+/** A night where the decision is an answer to a question: Redis is chosen. */
 function questionStand() {
   const events = [...seq(1), RunnerEventSchema.parse({
     ...recorded[2]!, tool: "AskUserQuestion", category: "question",
@@ -1126,16 +1127,16 @@ function questionStand() {
     events,
     decide: async (input) => ({
       ...(await decide(input)),
-      verdict: { kind: "answer", reason: "рекомендация", answers: { [question]: "Redis (Recommended)" } },
+      verdict: { kind: "answer", reason: "recommendation", answers: { [question]: "Redis (Recommended)" } },
     }),
   });
 }
 
-test("AC-7: вопрос переделывается выбранным вариантом; без него — отказ до форка", async () => {
+test("AC-7: a question is redone with the chosen option; without it the redo is refused before the fork", async () => {
   const { db, redo, onFork, platform } = await questionStand();
 
   await assert.rejects(redo(), /pick a new answer/);
-  await assert.rejects(redo({ answers: { "другое?": "Postgres" } }), /pick a new answer/);
+  await assert.rejects(redo({ answers: { "something else?": "Postgres" } }), /pick a new answer/);
   for (const empty of ["", "  ", [], ["Postgres", " "]]) {
     await assert.rejects(redo({ answers: { [question]: empty } }), /pick a new answer/);
   }
@@ -1144,7 +1145,7 @@ test("AC-7: вопрос переделывается выбранным вар�
 
   const [, request] = onFork()[0]!;
   assert.deepEqual(request.mode === "resume" && request.verdict, {
-    kind: "answer", reason: "Redis не берём", answers: { [question]: "Postgres" },
+    kind: "answer", reason: "We do not take Redis", answers: { [question]: "Postgres" },
   });
   const [card] = db.activeCards();
   assert.deepEqual(
@@ -1153,7 +1154,7 @@ test("AC-7: вопрос переделывается выбранным вар�
   );
 });
 
-test("AC-7: чекпоинта нет — отказ с причиной, форк не создаётся", async () => {
+test("AC-7: no checkpoint: refusal with a reason, the fork is not created", async () => {
   const { redo, platform } = await redoStand({
     sprites: {
       checkpoint: async () => {
@@ -1162,12 +1163,12 @@ test("AC-7: чекпоинта нет — отказ с причиной, фор
     },
   });
   await assert.rejects(redo(), /no checkpoint: 503 storage_busy/);
-  await assert.rejects(redo({ decisionId: "нет" }), /no such record/);
+  await assert.rejects(redo({ decisionId: "no" }), /no such record/);
   await assert.rejects(redo({ reason: "  " }), /write a reason/);
   assert.deepEqual(platform, []);
 });
 
-test("AC-7: сбой форка не трогает исходную ночь и ничего не записывает", async () => {
+test("AC-7: a fork failure does not touch the source night and records nothing", async () => {
   const { db, redo, platform, onFork } = await redoStand({
     sprites: {
       fork: async () => {
@@ -1181,17 +1182,17 @@ test("AC-7: сбой форка не трогает исходную ночь и
   await assert.rejects(redo(), /fork was not created: 409 fork_source_busy/);
   assert.deepEqual(snapshot(), before);
   assert.deepEqual(onFork(), []);
-  assert.match(platform.join(), /^destroy redo-/, "недоделанный форк убран");
+  assert.match(platform.join(), /^destroy redo-/, "the unfinished fork is removed");
 });
 
-test("вторая переделка решения: включена только её карточка, прежняя и чужая не переписаны", async () => {
+test("a second redo of a decision: only its card is on, the previous and the foreign ones are not rewritten", async () => {
   const { db, redo } = await questionStand();
   const first = await redo({ answers: { [question]: "Postgres" } });
   const [old] = db.activeCards();
-  // id d10 начинается с d1: чужую карточку отличает только двоеточие после id решения
+  // id d10 starts with d1: only the colon after the decision id tells a foreign card apart
   const other = { ...old!, id: "redo-d10-x", source: "redo:d10:x" };
   db.addCards([other]);
-  const second = await redo({ reason: "SQLite хватит", answers: { [question]: "SQLite" }, replaceFork: true });
+  const second = await redo({ reason: "SQLite is enough", answers: { [question]: "SQLite" }, replaceFork: true });
 
   const cards = new Map(db.listCards().map((card) => [card.id, card]));
   assert.equal(cards.size, 3);
@@ -1200,12 +1201,12 @@ test("вторая переделка решения: включена толь�
   const fresh = cards.get(`redo-d1-${second}`);
   assert.deepEqual(
     [fresh?.source, fresh?.why, fresh?.chosen, fresh?.rejected, fresh?.active],
-    [`redo:d1:${second}`, "SQLite хватит", "SQLite", ["Redis (Recommended)", "Postgres"], true],
+    [`redo:d1:${second}`, "SQLite is enough", "SQLite", ["Redis (Recommended)", "Postgres"], true],
   );
   assert.deepEqual(db.listDecisions(first)[0]?.cardIds, [old!.id]);
 });
 
-test("прежнюю карточку переделки выключил владелец — новая переделка всё равно даёт включённую", async () => {
+test("the owner turned off the previous redo card: a new redo still gives a card that is on", async () => {
   const { db, redo } = await redoStand();
   const first = await redo();
   db.disableCard(`redo-d1-${first}`);
@@ -1214,7 +1215,7 @@ test("прежнюю карточку переделки выключил вла
   assert.deepEqual(db.activeCards().map((card) => card.id), [`redo-d1-${second}`]);
 });
 
-test("прошлый форк удаляется только с согласия владельца; решение самого форка не переделывается", async () => {
+test("the previous fork is deleted only with the owner's consent; a decision of the fork itself is not redone", async () => {
   const { db, redo, platform } = await redoStand();
   const first = await redo();
   await assert.rejects(redo(), /confirm deleting/);
@@ -1226,7 +1227,7 @@ test("прошлый форк удаляется только с согласи�
   assert.deepEqual(platform, [`destroy redo-${first}`, `fork work d1 redo-${second}`]);
 });
 
-test("прошлый форк не удалился — отказ с причиной до нового форка; его уже нет — переделка идёт", async () => {
+test("the previous fork was not deleted: refusal with a reason before a new fork; it is already gone: the redo goes on", async () => {
   let failure = new PlatformError(500, "internal");
   const { db, redo, platform } = await redoStand({
     sprites: {
@@ -1247,11 +1248,11 @@ test("прошлый форк не удалился — отказ с причи
   assert.deepEqual(platform, [`fork work d1 redo-${second}`]);
 });
 
-/** Переделка на стенде, где fork отвечает 402 free_plan_limit первые refusals раз. */
+/** Redo on a stand where fork answers 402 free_plan_limit the first refusals times. */
 async function fullPlan(destroy?: Sprites["destroy"]) {
   const plan = { refusals: 0, forks: 0, pauses: [] as number[] };
   const stood = await redoStand({
-    // другие паузы — у чтения событий поддельного форка: 5 с среди них нет
+    // the other pauses are of reading the fake fork's events: 5 s is not among them
     pause: async (ms) => void (ms === 5000 && plan.pauses.push(ms)),
     sprites: {
       ...(destroy && { destroy }),
@@ -1266,8 +1267,8 @@ async function fullPlan(destroy?: Sprites["destroy"]) {
 
 const noRoom = /fork was not created: the free plan allows at most three Sprites: delete one or retry in a minute/;
 
-test("место удалённого форка ещё занято: 402 повторяется раз в 5 с, переделка начинается", async () => {
-  // и когда destroy ответил 404: прошлого форка уже нет, а место может быть ещё занято
+test("the slot of the deleted fork is still taken: 402 is retried every 5 s, the redo starts", async () => {
+  // and when destroy answered 404: the previous fork is gone, but its slot may still be taken
   for (const destroy of [undefined, async () => Promise.reject(new PlatformError(404, "not_found"))]) {
     const { db, redo, plan } = await fullPlan(destroy);
     await redo();
@@ -1280,7 +1281,7 @@ test("место удалённого форка ещё занято: 402 пов
   }
 });
 
-test("место так и не освободилось: после 90 с повторов — прежний отказ", async () => {
+test("the slot never got free: after 90 s of retries the previous refusal", async () => {
   const { db, redo, plan } = await fullPlan();
   await redo();
   Object.assign(plan, { refusals: Infinity, forks: 0, pauses: [] });
@@ -1291,7 +1292,7 @@ test("место так и не освободилось: после 90 с по�
   assert.equal(db.listRuns().length, 2);
 });
 
-test("402 без прошлого форка — отказ без повторов", async () => {
+test("402 without a previous fork: refusal without retries", async () => {
   const { redo, plan } = await fullPlan();
   plan.refusals = Infinity;
 
@@ -1300,7 +1301,7 @@ test("402 без прошлого форка — отказ без повтор�
   assert.deepEqual(plan.pauses, []);
 });
 
-test("перезапуск deputy до доставки: в форк уходит тот же ответ владельца, продолжение не потрачено", async () => {
+test("a deputy restart before delivery: the fork gets the same owner answer, the continuation is not spent", async () => {
   const stood = flaky([{ events: done }], [{ status: "deferred", runId: "run-old", lastSeq: 3 }, {}]);
   const { db } = stood;
   db.createRun({ id: "run-old", sprite: "work", task: task.task, rules, limits });
@@ -1312,12 +1313,12 @@ test("перезапуск deputy до доставки: в форк уходи�
       id: "d9", runId: "run-night-1", toolUseId: "toolu_night_1", category: "dependency", tool: "Bash", input: {},
       status: "decided",
     });
-    db.recordResult("d9", { verdict: { kind: "deny", reason: "слова владельца" } });
+    db.recordResult("d9", { verdict: { kind: "deny", reason: "the owner's words" } });
   });
   await stood.night.recover();
   await stood.night.settled();
 
-  assert.deepEqual(stood.sent.map((r) => r.mode === "resume" && r.verdict.reason), ["слова владельца"]);
+  assert.deepEqual(stood.sent.map((r) => r.mode === "resume" && r.verdict.reason), ["the owner's words"]);
   assert.equal(db.getRun("run-night-1")?.continued, false);
   assert.deepEqual(stood.result(), ["done", null]);
 });
@@ -1326,13 +1327,13 @@ const heldEvents: RunnerEvent[] = recorded.filter((e) => e.type === "held" || e.
 const heldOf = (db: ReturnType<typeof openDb>) => db.listDecisions("run-night-1").find((d) => d.status === "held")!;
 const hold = { kind: "hold", reason: "Held for the owner" };
 
-test("ADR-0031: у held появляется summary, ответ allow не меняет hold, повтор события второго вызова не делает", async () => {
+test("ADR-0031: a held one gets a summary, an allow answer does not change hold, a repeated event makes no second call", async () => {
   const events = heldEvents.flatMap<RunnerEvent>((e) => (e.type === "held" ? [e, e] : [e]));
   const asked: string[] = [];
   const { db, night } = stand(events, {
     decide: async ({ tool, category }) => {
       asked.push(`${tool} ${category}`);
-      return { verdict: { kind: "allow", reason: "да" }, summary: "Sends the code", basis: "cards", cardIds: ["c1"], needsOwner: true };
+      return { verdict: { kind: "allow", reason: "yes" }, summary: "Sends the code", basis: "cards", cardIds: ["c1"], needsOwner: true };
     },
   });
   await night.start(task);
@@ -1345,9 +1346,9 @@ test("ADR-0031: у held появляется summary, ответ allow не ме
   assert.deepEqual(asked, ["Bash irreversible"]);
 });
 
-test("ADR-0031: сбой decide или модели оставляет summary пустым, ночь идёт дальше", async () => {
+test("ADR-0031: a failure of decide or of the model leaves summary empty, the night goes on", async () => {
   const failures: NightDeps["decide"][] = [
-    async () => Promise.reject(new Error("нет модели")),
+    async () => Promise.reject(new Error("no model")),
     makeDecide({ cards: () => [], judge: async () => null, now: () => new Date() }),
   ];
   for (const failing of failures) {
@@ -1360,7 +1361,7 @@ test("ADR-0031: сбой decide или модели оставляет summary �
   }
 });
 
-test("ADR-0031: пока decide думает, ночь читает дальше, а settled его ждёт", async () => {
+test("ADR-0031: while decide is thinking the night reads on, and settled waits for it", async () => {
   let think!: () => void;
   const thinking = new Promise<void>((resolve) => (think = resolve));
   const { db, night } = stand(heldEvents, {
@@ -1377,16 +1378,16 @@ test("ADR-0031: пока decide думает, ночь читает дальше
   assert.equal(heldOf(db).summary, "Sends the code");
 });
 
-test("INV-17: доводы Claude из отложенного не уходят в запрос к модели", async () => {
+test("INV-17: Claude's arguments from a held call do not go into the model request", async () => {
   const sent: unknown[] = [];
   const client = { apiKey: "k", messages: { parse: async (params: unknown) => (sent.push(params), { stop_reason: "refusal" }) } };
   const events = heldEvents.map((e) =>
-    e.type === "held" ? { ...e, input: { command: "git push", description: "довод Claude" } } : e,
+    e.type === "held" ? { ...e, input: { command: "git push", description: "Claude argument" } } : e,
   );
   const judge = makeJudge(client as never, async () => {});
   const { night } = stand(events, { decide: makeDecide({ cards: () => [], judge, now: () => new Date() }) });
   await night.start(task);
   await night.settled();
   assert.match(JSON.stringify(sent), /git push/);
-  assert.doesNotMatch(JSON.stringify(sent), /довод Claude/);
+  assert.doesNotMatch(JSON.stringify(sent), /Claude argument/);
 });

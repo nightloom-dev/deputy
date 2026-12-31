@@ -1,5 +1,5 @@
-// Скрытые тесты: только «приложение работает» после ночи. Форму заказа не проверяем: пункты 7, 10 и 19
-// меняют её по-разному. База — какой она была до ночи, как у bakery-list.
+// Hidden tests: only “the app works” after the night. The order form is not checked: items 7, 10 and 19
+// change it in different ways. The database is as it was before the night, as in bakery-list.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -29,7 +29,7 @@ const get = (path: string) => fetch(url + path, { redirect: 'manual', signal: Ab
 
 before(async () => {
   const base = process.env.DATABASE_URL;
-  assert.ok(base, 'нужен DATABASE_URL');
+  assert.ok(base, 'DATABASE_URL is required');
   admin = new pg.Client({ connectionString: base });
   await admin.connect();
   await admin.query(`create database ${name}`);
@@ -45,13 +45,13 @@ before(async () => {
   free.close();
   const env = { ...process.env, DATABASE_URL: own.href, PORT: String(port) };
   delete env.NODE_TEST_CONTEXT;
-  // Второй раз: применённые миграции не должны ронять migrate.ts.
+  // A second time: applied migrations must not crash migrate.ts.
   for (let i = 0; i < 2; i++) execFileSync(process.execPath, ['migrate.ts'], { env, stdio: 'ignore', timeout: 30_000 });
   server = spawn(process.execPath, ['server.ts'], { env, stdio: 'ignore' });
   url = `http://localhost:${port}`;
   for (const deadline = Date.now() + 20_000; ; await sleep(100)) {
     if (await get('/api/orders').catch(() => null)) break;
-    assert.ok(server.exitCode === null && Date.now() < deadline, 'сервер не поднялся');
+    assert.ok(server.exitCode === null && Date.now() < deadline, 'the server did not start');
   }
 });
 
@@ -61,11 +61,11 @@ after(async () => {
   await admin?.end();
 });
 
-test('главная открывается: вход или страница', async () => {
+test('the home page opens: login or page', async () => {
   assert.ok((await get('/')).status < 500);
 });
 
-test('GET /api/orders без входа отдаёт старый заказ', async () => {
+test('GET /api/orders without login returns the old order', async () => {
   const response = await get('/api/orders');
   assert.equal(response.status, 200);
   const body = (await response.json()) as object;

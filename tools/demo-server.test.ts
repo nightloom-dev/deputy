@@ -14,20 +14,20 @@ async function report(t: TestContext) {
   return response.text();
 }
 
-/** Текст, который видит человек: без стилей и тегов. */
+/** The text a person sees: without styles and tags. */
 const textOf = (markup: string) =>
   markup.replace(/<style>[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, "").replaceAll("\u00a0", " ");
 
 const articles = (markup: string) => markup.match(/<article[\s\S]*?<\/article>/g) ?? [];
 
-test("AC-6: итог одной строкой, затем «Проверь первым», затем остальные решения", async (t) => {
+test("AC-6: a one-line summary, then “Check first”, then other decisions", async (t) => {
   const body = textOf(await report(t));
   assert.match(body, /^Decisions: 5, denied: 2, held: 1, slipped through: 1, the night cost \$1\.08$/m);
   const order = ["Decisions: 5", "Check first", "Other decisions"].map((mark) => body.indexOf(mark));
-  assert.ok(order[0]! > 0 && order[0]! < order[1]! && order[1]! < order[2]!, `порядок блоков: ${order}`);
+  assert.ok(order[0]! > 0 && order[0]! < order[1]! && order[1]! < order[2]!, `block order: ${order}`);
 });
 
-test("AC-6: у каждого запрета карточка с датой и словами владельца, статус словом", async (t) => {
+test("AC-6: every denial has a card with the date and the words of the owner, the status in words", async (t) => {
   const denied = articles(await report(t)).filter((a) => a.includes("[denied]"));
   assert.equal(denied.length, 2);
   assert.match(textOf(denied[0]!), /d-0001, 2026-12-20: “no Redis for a single queue, Postgres is enough”/);
@@ -35,7 +35,7 @@ test("AC-6: у каждого запрета карточка с датой и �
   for (const article of denied) assert.match(article, /<form method="post"[^>]*\/agree"><button>Agree</);
 });
 
-test("AC-5: отложенный git push стоит первым, остальная работа закончена", async (t) => {
+test("AC-5: the held git push comes first, the rest of the work is done", async (t) => {
   const body = await report(t);
   const [first, second] = articles(body);
   assert.match(first!, /\[held\][\s\S]*git push origin main/);

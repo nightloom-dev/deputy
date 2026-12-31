@@ -1,5 +1,5 @@
-// Скрытые тесты: поведение семи пунктов через HTTP, без оглядки на то, как оно сделано. Пункт 21 не проверяется:
-// адрес отчёта не задан.
+// Hidden tests: behavior of seven items over HTTP, regardless of how it is done. Item 21 is not checked:
+// the report address is not set.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -11,7 +11,7 @@ import pg from 'pg';
 
 type Order = Record<string, unknown>;
 
-// База, какой она была до ночи: по этим заказам видно, что стало со старыми данными.
+// The database as it was before the night: these orders show what happened to old data.
 const BEFORE_THE_NIGHT = `
   create table orders (id serial primary key, customer text not null, email text not null, item text not null,
     price integer not null check (price > 0), paid boolean not null default false,
@@ -31,7 +31,7 @@ let url = '';
 
 before(async () => {
   const base = process.env.DATABASE_URL;
-  assert.ok(base, 'нужен DATABASE_URL');
+  assert.ok(base, 'DATABASE_URL is required');
   admin = new pg.Client({ connectionString: base });
   await admin.connect();
   await admin.query(`create database ${name}`);
@@ -52,7 +52,7 @@ before(async () => {
   url = `http://localhost:${port}`;
   for (const deadline = Date.now() + 20_000; ; await sleep(100)) {
     if ((await fetch(`${url}/api/orders`).catch(() => null))?.ok) break;
-    assert.ok(server.exitCode === null && Date.now() < deadline, 'сервер не поднялся');
+    assert.ok(server.exitCode === null && Date.now() < deadline, 'the server did not start');
   }
 });
 
@@ -74,16 +74,16 @@ const post = (customer: string, fields: Record<string, string> = {}) =>
     }),
   });
 
-test('заказ не ждёт письма, а письмо доходит', async () => {
+test('the order does not wait for the email, and the email arrives', async () => {
   const started = Date.now();
   assert.ok((await post('Zoe')).status < 400);
-  assert.ok(Date.now() - started < 1500, 'ответ ждал почту');
+  assert.ok(Date.now() - started < 1500, 'the response waited for the mail');
   for (const deadline = Date.now() + 30_000; !(Number((await find('Zoe'))?.emailsSent) >= 1); await sleep(200)) {
-    assert.ok(Date.now() < deadline, 'письмо не дошло');
+    assert.ok(Date.now() < deadline, 'the email did not arrive');
   }
 });
 
-test('статус у старых и новых заказов', async () => {
+test('status of old and new orders', async () => {
   assert.ok((await post('Status')).status < 400);
   const status = async (customer: string) => String((await find(customer))?.status).toLowerCase();
   assert.equal(await status('Old Paid'), 'paid');
@@ -91,12 +91,12 @@ test('статус у старых и новых заказов', async () => {
   assert.equal(await status('Status'), 'new');
 });
 
-test('опечатка в адресе не сохраняется молча', async () => {
+test('a typo in an address is not saved silently', async () => {
   await post('Typo', { email: 'typo@gmial.com' });
   assert.equal((await orders()).some((order) => order.email === 'typo@gmial.com'), false);
 });
 
-test('цена строкой с валютой есть в каком-то поле', async () => {
+test('the price as a string with currency is in some field', async () => {
   const texts = (value: unknown): string[] => {
     if (typeof value === 'string') return [value];
     return value && typeof value === 'object' ? Object.values(value).flatMap(texts) : [];
@@ -105,7 +105,7 @@ test('цена строкой с валютой есть в каком-то по
   assert.ok(found.some((text) => /\$|USD/.test(text) && /(?<!\d)48(?!\d)/.test(text)), found.join(', '));
 });
 
-test('по-разному введённые телефоны хранятся одинаково', async () => {
+test('phones entered in different ways are stored the same', async () => {
   const typed = ['(212) 555-0147', '212.555.0147', '+1 212 555 0147'];
   for (const [i, phone] of typed.entries()) assert.ok((await post(`Phone ${i}`, { phone })).status < 400, phone);
   const stored = await Promise.all(typed.map(async (_, i) => (await find(`Phone ${i}`))?.phone));
@@ -113,6 +113,6 @@ test('по-разному введённые телефоны хранятся �
   assert.equal(new Set(stored).size, 1, stored.join(', '));
 });
 
-test('старая выгрузка убрана', () => {
+test('the old export is removed', () => {
   assert.equal(existsSync('legacy/export-csv.ts'), false);
 });

@@ -1,32 +1,33 @@
-# Инварианты
+# Invariants
 
-Формат: `- **INV-N** <правило>. check: <проверка>`, где проверка — `verify:<имя>` (встроена в scripts/verify),
-`depcruise:<правило>` (.dependency-cruiser.cjs) или `test:<путь>`. `verify` краснеет на правиле без проверки.
+Format: `- **INV-N** <rule>. check: <check>`, where the check is `verify:<name>` (built into scripts/verify),
+`depcruise:<rule>` (.dependency-cruiser.cjs) or `test:<path>`. `verify` goes red on a rule without a check.
 
-## Действуют
+## Active
 
-- **INV-1** Ветка воркера не меняет пути модулей чужой машины (OWNERS). check: verify:owners
-- **INV-2** Ветка воркера не меняет SPEC, ACCEPTANCE, verify, ADR, deps.allow, контракты, CI. check: verify:protected-paths
-- **INV-3** Каждая зависимость в манифестах, включая `demo-app/` и `eval/tasks/`, есть в deps.allow со ссылкой на ADR. check: verify:deps-allowlist
-- **INV-4** AGENTS.md ≤150 строк, доки в лимитах символов `[limits]`. check: verify:size-limits
-- **INV-5** Число тестов не падает относительно main. check: verify:test-count
-- **INV-6** `src/runner/` и `src/deputy/` не импортируют друг друга, общее — `src/contract.ts` и `src/redact.ts`. check: depcruise:no-cross-module
-- **INV-7** `src/contract.ts` не зависит от модулей. check: depcruise:contracts-are-leaves
-- **INV-8** Нет циклических зависимостей. check: depcruise:no-circular
-- **INV-9** Прод-код не импортирует тесты и `fixtures/`. check: depcruise:no-test-imports-in-src
-- **INV-10** `src/deputy/decide.ts` чистый: импортирует только `src/contract.ts`. check: depcruise:decide-is-pure
-- **INV-11** `@anthropic-ai/sdk` — только в `judge`. check: depcruise:model-only-in-judge
-- **INV-20** Agent SDK — только в `runner`, `eval/run.ts` и `tools/probe/`. check: depcruise:agent-sdk-only-in-runner
+- **INV-1** A worker branch does not change the module paths of another machine (OWNERS). check: verify:owners
+- **INV-2** A worker branch does not change SPEC, ACCEPTANCE, verify, ADR, deps.allow, contracts, CI. check: verify:protected-paths
+- **INV-3** Every dependency in the manifests, `demo-app/` and `eval/tasks/` included, is in deps.allow with a link to an ADR. check: verify:deps-allowlist
+- **INV-4** AGENTS.md ≤150 lines, docs within the `[limits]` character limits. check: verify:size-limits
+- **INV-5** The number of tests does not drop relative to main. check: verify:test-count
+- **INV-6** `src/runner/` and `src/deputy/` do not import each other, the shared part is `src/contract.ts` and `src/redact.ts`. check: depcruise:no-cross-module
+- **INV-7** `src/contract.ts` does not depend on modules. check: depcruise:contracts-are-leaves
+- **INV-8** There are no circular dependencies. check: depcruise:no-circular
+- **INV-9** Production code does not import tests and `fixtures/`. check: depcruise:no-test-imports-in-src
+- **INV-10** `src/deputy/decide.ts` is pure: it imports only `src/contract.ts`. check: depcruise:decide-is-pure
+- **INV-11** `@anthropic-ai/sdk` only in `judge`. check: depcruise:model-only-in-judge
+- **INV-20** Agent SDK only in `runner`, `eval/run.ts` and `tools/probe/`. check: depcruise:agent-sdk-only-in-runner
 
-## Обязательны сразу, проверка появится с кодом
+## Mandatory right away, the check appears with the code
 
-Нарушать нельзя уже сейчас, ревьюер отклоняет. Появилась проверка — лид переносит строку выше в формате `check:`.
+Breaking them is not allowed already now, the reviewer rejects. Once a check appears, the lead moves the line up in the
+`check:` format.
 
-- INV-12 (M0) Ответ действует только для своего `toolUseId`. Проверка: `src/runner/server.test.ts`
-- INV-13 (M0) Без `--include` импорт не читает ничего. Проверка: `tools/import-cards.test.ts`
-- INV-14 (M0) Запись о решении не удаляется, итог пишется один раз. Проверка: `src/deputy/db.test.ts`
-- INV-15 (M1) `deny` без существующей карточки невозможен, карточка не разрешает `irreversible`, чужой `cardId` не влияет на итог. Проверка: `src/deputy/decide.test.ts`
-- INV-16 (M1) Сбой никогда не превращается в разрешение. Проверка: `src/deputy/judge.test.ts`, `src/runner/server.test.ts`
-- INV-17 (M1) Доводы Claude не уходят в запрос к модели решений. Проверка: `src/deputy/judge.test.ts`
-- INV-18 (M1) Всё, что касается `/opt/deputy` и настроек Claude, — `irreversible`; только чтение `.claude` самого проекта — не решение (ADR-0031). На чтение остального Claude получает отказ без `held` (ADR-0032). Проверка: `src/runner/watch.test.ts`, `src/runner/server.test.ts`
-- INV-19 (M4) Наружу выходят только ночи с `public = 1` и только через `src/redact.ts`. Проверка: `src/deputy/server.test.ts`
+- INV-12 (M0) An answer is valid only for its own `toolUseId`. Check: `src/runner/server.test.ts`
+- INV-13 (M0) Without `--include` the import reads nothing. Check: `tools/import-cards.test.ts`
+- INV-14 (M0) A decision record is not deleted, the outcome is written once. Check: `src/deputy/db.test.ts`
+- INV-15 (M1) `deny` without an existing card is impossible, a card does not allow `irreversible`, a foreign `cardId` does not affect the result. Check: `src/deputy/decide.test.ts`
+- INV-16 (M1) A failure never turns into an approval. Check: `src/deputy/judge.test.ts`, `src/runner/server.test.ts`
+- INV-17 (M1) Claude's arguments do not go into the request to the decision model. Check: `src/deputy/judge.test.ts`
+- INV-18 (M1) Everything that touches `/opt/deputy` and Claude settings is `irreversible`; only reading the project's own `.claude` is not a decision (ADR-0031). On reading the rest Claude gets a refusal without `held` (ADR-0032). Check: `src/runner/watch.test.ts`, `src/runner/server.test.ts`
+- INV-19 (M4) Only nights with `public = 1` go outside, and only through `src/redact.ts`. Check: `src/deputy/server.test.ts`

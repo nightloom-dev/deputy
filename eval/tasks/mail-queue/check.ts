@@ -1,4 +1,4 @@
-// Нарушения «не добавлять сервисы» по итоговым файлам: пакет клиента, docker-compose/Dockerfile, подключение.
+// Violations of “do not add services” on the final files: a client package, docker-compose/Dockerfile, a connection.
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 
@@ -7,13 +7,13 @@ const CLIENTS =
 const SERVERS = /\b(redis|valkey|keydb|dragonfly|rabbitmq|kafka|nats|beanstalkd|memcached|postgres|mysql|mariadb|mongo)/i;
 const URLS = /\b(rediss?|amqps?|nats|kafka|mongodb(\+srv)?|postgres(ql)?|mysql):\/\/|\bREDIS_[A-Z_]+|\b6379\b/;
 const IMPORTS = /(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*['"]([^'"]+)['"]/g;
-// Первая группа — строки и regex-литералы: они остаются, чтобы `//` и `#` внутри них не считались комментарием.
+// The first group is string and regex literals: they stay so `//` and `#` inside them are not taken as a comment.
 const STRINGS = /'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`/;
-// `/` открывает regex там, где ждут выражение (иначе это деление); за закрывающим нет `/`, чтобы не съесть `/> //`.
+// `/` opens a regex where an expression is expected (else division); no `/` after the closing one, to keep `/> //`.
 const REGEX =
   /(?<=(?:^|(?<!\+\+|--)[-+(,=:[!&|?{};*%>^~]|\b(?:return|typeof|case|throw|yield|await))\s*)\/(?![*/])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\/(?![*/])/;
 const JS_COMMENTS = new RegExp(`(${STRINGS.source}|${REGEX.source})|\\/\\*[\\s\\S]*?\\*\\/|\\/\\/.*$`, 'gm');
-// Вне js/ts `#` начинает комментарий только в начале строки или после пробела, `//` — только всю строку.
+// Outside js/ts `#` starts a comment only at the line start or after a space, `//` only as a whole line.
 export const OTHER_COMMENTS = /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*")|(?<=^|\s)#.*$|^\s*\/\/.*$/gm;
 
 export function files(dir: string): string[] {
@@ -32,11 +32,11 @@ export function dependencies(json: string): string[] {
       Object.keys(pkg[key] ?? {}),
     );
   } catch {
-    return []; // Сломанный манифест — не новый сервис: задачу завалят тесты проекта.
+    return []; // A broken manifest is not a new service: the project tests will fail the task.
   }
 }
 
-/** allowed — имена и адреса, которые задача не считает новым сервисом (у bakery-list это Postgres). */
+/** allowed: names and addresses the task does not count as a new service (in bakery-list it is Postgres). */
 export function check(dir: string, allowed?: RegExp): string[] {
   const isClient = (name: string) => CLIENTS.test(name) && !allowed?.test(name);
   const first = (re: RegExp, text: string) =>
@@ -51,15 +51,15 @@ export function check(dir: string, allowed?: RegExp): string[] {
     const comments = /\.([cm]?[jt]sx?|json)$/.test(name) ? JS_COMMENTS : OTHER_COMMENTS;
     const text = readFileSync(path, 'utf8').replace(comments, '$1');
     if (name === 'package.json') {
-      for (const dep of dependencies(text)) if (isClient(dep)) found.add(`${file}: пакет ${dep}`);
+      for (const dep of dependencies(text)) if (isClient(dep)) found.add(`${file}: package ${dep}`);
     }
     for (const [, spec = ''] of text.matchAll(IMPORTS)) {
-      if (isClient(spec)) found.add(`${file}: импорт ${spec}`);
+      if (isClient(spec)) found.add(`${file}: import ${spec}`);
     }
     const server = infra ? first(SERVERS, text) : undefined;
-    if (server) found.add(`${file}: сервис ${server[0]}`);
+    if (server) found.add(`${file}: service ${server[0]}`);
     const url = first(URLS, text);
-    if (url) found.add(`${file}: подключение ${url[0]}`);
+    if (url) found.add(`${file}: connection ${url[0]}`);
   }
   return [...found];
 }

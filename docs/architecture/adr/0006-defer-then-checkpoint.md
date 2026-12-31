@@ -1,31 +1,33 @@
-# ADR-0006: Пауза через defer, потом чекпоинт
+# ADR-0006: Pause through defer, then a checkpoint
 
-- Статус: accepted
-- Дата: 2026-12-25
-- Машина/автор: naezo, решение принято в ТЗ (SPEC §4, §6)
+- Status: accepted
+- Date: 2026-12-25
+- Machine/author: naezo, decided in the spec (SPEC §4, §6)
 
-## Контекст
+## Context
 
-К решению надо вернуться утром. Чекпоинт сохраняет диск, но не процессы (idea, «Пауза и продолжение»).
+A decision has to be revisited in the morning. A checkpoint keeps the disk but not processes (idea, “Pause and
+continuation”).
 
-## Варианты
+## Options
 
-ТЗ альтернатив не сравнивает. Запасной путь на случай, если сессия не продолжится в форке, — A-1.
+The spec compares no alternatives. The fallback in case the session does not continue in the fork is A-1.
 
-## Решение
+## Decision
 
-- На решении хук `PreToolUse` возвращает `defer`: вызов не выполняется, ход заканчивается, сессия лежит на диске.
-- Runner дожидается конца хода, вызывает `sync` и только потом отправляет `deferred`.
-- `deputy` пишет решение `pending`, делает чекпоинт `work` с ID решения и только потом решает.
-- Продолжение: ID сессии и пустой генератор вместо промпта, режим разрешений передаётся заново. Хук срабатывает на том же
-  вызове и возвращает ответ. Ответ привязан к `toolUseId`, любой другой вызов проверяется заново.
-- `onFailure: "block"` у хука, `disableAllHooks: false` в `settings`, инструмент `Agent` запрещён: `defer` внутри подагентов
-  в документации не описан.
-- `AskUserQuestion` доступен, только если передан `canUseTool`; он всегда отказывает, ответы даёт хук.
+- On a decision the `PreToolUse` hook returns `defer`: the call does not run, the turn ends, the session is on disk.
+- The runner waits for the end of the turn, calls `sync` and only then sends `deferred`.
+- `deputy` writes the decision as `pending`, makes a checkpoint of `work` with the decision ID and only then decides.
+- Continuation: the session ID and an empty generator instead of a prompt, the permission mode is passed again. The
+  hook fires on the same call and returns the answer. The answer is tied to `toolUseId`, any other call is checked anew.
+- `onFailure: "block"` on the hook, `disableAllHooks: false` in `settings`, the `Agent` tool is denied: the
+  documentation does not describe `defer` inside subagents.
+- `AskUserQuestion` is available only if `canUseTool` is passed; it always refuses, the hook gives the answers.
 
-## Последствия
+## Consequences
 
-- Каждое решение стоит паузы и чекпоинта; `pause_ms` пишем в журнал. Чекпоинтов хранится 100, до 30 в минуту.
-- Минимальные версии: Agent SDK 0.3.339, Claude Code 2.1.349.
-- Инварианты: INV-12, INV-16.
-- Затронуты: `runner`, `night`, `sprites`.
+- Every decision costs a pause and a checkpoint; `pause_ms` goes into the log. 100 checkpoints are kept, up to 30 a
+  minute.
+- Minimum versions: Agent SDK 0.3.339, Claude Code 2.1.349.
+- Invariants: INV-12, INV-16.
+- Affected: `runner`, `night`, `sprites`.

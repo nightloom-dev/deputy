@@ -1,52 +1,52 @@
-# ADR-0004: node:test и раскладка ТЗ вместо раскладки шаблона
+# ADR-0004: node:test and the spec layout instead of the template layout
 
-- Статус: accepted
-- Дата: 2026-12-25
-- Машина/автор: naezo, решение принято в ТЗ (SPEC §3, §5)
+- Status: accepted
+- Date: 2026-12-25
+- Machine/author: naezo, decided in the spec (SPEC §3, §5)
 
-## Контекст
+## Context
 
-Шаблон настроен на vitest, `tests/`, `src/contracts/`, `src/modules/`. ТЗ требует `node:test`, тест рядом с файлом,
-`src/contract.ts` и запуск `.ts` без сборки. С настройками шаблона `knip` и `depcruise` на раскладке ТЗ зелёные, но
-ничего не проверяют, а `tsc` падает на импорте с `.ts` (TS5097).
+The template is set up for vitest, `tests/`, `src/contracts/`, `src/modules/`. The spec requires `node:test`, a test
+next to its file, `src/contract.ts` and running `.ts` without a build. With the template settings `knip` and
+`depcruise` are green on the spec layout but check nothing, and `tsc` fails on an import with `.ts` (TS5097).
 
-## Варианты
+## Options
 
-1. Писать по шаблону: спорит с ТЗ. 2. Перенастроить проверки под ТЗ.
+1. Write by the template: contradicts the spec. 2. Reconfigure the checks for the spec.
 
-## Решение
+## Decision
 
-Вариант 2, уточняет ADR-0002. Делает лид **первой задачей M0**, одним PR вместе с каркасом: `depcruise` и `jscpd`
-падают, если каталога из их команды нет.
+Option 2, refines ADR-0002. The lead does it as the **first task of M0**, in one PR with the skeleton: `depcruise` and
+`jscpd` fail if a directory in their command does not exist.
 
-| Файл | Что поправить |
+| File | What to change |
 | --- | --- |
-| `package.json` | `test`: `node --test "src/**/*.test.ts" "tools/**/*.test.ts" "eval/*.test.ts" "eval/tasks/*/check.test.ts"`; `arch`: `depcruise src tools eval …`; убрать `vitest`, добавить три зависимости |
-| `.longhaul/verify.toml`, шаг `test` | `fast = true` вместо `npx vitest run … $LONGHAUL_PATHS` |
-| там же, `[test_count]` | команда под таблицей |
-| там же, `worker_protected` | `src/contracts/` → `src/contract.ts`; убрать `vitest.config.ts`; добавить `package.json`, `package-lock.json` |
-| там же, `[process] contracts` | `["src/contract.ts"]` |
-| там же, шаг `duplicates` | `jscpd … src tools eval/run.ts` |
+| `package.json` | `test`: `node --test "src/**/*.test.ts" "tools/**/*.test.ts" "eval/*.test.ts" "eval/tasks/*/check.test.ts"`; `arch`: `depcruise src tools eval …`; remove `vitest`, add three dependencies |
+| `.longhaul/verify.toml`, step `test` | `fast = true` instead of `npx vitest run … $LONGHAUL_PATHS` |
+| same file, `[test_count]` | the command below the table |
+| same file, `worker_protected` | `src/contracts/` → `src/contract.ts`; remove `vitest.config.ts`; add `package.json`, `package-lock.json` |
+| same file, `[process] contracts` | `["src/contract.ts"]` |
+| same file, step `duplicates` | `jscpd … src tools eval/run.ts` |
 | `tsconfig.json` | `allowImportingTsExtensions`, `verbatimModuleSyntax`, `erasableSyntaxOnly`; `include`: `src`, `tools`, `eval/*.ts`, `demo-app`, `e2e`, `*.ts` |
-| `knip.json` | `entry`: `src/contract.ts`, `src/{runner,deputy}/server.ts`, `tools/*.ts`, `tools/probe/*.ts`, `eval/run.ts` и тесты; `project`: `{src,tools,eval}/**/*.ts` без `eval/tasks/`. Пока кода нет — три пакета в `ignoreDependencies` |
-| `.dependency-cruiser.cjs` | `no-cross-module`: `src/runner/` ↔ `src/deputy/`; `contracts-are-leaves`: от `src/contract.ts`; `no-test-imports-in-src`: к `*.test.ts`, `e2e/`, `fixtures/`; новые `decide-is-pure` и `model-only-in-judge` (INV-10, INV-11) |
-| `eslint.config.js` | в `ignores` — `eval/tasks/`: там намеренно плохой код |
-| `playwright.config.ts` | `webServer` — когда появятся страницы |
-| `.github/workflows/verify.yml` | для тестов ничего: Node 24 и `scripts/verify` уже есть. Postgres для `demo-app/` — в M2 |
+| `knip.json` | `entry`: `src/contract.ts`, `src/{runner,deputy}/server.ts`, `tools/*.ts`, `tools/probe/*.ts`, `eval/run.ts` and tests; `project`: `{src,tools,eval}/**/*.ts` without `eval/tasks/`. While there is no code, the three packages are in `ignoreDependencies` |
+| `.dependency-cruiser.cjs` | `no-cross-module`: `src/runner/` ↔ `src/deputy/`; `contracts-are-leaves`: from `src/contract.ts`; `no-test-imports-in-src`: to `*.test.ts`, `e2e/`, `fixtures/`; new `decide-is-pure` and `model-only-in-judge` (INV-10, INV-11) |
+| `eslint.config.js` | `eval/tasks/` in `ignores`: the code there is bad on purpose |
+| `playwright.config.ts` | `webServer` once there are pages |
+| `.github/workflows/verify.yml` | nothing for tests: Node 24 and `scripts/verify` are there. Postgres for `demo-app/` in M2 |
 | `.gitignore` | `cards.json` (Q-9) |
-| удалить | `vitest.config.ts`, `tests/`, `src/contracts/`, строку `vitest` в `deps.allow` |
+| delete | `vitest.config.ts`, `tests/`, `src/contracts/`, the `vitest` line in `deps.allow` |
 
-Счётчик тестов, вместо многоточия — те же четыре пути, что в `npm test`; без тестов печатает `0`:
+Test counter, with the same four paths as in `npm test` instead of the ellipsis; with no tests it prints `0`:
 
 ~~~bash
 node --test --test-reporter=tap … | awk '/^# tests /{print $3}'
 ~~~
 
-- Playwright остаётся инструментом гейта: ширина телефона и клавиатура (SPEC §10). Остальное — `node:test`.
-- `scripts/` закрыт от воркеров, поэтому скрипты ТЗ лежат в `tools/` (A-29).
+- Playwright stays a gate tool: phone width and keyboard (SPEC §10). Everything else is `node:test`.
+- `scripts/` is closed to workers, so the scripts of the spec are in `tools/` (A-29).
 
-## Последствия
+## Consequences
 
-- Инварианты: INV-6, INV-7, INV-9 начинают работать; INV-10, INV-11 — в «Действуют».
-- Все файлы из таблицы воркеру закрыты: дальше их меняет только лид.
-- Затронуты все модули.
+- Invariants: INV-6, INV-7, INV-9 start working; INV-10, INV-11 go to the active ones.
+- All files in the table are closed to the worker: from now on only the lead changes them.
+- All modules are affected.

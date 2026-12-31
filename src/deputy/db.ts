@@ -1,5 +1,5 @@
-// SQLite на deputy: карточки, запуски, журнал решений, счётчики /try. docs/architecture/contracts/db.md.
-// Решения не удаляются; поля итога пишутся один раз, из пустого (A-22) — это держат и триггеры.
+// SQLite on deputy: cards, runs, the decision log, /try counters. docs/architecture/contracts/db.md.
+// Decisions are not deleted; result fields are written once, from empty (A-22): the triggers enforce this too.
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { z } from "zod";
 import {
@@ -108,17 +108,17 @@ export type NewRun = {
   id: string; sprite: string; task: string; rules: Rules; limits: NightLimits;
   parentRunId?: string; redoDecisionId?: string;
 };
-/** Не заданное поле не меняется. */
+/** A field that is not given does not change. */
 export type RunPatch = {
   status?: Run["status"]; sessionId?: string; costUsd?: number; appUrl?: string; public?: boolean;
   stopReason?: string;
-  continued?: true; // назад не снимается (ADR-0019)
+  continued?: true; // is never cleared back (ADR-0019)
 };
 export type NewDecision = {
   id: string; runId: string; toolUseId?: string; category: Category; tool: string; input: unknown;
-  status?: DecisionStatus; // по умолчанию pending; held и slipped — без toolUseId (A-51)
+  status?: DecisionStatus; // pending by default; held and slipped have no toolUseId (A-51)
 };
-/** Поля итога: каждое пишется один раз. */
+/** Result fields: each is written once. */
 export type DecisionResult = {
   summary?: string; verdict?: Verdict; basis?: Decision["basis"]; cardIds?: string[]; needsOwner?: boolean;
   checkpointId?: string; checkpointError?: string; pauseMs?: number;
@@ -133,19 +133,19 @@ const toFlag = (value: boolean | undefined) => (value === undefined ? null : Num
 
 export type Db = ReturnType<typeof openDb>;
 
-/** id уже занят карточкой с другим source. */
+/** The id is already taken by a card with a different source. */
 export class CardIdTaken extends Error {
   constructor(id: string) {
     super(`card id is already taken: ${id}`);
   }
 }
 
-/** path — файл базы или ":memory:". */
+/** path: the database file or ":memory:". */
 export function openDb(path: string, now: () => Date = () => new Date()) {
   const sql = new DatabaseSync(path);
   sql.exec("PRAGMA journal_mode = WAL");
   sql.exec(SCHEMA);
-  // в базе, созданной раньше, колонки нет: CREATE TABLE IF NOT EXISTS её не добавит (ADR-0019)
+  // a database created earlier has no column: CREATE TABLE IF NOT EXISTS does not add it (ADR-0019)
   if (!sql.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'continued'").get()) {
     sql.exec("ALTER TABLE runs ADD COLUMN continued INTEGER NOT NULL DEFAULT 0");
   }
@@ -158,7 +158,7 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
     if (!changes) throw new Error(`no such record: ${what}`);
   };
 
-  /** Всё или ничего; вложенные вызовы допустимы. work синхронна: иначе запись уйдёт мимо транзакции. */
+  /** All or nothing; nested calls are allowed. work is synchronous: otherwise a write escapes the transaction. */
   function transaction<T>(work: () => T): T {
     sql.exec("SAVEPOINT tx");
     try {
@@ -179,7 +179,7 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
   return {
     close: () => sql.close(),
 
-    /** Импорт по source: известная карточка не меняется и не включается заново. Возвращает число новых. */
+    /** Import by source: a known card is not changed and not turned on again. Returns the number of new ones. */
     addCards: (cards: Card[]): number =>
       transaction(() => {
         let added = 0;
@@ -209,11 +209,11 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
       );
     },
     getRun,
-    /** Свежие первыми. */
+    /** Newest first. */
     listRuns: (): Run[] => all(RunRow, "SELECT * FROM runs ORDER BY started_at DESC, rowid DESC"),
-    /** Незавершённые: их поднимает night.recover(). */
+    /** Unfinished ones: night.recover() picks them up. */
     unfinishedRuns: (): Run[] => all(RunRow, "SELECT * FROM runs WHERE status = 'running' ORDER BY rowid"),
-    /** finishedAt ставится при первом переходе из running. */
+    /** finishedAt is set on the first transition out of running. */
     updateRun: (id: string, patch: RunPatch) => {
       const finished = patch.status && patch.status !== "running" ? time() : null;
       const { changes } = run(
@@ -226,8 +226,8 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
       mustChange(changes, id);
     },
     /**
-     * Обработка события runner: apply и last_seq — одна транзакция.
-     * false — событие с этим номером уже обработано, apply не вызывается.
+     * Processing of a runner event: apply and last_seq are one transaction.
+     * false: the event with this number is already processed, apply is not called.
      */
     handleEvent: (runId: string, seq: number, apply: () => void): boolean =>
       transaction(() => {
@@ -249,10 +249,10 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
       );
     },
     getDecision,
-    /** В порядке создания. */
+    /** In creation order. */
     listDecisions: (runId: string): DecisionRecord[] =>
       all(DecisionRow, "SELECT * FROM decisions WHERE run_id = ? ORDER BY rowid", runId),
-    /** Повторная запись поля итога — ошибка, и тогда не пишется ничего. */
+    /** Writing a result field again is an error, and then nothing is written. */
     recordResult: (id: string, result: DecisionResult) =>
       transaction(() => {
         const current = getDecision(id);
@@ -286,14 +286,14 @@ export function openDb(path: string, now: () => Date = () => new Date()) {
         entry.callId, entry.addressHash, time(), JSON.stringify(entry.response),
       );
     },
-    /** Проверки /try с момента since; без addressHash — по всем адресам. */
+    /** /try checks since the moment since; without addressHash: across all addresses. */
     countTries: (since: Date, addressHash?: string): number => {
       const row = sql
         .prepare("SELECT COUNT(*) AS n FROM try_log WHERE created_at >= ? AND address_hash = COALESCE(?, address_hash)")
         .get(since.toISOString(), addressHash ?? null);
       return Number(row?.n);
     },
-    /** Последний сохранённый ответ на готовый вызов. */
+    /** The last saved answer for a ready-made call. */
     savedTry: (callId: string): Decision | undefined =>
       all(
         z.object({ responseJson: json(DecisionSchema) }),

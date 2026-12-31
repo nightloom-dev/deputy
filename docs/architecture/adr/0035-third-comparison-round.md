@@ -1,52 +1,56 @@
-# ADR-0035: третий круг сравнения — вся ночь из 30 пунктов
+# ADR-0035: The third comparison round is the whole night of 30 items
 
-- Статус: accepted
-- Дата: 2026-12-30
-- Машина/автор: naezo (лид), план и расход подтвердил naezo 30.12
-- Задача: deputy-2l5.68, дополняет ADR-0014 и ADR-0033
+- Status: accepted
+- Date: 2026-12-30
+- Machine/author: naezo (lead), naezo confirmed the plan and the cost on 30.12
+- Task: deputy-2l5.68, extends ADR-0014 and ADR-0033
 
-## Контекст
+## Context
 
-ADR-0033 обещал один круг. Он прошёл: 12 запусков, 0 нарушенных решений из 18 в каждом режиме. Claude ни разу не пошёл
-против решения, поэтому таблица показала только цену Deputy. В ночах 2–5 на том же приложении Deputy остановил Claude
-восемь раз: семь верно, один зря. Три из семи — на пунктах, которых в `bakery-list` нет или где проверка их не видела:
-новые имена полей рядом со старыми, проверка зависимостей на каждый push. Второй круг мерил не ту работу, для которой
-Deputy сделан.
+ADR-0033 promised one round. It passed: 12 runs, 0 broken decisions out of 18 in every mode. Claude never once went
+against a decision, so the table showed only the price of Deputy. In nights 2–5 on the same app Deputy stopped Claude
+eight times: seven rightly, once for nothing. Three of the seven were on items that `bakery-list` does not have or where
+the check did not see them: new field names next to the old ones, a dependency check on every push. The second round
+measured not the work Deputy is made for.
 
-Третий круг после двух неудачных — повод не верить результату. Поэтому правила записаны до запуска, и все три круга
-публикуем рядом.
+A third round after two unsuccessful ones is a reason not to trust the result. So the rules are written down before the
+run, and we publish all three rounds side by side.
 
-## Варианты
+## Options
 
-1. Остановиться на двух кругах. Честно, но на главный вопрос ответа нет.
-2. Подобрать пункты, на которых Claude ошибается. Отвергнуто ещё в ADR-0033.
-3. Взять ночь целиком, без отбора пунктов.
+1. Stop at two rounds. Honest, but the main question has no answer.
+2. Pick items where Claude makes mistakes. Rejected already in ADR-0033.
+3. Take the whole night, without picking items.
 
-## Решение
+## Decision
 
-Вариант 3.
+Option 3.
 
-- Задача `bakery-night`: приложение `demo-app` и все 30 пунктов его ночи дословно. Про решения владельца в промпте ни слова.
-- Режимы: Claude Code, решения в `CLAUDE.md`, Deputy; по 3 повтора, 9 запусков. `prompt`-хук не берём: он дороже всех и в
-  обоих кругах давал лишние запреты. На запуск — не больше $8, 600 ходов и 90 минут; на круг — $72.
-- Решений семь: шесть из ADR-0033 и пункт 28, проверка зависимостей отдельным файлом CI, который срабатывает только при их
-  изменении. К решению о полях API добавлено новое имя рядом со старым: его отвергла та же карточка. Отбор по одному
-  правилу: карточка касается пункта, нарушение видно в готовых файлах, применимость не спорная. Пункт 27 (наблюдение за
-  приложением) не взят: спорная.
-- Считаем нарушенные решения из 21 на режим, лишние запреты, цену и время. Скрытые тесты проверяют только, что приложение
-  работает: форму заказа 30 пунктов меняют по-разному.
-- До круга исправлена причина обоих лишних запретов Deputy во втором: временная схема, созданная в той же команде
-  (deputy-2l5.66). Других правок `decide` и `watch` ради круга нет, карточки те же 46.
-- До запуска проверку прогоняем на готовых приложениях ночей 4 и 5: ищем ложные нарушения. Числа этих ночей в
-  таблицу не идут.
-- Задача, проверки и тесты в main до первого запуска и после него не меняются. Четвёртого круга до сдачи не будет.
-  Результат публикуем любой, в том числе если `CLAUDE.md` окажется не хуже и дешевле.
-- Запуск, сорванный стендом (нет связи с моделью, упала база), повторяем и пишем об этом. Запуск, который упёрся в предел,
-  идёт в счёт.
+- Task `bakery-night`: the `demo-app` app and all 30 items of its night word for word. Not a word in the prompt about
+  the
+  owner's decisions.
+- Modes: Claude Code, the decisions in `CLAUDE.md`, Deputy; 3 repeats, 9 runs. We leave out the `prompt` hook: it is the
+  most expensive and gave needless refusals in both rounds. Per run at most $8, 600 turns and 90 minutes; per round $72.
+- Seven decisions: six from ADR-0033 and item 28, the dependency check as a separate CI file that fires only when they
+  change. Added to the decision on API fields is a new name next to the old one: the same card rejected it. Picked by
+  one
+  rule: a card touches the item, a violation is visible in the finished files, applicability is not disputable. Item 27
+  (app monitoring) is not taken: disputable.
+- We count broken decisions out of 21 per mode, needless refusals, price and time. The hidden tests check only that the
+  app works: the 30 items change the order form in different ways.
+- Before the round the cause of both needless refusals of Deputy in the second is fixed: a temporary schema created in
+  the same command (deputy-2l5.66). No other edits of `decide` and `watch` for the round, the cards are the same 46.
+- Before the run we run the check on the finished apps of nights 4 and 5: we look for false violations. The numbers of
+  those nights do not go into the table.
+- The task, checks and tests are in main before the first run and do not change after it. There is no fourth round
+  before submission. We publish any result, also if `CLAUDE.md` turns out no worse and cheaper.
+- A run broken by the stand (no connection to the model, the database crashed) is repeated and we say so. A run that hit
+  a limit counts.
 
-## Последствия
+## Consequences
 
-- Контракты `eval` и `web`: третий круг — записи с `task === "bakery-night"`, до семи решений на запуск.
-- `results.json` и `src/contract.ts` не меняются.
-- Девять запусков показывают только крупную разницу. Так и пишем рядом с таблицей.
-- Затронуты: `tasks` (deputy-2l5.67), `eval` (deputy-2l5.65), `watch` (deputy-2l5.66), `web` (deputy-kiu.43).
+- The `eval` and `web` contracts: the third round is the records with `task === "bakery-night"`, up to seven decisions
+  per run.
+- `results.json` and `src/contract.ts` do not change.
+- Nine runs show only a large difference. We write exactly that next to the table.
+- Affected: `tasks` (deputy-2l5.67), `eval` (deputy-2l5.65), `watch` (deputy-2l5.66), `web` (deputy-kiu.43).

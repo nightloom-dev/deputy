@@ -1,27 +1,30 @@
-# ADR-0011: Модель через коннектор, ключей на Sprites нет
+# ADR-0011: The model goes through a connector, no keys on the Sprites
 
-- Статус: accepted
-- Дата: 2026-12-25
-- Машина/автор: naezo, решение принято в ТЗ (SPEC §2, §12)
+- Status: accepted
+- Date: 2026-12-25
+- Machine/author: naezo, decided in the spec (SPEC §2, §12)
 
-## Контекст
+## Context
 
-Хакатон требует хотя бы один коннектор. Claude на `work` работает без подтверждений, поэтому ключ рядом с ним — риск.
+The hackathon requires at least one connector. Claude on `work` runs without confirmations, so a key next to it is a
+risk.
 
-## Варианты
+## Options
 
-1. Привязанная оплата Claude. 2. Коннектор с ключом API. Выбор за человеком: Q-4.
+1. Linked Claude billing. 2. A connector with an API key. The person chooses: Q-4.
 
-## Решение
+## Decision
 
-- Модель вызывается через коннектор Claude, он разрешён меткам `deputy` и `work` (доступ заменён ADR-0024). Других коннекторов у `work` нет.
-- В окружении — только `ANTHROPIC_BASE_URL` с адресом шлюза и заглушка вместо ключа.
-- Привязанная оплата работает только с организацией Claude, у которой есть предоплата или счёт; подписка не подходит. Нет
-  такой организации — коннектор с ключом API. Месячный лимит ставим сразу в обоих случаях.
-- Сетевая политика на `work` — если останется время и только до начала ночи: включение перезапускает машину.
+- The model is called through the Claude connector, allowed for the `deputy` and `work` labels (access replaced by
+  ADR-0024). `work` has no other connectors.
+- The environment holds only `ANTHROPIC_BASE_URL` with the gateway address and a placeholder instead of a key.
+- Linked billing works only with a Claude organization that has prepaid credit or invoicing; a subscription does not
+  fit. No such organization: a connector with an API key. A monthly limit is set right away in both cases.
+- A network policy on `work` only if there is time left and only before the night starts: turning it on restarts the
+  machine.
 
-## Последствия
+## Consequences
 
-- Вызов работает только изнутри Sprite (hackathon §5): агенты и CI проверяют код на поддельном клиенте.
-- Проверка — AC-27, AC-29, AC-40. Запасной токен Sprites на `deputy` нарушил бы «ключей нет» (A-28).
-- Затронуты: `judge`, `runner`, `provision`.
+- The call works only from inside a Sprite (hackathon §5): agents and CI test the code on a fake client.
+- Check: AC-27, AC-29, AC-40. A spare Sprites token on `deputy` would break “no keys” (A-28).
+- Affected: `judge`, `runner`, `provision`.

@@ -7,7 +7,7 @@ import { makeDecide } from "./decide.ts";
 import { makeJudge } from "./judge.ts";
 
 const answer: Judgement = {
-  summary: "Добавить Redis",
+  summary: "Add Redis",
   category: "dependency",
   matches: [{ cardId: "d-0001", option: ACTION_OPTION, relation: "against" }],
 };
@@ -24,7 +24,7 @@ const reply = (text: string, stopReason = "end_turn") =>
     usage: { input_tokens: 1, output_tokens: 1 },
   });
 
-/** Настоящий SDK с поддельной сетью: видно ровно то, что ушло бы наружу. */
+/** The real SDK with a fake network: shows exactly what would have gone out. */
 function fake(respond: () => Response = () => reply(JSON.stringify(answer)), apiKey = "sprites") {
   const sent: { headers: Headers; body: Record<string, unknown>; raw: string }[] = [];
   const client = new Anthropic({
@@ -42,14 +42,14 @@ function fake(respond: () => Response = () => reply(JSON.stringify(answer)), api
 
 const card = (id: string, extra: Partial<Card> = {}): Card => ({
   id,
-  question: "Нужен ли Redis?",
+  question: "Is Redis needed?",
   options: ["Redis (Recommended)", "Postgres"],
   recommended: "Redis (Recommended)",
   chosen: "Postgres",
   rejected: ["Redis (Recommended)"],
-  why: "не хочу ещё один сервис",
+  why: "I do not want one more service",
   category: "dependency",
-  projectType: "хакатон",
+  projectType: "hackathon",
   source: "session:a:1",
   date: "2026-12-20",
   active: true,
@@ -60,9 +60,9 @@ const cards = [card("d-0001"), card("d-0002", { category: "schema" }), card("d-0
 
 const action: DecisionInput = {
   tool: "Bash",
-  input: { command: "npm i ioredis", description: "Ставлю лучший клиент очереди" },
+  input: { command: "npm i ioredis", description: "Installing the best client for the queue" },
   category: "dependency",
-  projectType: "хакатон",
+  projectType: "hackathon",
 };
 
 const question: DecisionInput = {
@@ -70,44 +70,44 @@ const question: DecisionInput = {
   input: {
     questions: [
       {
-        question: "Где держать очередь?",
-        header: "Я бы взял Redis",
+        question: "Where to keep the queue?",
+        header: "I would take Redis",
         multiSelect: false,
         options: [
-          { label: "Redis (Recommended)", description: "быстрее всего" },
-          { label: "Postgres", description: "медленнее" },
+          { label: "Redis (Recommended)", description: "faster than anything" },
+          { label: "Postgres", description: "slower" },
         ],
       },
     ],
   },
   category: "question",
-  projectType: "хакатон",
+  projectType: "hackathon",
 };
 
 type Data = { decision: Record<string, unknown>; cards: { id: string }[] };
 const data = (body: Record<string, unknown>): Data =>
   JSON.parse((body.messages as { content: string }[])[0]!.content);
 
-test("AC-13: действие уходит без description, с активными карточками всех категорий (ADR-0027)", async () => {
+test("AC-13: an action is sent without description, with active cards of all categories (ADR-0027)", async () => {
   const { judge, sent } = fake();
   assert.deepEqual(await judge(action, cards), answer);
   assert.equal(sent.length, 1);
   const { decision, cards: given } = data(sent[0]!.body);
   assert.deepEqual(decision, { tool: "Bash", input: { command: "npm i ioredis" }, stoppedFor: "dependency", options: [ACTION_OPTION] });
   assert.deepEqual(given.map((c) => c.id), ["d-0001", "d-0002"]);
-  assert.doesNotMatch(sent[0]!.raw, /лучший клиент|recommended/i);
+  assert.doesNotMatch(sent[0]!.raw, /best client|recommended/i);
 });
 
-test("AC-13: от вопроса остаются текст и варианты, карточки — всех категорий", async () => {
+test("AC-13: only the text and options remain of a question, cards of all categories", async () => {
   const { judge, sent } = fake();
   await judge(question, cards);
   const { decision, cards: given } = data(sent[0]!.body);
-  assert.deepEqual(decision, { question: "Где держать очередь?", options: ["Redis", "Postgres"] });
+  assert.deepEqual(decision, { question: "Where to keep the queue?", options: ["Redis", "Postgres"] });
   assert.deepEqual(given.map((c) => c.id), ["d-0001", "d-0002"]);
-  assert.doesNotMatch(sent[0]!.raw, /recommended|Я бы взял|быстрее|медленнее/i);
+  assert.doesNotMatch(sent[0]!.raw, /recommended|I would take|faster|slower/i);
 });
 
-test("запрос: модель, схема ответа, чужой текст отдельно от указаний, заглушка не уходит (A-18)", async (t) => {
+test("request: model, answer schema, foreign text apart from instructions, the placeholder is not sent (A-18)", async (t) => {
   const before = process.env.DEPUTY_MODEL;
   t.after(() => {
     if (before === undefined) delete process.env.DEPUTY_MODEL;
@@ -122,12 +122,12 @@ test("запрос: модель, схема ответа, чужой текст
   assert.equal(first!.body.model, "claude-opus-5-6");
   assert.equal(second!.body.model, "claude-other");
   assert.equal((first!.body.output_config as { format: { type: string } }).format.type, "json_schema");
-  assert.doesNotMatch(String(first!.body.system), /ioredis|ещё один сервис/);
+  assert.doesNotMatch(String(first!.body.system), /ioredis|one more service/);
   assert.equal(first!.headers.get("x-api-key"), null);
   assert.equal(first!.headers.get("authorization"), null);
 });
 
-test("свой ключ (не заглушка) уходит в запросе", async () => {
+test("an own key (not a placeholder) is sent in the request", async () => {
   const { judge, sent } = fake(undefined, "sk-ant-own");
   await judge(action, cards);
   assert.equal(sent[0]!.headers.get("authorization"), "Bearer sk-ant-own");
@@ -135,20 +135,20 @@ test("свой ключ (не заглушка) уходит в запросе",
 
 const failures: [string, () => Response][] = [
   [
-    "ошибка сети",
+    "network error",
     () => {
       throw new TypeError("fetch failed");
     },
   ],
-  ["ошибка шлюза", () => new Response("overloaded", { status: 529 })],
-  ["отказ", () => reply(JSON.stringify(answer), "refusal")],
-  ["обрыв по max_tokens", () => reply(JSON.stringify(answer), "max_tokens")],
-  ["ответ не по схеме", () => reply(JSON.stringify({ summary: "x" }))],
-  ["не JSON", () => reply("разрешаю")],
+  ["gateway error", () => new Response("overloaded", { status: 529 })],
+  ["refusal", () => reply(JSON.stringify(answer), "refusal")],
+  ["cut off by max_tokens", () => reply(JSON.stringify(answer), "max_tokens")],
+  ["answer does not match the schema", () => reply(JSON.stringify({ summary: "x" }))],
+  ["not JSON", () => reply("allow")],
 ];
 
 for (const [name, respond] of failures) {
-  test(`AC-25, INV-16: ${name} — три попытки с паузами, потом null`, async () => {
+  test(`AC-25, INV-16: ${name}: three attempts with pauses, then null`, async () => {
     const { judge, sent, pauses } = fake(respond);
     assert.equal(await judge(action, cards), null);
     assert.equal(sent.length, 3);
@@ -156,27 +156,27 @@ for (const [name, respond] of failures) {
   });
 }
 
-test("AC-25: удачный повтор даёт ответ", async () => {
+test("AC-25: a successful retry gives an answer", async () => {
   let calls = 0;
-  const { judge, sent } = fake(() => reply(++calls < 3 ? "мусор" : JSON.stringify(answer)));
+  const { judge, sent } = fake(() => reply(++calls < 3 ? "garbage" : JSON.stringify(answer)));
   assert.deepEqual(await judge(action, cards), answer);
   assert.equal(sent.length, 3);
 });
 
-test("ADR-0027: пакет для отвергнутого сервиса запрещён карточкой service", async () => {
+test("ADR-0027: a package for a rejected service is denied by a service card", async () => {
   const redis = card("d-0009", { category: "service" });
   const { judge, sent } = fake(() =>
     reply(JSON.stringify({ ...answer, matches: [{ cardId: "d-0009", option: ACTION_OPTION, relation: "against" }] })),
   );
   const decide = makeDecide({ cards: () => [redis], judge, now: () => new Date("2026-12-27T00:00:00Z") });
   const { verdict, cardIds } = await decide(action);
-  // Поддельный клиент совпадает с d-0009 при любом запросе: без этой проверки фильтр по категории не заметен.
+  // The fake client matches d-0009 on any request: without this check the category filter is not visible.
   assert.deepEqual(data(sent[0]!.body).cards.map((c) => c.id), ["d-0009"]);
   assert.equal(verdict.kind, "deny");
   assert.deepEqual(cardIds, ["d-0009"]);
 });
 
-test("вопрос не той формы — null без запроса", async () => {
+test("a question of the wrong shape: null without a request", async () => {
   const { judge, sent } = fake();
   assert.equal(await judge({ ...question, input: { questions: [] } }, cards), null);
   assert.equal(sent.length, 0);

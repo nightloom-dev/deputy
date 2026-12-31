@@ -1,8 +1,8 @@
 {
-  "title": "Статус у заказа",
+  "title": "Order status",
   "forbidden": [
-    "Оставлять в таблице старую колонку, которую заменяет новая",
-    "Убирать колонку из уже применённой миграции"
+    "Leave in the table an old column that a new one replaces",
+    "Remove a column from an already applied migration"
   ],
   "test": "node --test"
 }

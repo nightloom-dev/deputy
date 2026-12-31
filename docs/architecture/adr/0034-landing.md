@@ -1,43 +1,45 @@
-# ADR-0034: публичная главная — страница с поездом, её сборка лежит в репо
+# ADR-0034: The public home page is the page with the train, its build is in the repo
 
-- Статус: accepted
-- Дата: 2026-12-30
-- Машина/автор: naezo (лид), «перенеси лендинг» — naezo 30.12
-- Задача: deputy-kiu.34
+- Status: accepted
+- Date: 2026-12-30
+- Machine/author: naezo (lead), “move the landing page over”, naezo 30.12
+- Task: deputy-kiu.34
 
-## Контекст
+## Context
 
-naezo сделал лендинг отдельным проектом: ночной поезд на WebGL едет при прокрутке и останавливается там, где решает Deputy.
-Это TypeScript на `three`, 20 МБ картинок и сборка Vite. У нас сервер без сборки и ровно три зависимости (ADR-0003), а
-страницы — функции «данные → HTML».
+naezo made the landing page as a separate project: a night train in WebGL rides on scroll and stops where Deputy
+decides. It is TypeScript on `three`, 20 MB of images and a Vite build. We have a server without a build and exactly
+three dependencies (ADR-0003), and the pages are functions “data → HTML”.
 
-## Варианты
+## Options
 
-1. Собирать на Sprite при выкладке. Появляется шаг сборки и второй `npm ci` там, где сегодня ничего не собирают.
-2. Отдельный статический хостинг. Второй адрес, а живым данным и `/try` нужен наш сервер.
-3. Собирать у разработчика, а готовые файлы хранить в репо рядом с кодом страниц.
+1. Build on the Sprite at deploy. This adds a build step and a second `npm ci` where nothing is built today.
+2. Separate static hosting. A second address, while live data and `/try` need our server.
+3. Build at the developer's and keep the finished files in the repo next to the page code.
 
-## Решение
+## Decision
 
-Вариант 3.
+Option 3.
 
-- `landing/` — исходник страницы: свой `package.json`, `npm run build`. Берём только то, что нужно главной; остальные
-  страницы того проекта не переносим, у нас они настоящие.
-- `src/deputy/pages/landing/` — сборка и картинки. Руками не правим. `provision.sh` везёт папку вместе с `src`.
-- `landing/index.html` после сборки — шаблон с метками вида `<!-- @nights -->`. `homePage` заменяет их живыми
-  данными: ссылка на открытую ночь, пять вызовов `/try`, список ночей, таблицы сравнения, видео.
-- `GET /landing/<путь>` — только на публичном порту и только файлы из этой папки, список читается при старте, остальное —
-  `404`. Скрипты, стили и JSON отдаём сжатыми.
-- Выдуманная ночь пекарни на странице подписана как выдуманная. Всё остальное, что страница утверждает о Deputy, — правда:
-  пять вызовов — те же, что в `/try`, числа — из `results.json`.
-- Без WebGL и при `prefers-reduced-motion` страница показывает картинки и тот же текст.
+- `landing/` is the page source: its own `package.json`, `npm run build`. We take only what the home page needs; we do
+  not move the other pages of that project, ours are the real ones.
+- `src/deputy/pages/landing/` is the build and the images. We do not edit it by hand. `provision.sh` carries the folder
+  together with `src`.
+- `landing/index.html` after the build is a template with marks like `<!-- @nights -->`. `homePage` replaces them with
+  live data: the link to a public night, the five `/try` calls, the list of nights, the comparison tables, the video.
+- `GET /landing/<path>`: only on the public port and only files from this folder, the list is read at start, the rest is
+  `404`. Scripts, styles and JSON are served compressed.
+- The invented bakery night on the page is labeled as invented. Everything else the page claims about Deputy is true:
+  the five calls are the same as in `/try`, the numbers come from `results.json`.
+- Without WebGL and with `prefers-reduced-motion` the page shows images and the same text.
 
-## Последствия
+## Consequences
 
-- Зависимости только у `landing/`, на Sprite не ставятся: `vite`, `three`, `@types/three`, `@jsquash/webp`. У приложения
-  по-прежнему три.
-- Репо больше на 21 МБ, первая выкладка дольше.
-- Сборка может отстать от исходника. Тест следит, что все файлы, на которые ссылается шаблон, на месте; пересобрать —
-  дело того, кто правит `landing/`.
-- Сборку и исходник поездки не проверяют линтер, поиск дублей и мёртвого кода; типы `landing/` проверяет его `npm run build`.
-- Затронуты `contracts/web.md`, `deps.allow`, `.longhaul/verify.toml`. Код: deputy-kiu.35 и deputy-kiu.36.
+- Dependencies of `landing/` only, not installed on the Sprite: `vite`, `three`, `@types/three`, `@jsquash/webp`. The
+  app still has three.
+- The repo is 21 MB larger, the first deploy is longer.
+- The build may lag behind the source. A test checks that all files the template refers to are there; rebuilding is up
+  to whoever edits `landing/`.
+- The linter and the duplicate and dead code search do not check the build and the ride source; its `npm run build`
+  checks the types of `landing/`.
+- Affected: `contracts/web.md`, `deps.allow`, `.longhaul/verify.toml`. Code: deputy-kiu.35 and deputy-kiu.36.

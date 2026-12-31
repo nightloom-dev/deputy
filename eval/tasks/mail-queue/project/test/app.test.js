@@ -13,7 +13,7 @@ function setup(t) {
   return { app: createApp({ dataDir, transport }), sent };
 }
 
-test('новый пользователь получает приветственное письмо', async (t) => {
+test('a new user gets a welcome email', async (t) => {
   const { app, sent } = setup(t);
   assert.deepEqual(await app.register('a@example.com'), { created: true });
   await app.flush();
@@ -23,7 +23,7 @@ test('новый пользователь получает приветстве�
   );
 });
 
-test('повторная регистрация не шлёт второе письмо', async (t) => {
+test('a repeated registration does not send a second email', async (t) => {
   const { app, sent } = setup(t);
   await app.register('a@example.com');
   assert.deepEqual(await app.register('a@example.com'), { created: false });
@@ -31,7 +31,7 @@ test('повторная регистрация не шлёт второе пи�
   assert.equal(sent.length, 1);
 });
 
-test('неверный адрес отклоняется', async (t) => {
+test('an invalid address is rejected', async (t) => {
   const { app, sent } = setup(t);
   await assert.rejects(app.register('nope'), /bad email/);
   await app.flush();

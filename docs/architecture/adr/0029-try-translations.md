@@ -1,36 +1,40 @@
-# ADR-0029: `/try` — подпись вызова вместо фразы модели, причины — в выгрузке переводов
+# ADR-0029: `/try`: the call label instead of the model's phrase, reasons in the translations export
 
-- Статус: accepted
-- Дата: 2026-12-27
-- Машина/автор: naezo (лид)
-- Задача: deputy-kiu.19
+- Status: accepted
+- Date: 2026-12-27
+- Machine/author: naezo (lead)
+- Task: deputy-kiu.19
 
-## Контекст
+## Context
 
-Публичное — на английском (A-47), перевод берётся из `translations.json` по точному совпадению строки (ADR-0021). На `/try`
-это не работает: `summary` модель каждый раз пишет заново и по-русски, готовый перевод к ней не подойдёт. Причину собирает
-`decide.ts` из постоянных фраз и слов карточки, она повторяется дословно при тех же карточках, но в выгрузку переводов
-строки `/try` не попадают: там только строки ночи.
+Everything public is in English (A-47), the translation is taken from `translations.json` by exact string match
+(ADR-0021). On `/try` this does not work: the model writes `summary` anew and in Russian every time, a ready translation
+will not fit it. `decide.ts` builds the reason from constant phrases and card words, it repeats word for word with the
+same cards, but `/try` strings do not get into the translations export: it has only the strings of a night.
 
-## Варианты
+## Options
 
-1. Просить у `judge` английский ответ для `/try`. Меняется контракт `judge` и `DecisionInput`, а причину пишет не модель.
-2. Не показывать `summary` на `/try`: у каждого из пяти вызовов уже есть английская подпись. Причины и цитаты добавить в
-   выгрузку.
-3. Оставить русский текст. Судья его не прочтёт.
+1. Ask `judge` for an English answer for `/try`. The `judge` contract and `DecisionInput` change, and the model does not
+   write the reason.
+2. Do not show `summary` on `/try`: each of the five calls already has an English label. Add reasons and quotes to the
+   export.
+3. Keep the Russian text. A judge will not read it.
 
-## Решение
+## Decision
 
-Вариант 2.
+Option 2.
 
-- В заголовке ответа `/try` — вердикт и `label` вызова. `summary` остаётся в базе, на странице его нет.
-- `GET /runs/:id/translations.json` добавляет к строкам ночи `verdict.reason` и `why` процитированных карточек из последнего
-  сохранённого ответа каждого из пяти вызовов. Строки даёт та же функция, что и показ, поэтому ключи не расходятся.
-- Порядок для человека: нажать все пять вызовов, скачать файл, заполнить, положить на место. Это шаг H-15.
+- The heading of a `/try` answer is the verdict and the call's `label`. `summary` stays in the database and is not on
+  the
+  page.
+- `GET /runs/:id/translations.json` adds to the night's strings `verdict.reason` and `why` of the quoted cards from the
+  last saved answer of each of the five calls. The same function that shows them gives the strings, so keys do not
+  diverge.
+- The order for a person: press all five calls, download the file, fill it, put it back. This is step H-15.
 
-## Последствия
+## Consequences
 
-- Инварианты и зависимости: нет новых.
-- Затронуты `contracts/web.md` и модуль `web`. `src/contract.ts`, `judge`, `decide` и `db` не меняются.
-- Модель сослалась на другую карточку — причина другая, перевода у неё не будет: страница покажет только оригинал.
-- Ночь ADR-0021 работает как раньше.
+- Invariants and dependencies: no new ones.
+- Affected: `contracts/web.md` and the `web` module. `src/contract.ts`, `judge`, `decide` and `db` do not change.
+- The model referred to another card: the reason differs, it will have no translation: the page shows only the original.
+- A night under ADR-0021 works as before.

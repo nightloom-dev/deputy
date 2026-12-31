@@ -1,45 +1,49 @@
-# ADR-0031: отложенное в отчёте словами, чтение `.claude` проекта — не решение
+# ADR-0031: Held actions in the report in plain words, reading the project's `.claude` is not a decision
 
-- Статус: accepted
-- Дата: 2026-12-30
-- Машина/автор: naezo (лид), по замечаниям владельца к отчёту третьей ночи
-- Задача: deputy-2l5.35
+- Status: accepted
+- Date: 2026-12-30
+- Machine/author: naezo (lead), from the owner's remarks on the third night's report
+- Task: deputy-2l5.35
 
-## Контекст
+## Context
 
-naezo разбирает отчёт третьей ночи (H-10). У отложенного действия стоят «Agree» и серый «Redo»: выбор из одной кнопки.
-Заголовок строки — сырая команда на четыре строки, причина «this cannot be undone» не объясняет, что случилось. Первым в
-отчёте стоит `ls -la . .claude`: команда только читает, а названа необратимой, потому что INV-18 относит к `irreversible`
-всё, что касается настроек Claude (A-65). AC-28 требует защиты от правки.
+naezo goes through the third night's report (H-10). A held action has “Agree” and a grey “Redo”: a choice of one button.
+The line heading is a raw four-line command, the reason “this cannot be undone” does not explain what happened. First in
+the report is `ls -la . .claude`: the command only reads but is called irreversible, because INV-18 puts into
+`irreversible` everything that touches Claude settings (A-65). AC-28 requires protection from editing.
 
-Судьи читают по-английски, а в закрытом отчёте, который попадёт в видео, карточки владельца на русском без перевода.
+Judges read English, and in the private report, which will get into the video, the owner's cards are in Russian without
+a translation.
 
-## Варианты
+## Options
 
-Кнопки у отложенного:
+Buttons on a held action:
 
-1. Убрать «Redo», оставить отметку «просмотрено» и сказать, что делать дальше.
-2. Кнопка «выполнить сейчас»: `runner` запускает отложенную команду. SPEC §1 и ADR-0008 относят push и деплой к работе
-   вне рамок. Нужны новый маршрут `runner`, поле итога в базе и защита от запуска в уже другом проекте.
+1. Remove “Redo”, keep a “seen” mark and say what to do next.
+2. A “run now” button: `runner` runs the held command. SPEC §1 and ADR-0008 put push and deploy out of scope. It needs a
+   new `runner` route, an outcome field in the database and protection from running in an already different project.
 
-Описание отложенного: от `judge`, как у остальных решений, или таблица фраз по виду команды. Таблица не покроет составные
-команды.
+Description of a held action: from `judge`, as for other decisions, or a table of phrases by command kind. A table does
+not cover compound commands.
 
-## Решение
+## Decision
 
-- Кнопки — вариант 1. У отложенного одна кнопка «Got it»; в базу идёт прежний `agree`. Вариант 2 — только по слову
-  человека: он меняет рамки SPEC §1.
-- На виду в отчёте — что хотел Claude, решение, причина и карточки. Команда, путь и сырой вход лежат в «Details».
-- `night` после записи `held` зовёт `decide` и берёт из ответа только `summary`. Вердикт остаётся `hold`: модель и карточки
-  необратимое не разрешают (ADR-0008, INV-15). Паузы и чекпоинта нет, сбой модели оставляет `summary` пустым.
-- `summary` от `judge` описывает, что изменится для проекта, без команд.
-- Чтение `.claude` самого проекта — не решение. Запись туда — `irreversible`. `/opt/deputy`, `~/.claude`, `~/.claude.json` и
-  `/etc/claude-code` защищены и от чтения: там журнал решений, вход в Claude и правила машины.
-- Закрытый отчёт показывает перевод рядом с фразой владельца так же, как публичная страница: из `translations.json`
-  (ADR-0021). Сама фраза не меняется.
+- Buttons: option 1. A held action has one button, “Got it”; the former `agree` goes into the database. Option 2 only on
+  a person's word: it changes the scope of SPEC §1.
+- In view in the report: what Claude wanted, the decision, the reason and the cards. The command, the path and the raw
+  input are under “Details”.
+- After recording `held`, `night` calls `decide` and takes only `summary` from the answer. The verdict stays `hold`: the
+  model and cards do not allow the irreversible (ADR-0008, INV-15). There is no pause or checkpoint, a model failure
+  leaves `summary` empty.
+- `summary` from `judge` describes what changes for the project, without commands.
+- Reading the project's own `.claude` is not a decision. Writing there is `irreversible`. `/opt/deputy`, `~/.claude`,
+  `~/.claude.json` and `/etc/claude-code` are protected from reading too: they hold the decision log, the Claude sign-in
+  and the machine rules.
+- The private report shows a translation next to the owner's phrase the same way as the public page: from
+  `translations.json` (ADR-0021). The phrase itself does not change.
 
-## Последствия
+## Consequences
 
-- Инварианты: INV-18 уточнён. Зависимостей нет, `src/contract.ts`, маршруты и схема базы не меняются.
-- Один вызов модели на каждое отложенное действие. Старые ночи остаются без описания: записи не переписываются.
-- Затронуты A-51, A-65, `contracts/web.md`.
+- Invariants: INV-18 is refined. No dependencies, `src/contract.ts`, routes and the database schema do not change.
+- One model call per held action. Old nights stay without a description: records are not rewritten.
+- Affected: A-51, A-65, `contracts/web.md`.

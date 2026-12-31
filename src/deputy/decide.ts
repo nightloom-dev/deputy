@@ -1,4 +1,4 @@
-// Правила решения (SPEC §8, contracts/decide.md): модель сопоставляет, код решает.
+// Decision rules (SPEC §8, contracts/decide.md): the model matches, the code decides.
 import { ACTION_OPTION } from "../contract.ts";
 import type { Card, Category, Decision, DecisionInput, Judge, Judgement } from "../contract.ts";
 
@@ -7,19 +7,19 @@ const EXPENSIVE: ReadonlySet<Category> = new Set(["service", "schema", "public_a
 const CHECK_FIRST = "check this first";
 
 type Question = { question: string; options: { label: string }[] };
-/** Совпадение, прошедшее отбор: card есть, включена и с фразой владельца. */
+/** A match that passed the selection: the card exists, is on and has the owner's phrase. */
 type Match = { card: Card; option: string; relation: "for" | "against" };
 type Choice = { option: string; checkFirst: boolean };
 
 const clean = (label: string) => label.replace(/\s*\(recommended\)/i, "").trim();
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 const day = (date: string) => Math.floor(Date.parse(date) / DAY_MS);
-/** Несуществующий день (30 февраля) Date.parse молча переносит на следующий месяц — сверяем с разобранным. */
+/** Date.parse silently moves a nonexistent day (30 February) to the next month: compare with what was parsed. */
 const readable = (date: string) =>
   /^\d{4}-\d{2}-\d{2}($|T)/.test(date) &&
   !Number.isNaN(Date.parse(date)) &&
   new Date(date.slice(0, 10)).toISOString().startsWith(date.slice(0, 10));
-/** Дату не прочитать — карточка не должна помогать разрешению: «против» — самая свежая, «за» — самая старая. */
+/** An unreadable date must not help to allow: “against” counts as the newest, “for” as the oldest. */
 const cardDay = ({ card, relation }: Pick<Match, "card" | "relation">) =>
   readable(card.date) ? day(card.date) : relation === "against" ? Infinity : -Infinity;
 
@@ -57,18 +57,18 @@ function validMatches(judged: Judgement, cards: Card[], options: string[]): Matc
   for (const { cardId, option, relation } of judged.matches) {
     const card = cards.find((c) => c.id === cardId);
     if (!card?.active || card.why.trim() === "" || !options.includes(clean(option))) continue;
-    // повтор той же связи в ответе модели не добавляет веса
+    // a repeat of the same link in the model answer adds no weight
     found.set(JSON.stringify([cardId, clean(option), relation]), { card, option: clean(option), relation });
   }
   return [...found.values()];
 }
 
-/** Правила 5–7. recommended — запасной вариант, если свежие карточки отвергли все. */
+/** Rules 5–7. recommended is the fallback option if the newest cards rejected all. */
 function choose(options: string[], matches: Match[], sums: number[], recommended: string): Choice {
   const best = Math.max(...sums);
   const top = options.filter((_, i) => sums[i] === best);
   if (best > 0) return { option: top[0]!, checkFirst: false };
-  // best < 0: отвергнуты все, остальных нет (ADR-0017)
+  // best < 0: all are rejected, there are no others (ADR-0017)
   if (sums.some((sum) => sum < 0)) return { option: top[0]!, checkFirst: top.length > 1 || best < 0 };
 
   const newest = Math.max(...matches.map(cardDay));
@@ -80,32 +80,32 @@ function choose(options: string[], matches: Match[], sums: number[], recommended
   return option === undefined ? { option: recommended, checkFirst: true } : { option, checkFirst: false };
 }
 
-/** Комментарий, строка, имя в кавычках, $$-тело; последние три ветки — всё, что осталось незакрытым, и метакоманды psql. */
+/** Comment, string, quoted name, $$ body; the last three branches: all that stayed unclosed, and psql metacommands. */
 const SQL_TOKEN =
   /--[^\n\r]*|\/\*[\s\S]*?\*\/|'[^']*'|"[^"]*"|(?<![\w$])\$([a-z_]\w*|)\$[\s\S]*?\$\1\$|\/\*|(?<![\w$])\$(?:[a-z_]\w*)?\$|['"\\]/gi;
 const NAME = String.raw`([\w."]+)`;
 
-/** Команды файла без комментариев; строки пусты, имена в кавычках — в hex. null — не разобрали. */
+/** The file's statements without comments; strings empty, quoted names in hex. null: not parsed. */
 function statements(sql: string): string[] | null {
   let broken = false;
   const masked = sql.replace(SQL_TOKEN, (token) => {
     if (token.startsWith("--")) return " ";
     if (token.startsWith("/*") && token.length > 3) {
-      broken ||= token.includes("/*", 2); // вложенные комментарии не разбираем
+      broken ||= token.includes("/*", 2); // nested comments are not parsed
       return " ";
     }
-    // одинокая кавычка, `\`, незакрытые /* и $$; `\'` перед концом строки значит разное в E'…'
+    // a lone quote, `\`, unclosed /* and $$; `\'` before the end of a string means different things in E'…'
     if (token.length < 2 || token === "/*" || /^\$\w*\$$/.test(token) || token.endsWith("\\'")) broken = true;
     if (!token.startsWith('"')) return "''";
     const name = token.slice(1, -1);
-    // `"default"` в кавычках — имя колонки, а не её значение по умолчанию
+    // `"default"` in quotes is a column name, not its default value
     return /^[a-z_]\w*$/.test(name) && name !== "default" ? name : `"${Buffer.from(name).toString("hex")}"`;
   });
   if (broken) return null;
   return masked.toLowerCase().split(";").map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
 }
 
-/** Части через запятую вне скобок; содержимое скобок заменено на #. */
+/** Parts separated by commas outside parentheses; the content of parentheses is replaced by #. */
 function topLevel(text: string): string[] {
   let flat = text;
   for (let previous = ""; previous !== flat; ) {
@@ -115,18 +115,18 @@ function topLevel(text: string): string[] {
   return flat.split(",").map((part) => part.replace(/\s+/g, " ").trim());
 }
 
-/** ADR-0032: миграция, в которой каждая команда только добавляет. Не уверены — false. */
+/** ADR-0032: a migration in which every statement only adds. Not sure: false. */
 export function onlyAdds({ tool, input }: Pick<DecisionInput, "tool" | "input">): boolean {
   if (tool !== "Write" || !isObject(input) || typeof input.content !== "string") return false;
   const all = statements(input.content);
   if (all === null || all.length === 0) return false;
   const tables = new Set<string>();
-  const columns = new Set<string>(); // «таблица колонка»
-  // `if not exists` ничего не обещает: таблица или колонка могла быть раньше и с данными
+  const columns = new Set<string>(); // “table column”
+  // `if not exists` promises nothing: the table or column could have been there before, with data
   return all.every((sql) => {
     if (/^(begin|commit)$/.test(sql)) return true;
     if (/^create (table|index|unique index|sequence|type|view|extension)\b/.test(sql)) {
-      // `create table … as with d as (update …)` меняет старые строки; `on update` — часть внешнего ключа
+      // `create table … as with d as (update …)` changes old rows; `on update` is part of a foreign key
       if (/\b(delete from|insert into|merge into)\b|(?<!\bon )\bupdate\b/.test(sql)) return false;
       const table = new RegExp(`^create table ${NAME}`).exec(sql)?.[1];
       if (table && table !== "if") tables.add(table);
@@ -144,7 +144,7 @@ export function onlyAdds({ tool, input }: Pick<DecisionInput, "tool" | "input">)
       });
     }
     const updated = new RegExp(`^update ${NAME} set (.+)$`).exec(sql);
-    // каждая часть после запятой обязана быть присвоением: `from a, b` тоже даст false
+    // every part after a comma must be an assignment: `from a, b` also gives false
     return (
       updated !== null &&
       topLevel(updated[2]!).every((part) => {
@@ -155,12 +155,12 @@ export function onlyAdds({ tool, input }: Pick<DecisionInput, "tool" | "input">)
   });
 }
 
-/** ID, дата, дословная фраза владельца и его выбор; из ответа модели сюда ничего не попадает. */
+/** ID, date, the owner's verbatim phrase and choice; nothing from the model answer gets in here. */
 function refusal(matches: Match[]): { text: string; cardIds: string[] } {
   const cards = [...new Set(matches.filter((m) => m.relation === "against").map((m) => m.card))];
   const quotes = cards.map((card) => {
     const date = readable(card.date) ? card.date.slice(0, 10) : "date unknown";
-    // у ответа на вопрос фраза и есть выбор: без пометки Claude читает её как запрет (A-67)
+    // for an answer to a question the phrase is the choice: without a label Claude reads it as a ban (A-67)
     const phrase = card.why === card.chosen ? "" : ` “${card.why}”`;
     const choice = card.chosen === null ? "" : `, the owner chose: “${card.chosen}”`;
     return `${card.id} (${date})${phrase}${choice}`;
@@ -171,7 +171,7 @@ function refusal(matches: Match[]): { text: string; cardIds: string[] } {
   };
 }
 
-/** A-50: модель не дала summary — собираем из инструмента и его входа, без description. */
+/** A-50: the model gave no summary, so build it from the tool and its input, without description. */
 function ownSummary({ tool, input }: DecisionInput): string {
   const fields = isObject(input) ? input : {};
   const [first] = questionsOf(input);
@@ -183,7 +183,7 @@ function hold(summary: string, basis: "none" | "error", reason: string): Decisio
   return { verdict: { kind: "hold", reason }, summary, basis, cardIds: [], needsOwner: true };
 }
 
-/** Чистые правила сверху вниз: ни сети, ни часов, ни базы. Вопрос на входе ровно один. */
+/** Pure rules top to bottom: no network, no clock, no database. Exactly one question on input. */
 export function applyRules(input: DecisionInput, cards: Card[], judged: Judgement | null, now: Date): Decision {
   const isAsk = input.category === "question";
   const summary = judged?.summary ?? ownSummary(input);
@@ -234,7 +234,7 @@ export function applyRules(input: DecisionInput, cards: Card[], judged: Judgemen
     const verdict = answer(choice.option, choice.checkFirst ? `${lead}, ${CHECK_FIRST}` : lead);
     return { verdict, summary, basis: "cards", cardIds, needsOwner: choice.checkFirst };
   }
-  // у действия вариант один: отвергнут суммой или, при нуле, самой свежей карточкой (тогда choose берёт запасной)
+  // an action has one option: rejected by the sum or, at zero, by the newest card (then choose takes the fallback)
   if (sums[0]! < 0 || choice.checkFirst) {
     const { text, cardIds: refusedIds } = refusal(matches);
     const verdict = { kind: "deny" as const, reason: `${text}. Pick another way` };
@@ -244,7 +244,7 @@ export function applyRules(input: DecisionInput, cards: Card[], judged: Judgemen
   return { verdict, summary, basis: "cards", cardIds, needsOwner: false };
 }
 
-/** Один Verdict на все вопросы вызова (A-23): хоть один hold — весь вызов hold. */
+/** One Verdict for all questions of a call (A-23): a single hold makes the whole call hold. */
 function combine(decisions: Decision[]): Decision {
   const held = decisions.filter((d) => d.verdict.kind === "hold");
   const basis = (["error", "cards"] as const).find((b) => decisions.some((d) => d.basis === b)) ?? "none";
@@ -264,7 +264,7 @@ function combine(decisions: Decision[]): Decision {
 export function makeDecide(deps: { cards: () => Card[]; judge: Judge; now: () => Date }) {
   const one = async (input: DecisionInput) => {
     const cards = deps.cards();
-    const judged = await deps.judge(input, cards).catch(() => null); // сбой не превращается в разрешение
+    const judged = await deps.judge(input, cards).catch(() => null); // a failure does not turn into permission
     return applyRules(input, cards, judged, deps.now());
   };
   return async (input: DecisionInput): Promise<Decision> => {

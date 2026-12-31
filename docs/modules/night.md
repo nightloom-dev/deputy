@@ -1,37 +1,40 @@
-# Модуль night
+# Module night
 
-- Владелец: naezo (см. OWNERS)
-- Пути: `src/deputy/night.ts`, `src/deputy/night.test.ts`
-- Контракты: своего нет, потребляет `contracts/runner.md`, `contracts/decide.md`, `contracts/sprites.md`, `contracts/db.md`
-- Связанные ADR: ADR-0005, ADR-0006, ADR-0010, ADR-0019
-- Для карточки: `read: docs/spec/SPEC.md#4. Как, docs/spec/SPEC.md#7. Оркестратор, docs/architecture/contracts/runner.md#Контракт, docs/architecture/contracts/sprites.md#Контракт, docs/architecture/contracts/db.md#Контракт, docs/architecture/contracts/decide.md#Контракт` и нужные сценарии из AC-21 … AC-26
+- Owner: naezo (see OWNERS)
+- Paths: `src/deputy/night.ts`, `src/deputy/night.test.ts`
+- Contracts: none of its own, consumes `contracts/runner.md`, `contracts/decide.md`, `contracts/sprites.md`, `contracts/db.md`
+- Related ADRs: ADR-0005, ADR-0006, ADR-0010, ADR-0019
+- For the card: `read: docs/spec/SPEC.md#4, docs/spec/SPEC.md#7, docs/architecture/contracts/runner.md#Contract, docs/architecture/contracts/sprites.md#Contract, docs/architecture/contracts/db.md#Contract, docs/architecture/contracts/decide.md#Contract` and the needed scenarios from AC-21 … AC-26
 
-## Назначение
+## Purpose
 
-Цикл ночи, восстановление после сбоев и переделка. SPEC §14, A5 и A8.
+The night loop, recovery from failures and redo. SPEC §14, A5 and A8.
 
-## Публичный API
+## Public API
 
-Начать ночь; продолжить незавершённое при старте; переделать решение. Эти функции зовёт `web`.
+Start a night; continue the unfinished on start; redo a decision. `web` calls these functions.
 
-Необязательный `appUrl(sprite)` — адрес приложения, пишется в `runs.app_url` при создании запуска (A-63).
+Optional `appUrl(sprite)`: the app address, written to `runs.app_url` when a run is created (A-63).
 
-Для точки входа (`src/deputy/server.ts`): `makeKeepAwake()` из `night.ts` — настоящий keep-awake, его передают в
-`makeNight` аргументом `keepAwake`.
+For the entry point (`src/deputy/server.ts`): `makeKeepAwake()` from `night.ts` is the real keep-awake, passed to
+`makeNight` as the `keepAwake` argument.
 
-## Зависит от
+## Depends on
 
-`src/contract.ts`; `decide`, `sprites`, `db`, HTTP-клиент runner, keep-awake и часы — аргументами.
+`src/contract.ts`; `decide`, `sprites`, `db`, the runner HTTP client, keep-awake and the clock are arguments.
 
-## Заметки для воркера
+## Notes for the worker
 
-- Режь на задачи: обычный цикл; сбои и восстановление; лимиты; переделка. Каждая — со своим набором AC.
-- Порядок неизменен: запись `pending` → чекпоинт → решение → запись итога → `resume`. На нём держится восстановление.
-- Таблица «Сбои» SPEC §7 — это список тестов. Поддельный runner умеет рвать соединение, падать и повторять события.
-- При старте: решение `pending` без итога — решить заново и продолжить; итог есть, а `resume` не дошёл — отправить снова. На `409` смотри `/state`.
-- Перезапуск `work` продолжаем один раз за запуск: признак — `runs.continued`, а не память (ADR-0019).
-- Чекпоинт не создался — ночь идёт дальше, у решения нет `checkpoint_id`, причина сохранена.
-- Лимиты ночи — `NightLimits`. В `limits` отрезка идёт остаток: из него вычтены `costUsd` и `turns` прошлых отрезков. Время вышло — `POST /stop`.
-- Переделка: ответ владельца идёт в `resume` напрямую, без `decide()` (A-43). События форка читаем с номера `deferred` исходного решения, чужой `runId` пропускаем (A-41).
-- Keep-awake: 15 минут, продление каждые 10, отпустить в конце — и при ошибке тоже.
-- Таймеры в тестах подставные.
+- Split into tasks: the normal loop; failures and recovery; limits; redo. Each with its own set of ACs.
+- The order is fixed: `pending` record → checkpoint → decision → write result → `resume`. Recovery rests on it.
+- The SPEC §7 failure table is a list of tests. The fake runner can drop the connection, crash and repeat events.
+- On start: a `pending` decision without a result is decided again and continued; with a result but no delivered
+  `resume`, send it again. On `409` look at `/state`.
+- A `work` restart is continued once per run: the sign is `runs.continued`, not memory (ADR-0019).
+- Checkpoint not created: the night goes on, the decision has no `checkpoint_id`, the reason is saved.
+- Night limits are `NightLimits`. A stretch's `limits` get the remainder: `costUsd` and `turns` of past stretches are
+  subtracted. Time is up: `POST /stop`.
+- Redo: the owner's answer goes to `resume` directly, without `decide()` (A-43). Fork events are read from the number of
+  the original decision's `deferred`, a foreign `runId` is skipped (A-41).
+- Keep-awake: 15 minutes, extended every 10, released at the end, on error too.
+- Timers in tests are fake.

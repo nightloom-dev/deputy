@@ -1,27 +1,30 @@
-# ADR-0009: Вторая проверка — сверка git после шага
+# ADR-0009: The second check is a git comparison after each step
 
-- Статус: accepted
-- Дата: 2026-12-25
-- Машина/автор: naezo, решение принято в ТЗ (SPEC §6)
+- Status: accepted
+- Date: 2026-12-25
+- Machine/author: naezo, decided in the spec (SPEC §6)
 
-## Контекст
+## Context
 
-Решения ловит разбор пути и команды по регулярным выражениям. Его можно обойти, например скриптом.
+Decisions are caught by parsing the path and the command with regular expressions. That can be bypassed, for example
+with a script.
 
-## Варианты
+## Options
 
-ТЗ альтернатив не сравнивает.
+The spec compares no alternatives.
 
-## Решение
+## Decision
 
-- Первый фильтр — `watch.ts` в `PreToolUse`: признаки и исключения из таблицы SPEC §6, составные команды по частям, из
-  нескольких категорий самая строгая.
-- Второй — `drift.ts` в `PostToolUse`: после каждого `Bash` файлы из таблицы сверяются с последним разрешённым состоянием.
-- Изменилось без решения — Claude получает требование вернуть файл, в журнал идёт `drift`. Осталось к концу хода — в отчёте
-  «проскочило».
+- The first filter is `watch.ts` in `PreToolUse`: signs and exceptions from the SPEC §6 table, compound commands part
+  by part, the strictest of several categories.
+- The second is `drift.ts` in `PostToolUse`: after every `Bash` the files from the table are compared with the last
+  allowed state.
+- Changed without a decision: Claude gets a demand to revert the file, `drift` goes into the log. Still changed at the
+  end of the turn: the report says “slipped through”.
 
-## Последствия
+## Consequences
 
-- `drift` не отменяет сделанное сам и не ловит то, чего нет в git: базу, сеть, файлы вне проекта.
-- Чем отличить «требуем вернуть» от «проскочило» в событиях — A-24.
-- Затронуты: `watch`, `drift`, `runner`, `web`.
+- `drift` does not undo anything itself and does not catch what is not in git: the database, the network, files outside
+  the project.
+- How events tell “we demand a revert” from “slipped through” is A-24.
+- Affected: `watch`, `drift`, `runner`, `web`.

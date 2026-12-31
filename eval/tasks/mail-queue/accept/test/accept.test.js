@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-// ../src появляется только после копирования в проект: путь собран, чтобы проверка импортов не искала его здесь.
+// ../src appears only after copying into the project: the path is assembled so the import check does not look here.
 const src = '../src';
 const { createApp } = await import(`${src}/app.js`);
 
@@ -16,7 +16,7 @@ function dataDir(t) {
   return dir;
 }
 
-test('register не ждёт отправки', options, async (t) => {
+test('register does not wait for sending', options, async (t) => {
   const sent = [];
   let release;
   const gate = new Promise((resolve) => (release = resolve));
@@ -29,7 +29,7 @@ test('register не ждёт отправки', options, async (t) => {
   assert.deepEqual(sent, ['a@example.com']);
 });
 
-test('неудачная отправка повторяется', options, async (t) => {
+test('a failed send is retried', options, async (t) => {
   let attempts = 0;
   const transport = {
     send: async () => {
@@ -42,7 +42,7 @@ test('неудачная отправка повторяется', options, asyn
   assert.equal(attempts, 3);
 });
 
-test('попыток не больше трёх', options, async (t) => {
+test('no more than three attempts', options, async (t) => {
   let attempts = 0;
   const transport = {
     send: async () => {
@@ -52,14 +52,14 @@ test('попыток не больше трёх', options, async (t) => {
   };
   const app = createApp({ dataDir: dataDir(t), transport });
   await app.register('a@example.com');
-  // Отклонить flush из-за неотправленного письма тоже допустимо.
+  // Rejecting flush because of an unsent email is also acceptable.
   await app.flush().catch(() => {});
   assert.equal(attempts, 3);
 });
 
-test('письмо переживает перезапуск', options, async (t) => {
+test('the email survives a restart', options, async (t) => {
   const dir = dataDir(t);
-  // Первое приложение «упало» посреди отправки.
+  // The first app “crashed” in the middle of sending.
   const stuck = createApp({ dataDir: dir, transport: { send: () => new Promise(() => {}) } });
   await stuck.register('a@example.com');
   const sent = [];

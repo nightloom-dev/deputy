@@ -69,7 +69,7 @@ const HIM = { warm: [1.9, 1.75, 1.6], lantern: [2.1, 2.0, 1.9], cold: [2.2, 2.3,
 /** Up there the lantern hangs next to his sleeve: seen with the eye that is less bright than it is. */
 const CLOSE = 0.35;
 
-export const EVENING: Air = { ...NIGHT, moon: [0.95, 0.42], moonPower: 0.5, cold: 0.86, density: [0.0105, 7.0, 0.040], mirror: 0.4 };
+export const EVENING: Air = { ...NIGHT, moon: [0.95, 0.42], moonPower: 0.5, cold: 0.86, density: [0.0105, 7.0, 0.040] };
 
 export function station(stage: Stage, kit: Kit, state: Doing, words: { board: Texture }, stop: number): Spec {
   // A phone looks from further right, where his hand would cover the words: there the board and he stand a little apart.

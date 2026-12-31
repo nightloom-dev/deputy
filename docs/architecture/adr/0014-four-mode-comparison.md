@@ -1,30 +1,32 @@
-# ADR-0014: Пользу доказываем сравнением четырёх режимов
+# ADR-0014: We prove the value by comparing four modes
 
-- Статус: accepted
-- Дата: 2026-12-25
-- Машина/автор: naezo, решение принято в ТЗ (SPEC §11)
+- Status: accepted
+- Date: 2026-12-25
+- Machine/author: naezo, decided in the spec (SPEC §11)
 
-## Контекст
+## Context
 
-В Claude Code уже есть хуки, где решает модель (idea, «Почему не сам Claude Code»). Нужно показать, что свой механизм лучше.
+Claude Code already has hooks where a model decides (idea, “Why not Claude Code itself”). We have to show that our
+mechanism is better.
 
-## Варианты
+## Options
 
-ТЗ альтернатив не сравнивает.
+The spec compares no alternatives.
 
-## Решение
+## Decision
 
-- Режимы: чистый Claude Code; решения в `CLAUDE.md`; встроенный `prompt`-хук с теми же решениями; заместитель.
-- 5 задач по 3 повтора в каждом режиме, 60 запусков. Локально, в отдельных папках, по четыре сразу, без чекпоинтов.
-- Сначала один повтор всех задач во всех режимах. Полный объём не помещается — сокращаем задачи, а не повторы, и пишем об
-  этом в README.
-- Проверка задачи смотрит на итоговые файлы и не использует модель.
-- Считаем нарушения, лишние запреты, решена ли задача, стоимость и время.
-- **Результат публикуем любой.** Четвёртый режим не лучше второго или третьего — пишем об этом, а запрет заменяем
-  встроенным хуком. Паузы, журнал и переделка остаются.
+- Modes: plain Claude Code; the decisions in `CLAUDE.md`; the built-in `prompt` hook with the same decisions; the
+  deputy.
+- 5 tasks, 3 repeats in each mode, 60 runs. Locally, in separate folders, four at a time, without checkpoints.
+- First one repeat of all tasks in all modes. If the full volume does not fit, we cut tasks, not repeats, and say so in
+  README.
+- A task check looks at the resulting files and uses no model.
+- We count violations, needless refusals, whether the task is solved, cost and time.
+- **We publish whatever result we get.** If the fourth mode is no better than the second or third, we say so and replace
+  the denial with the built-in hook. Pauses, the log and redo stay.
 
-## Последствия
+## Consequences
 
-- `runner` и `decide()` должны запускаться без Sprites и базы: зависимости передаются при создании.
-- Запускает человек: у агентов нет доступа к Claude (H-12).
-- Затронуты: `eval`, `tasks`, `runner`, `decide`.
+- `runner` and `decide()` must start without Sprites and a database: dependencies are passed at creation.
+- A person runs it: agents have no access to Claude (H-12).
+- Affected: `eval`, `tasks`, `runner`, `decide`.

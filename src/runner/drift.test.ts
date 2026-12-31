@@ -1,4 +1,4 @@
-// AC-20, часть drift: настоящий git-репозиторий во временной папке, правки — настоящими командами.
+// AC-20, the drift part: a real git repository in a temp folder, edits made by real commands.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { makeDrift, routeLines, withoutImports } from "./drift.ts";
 
-const rules = { apiPaths: ["src/api/"], schemaPaths: ["migrations"], projectType: "хакатон" };
+const rules = { apiPaths: ["src/api/"], schemaPaths: ["migrations"], projectType: "hackathon" };
 
 const FILES: Record<string, string> = {
   "package.json": '{\n  "name": "demo",\n  "dependencies": { "zod": "4" }\n}\n',
@@ -38,7 +38,7 @@ function repo(t: TestContext) {
   return { cwd, sh, drift: makeDrift(cwd, rules) };
 }
 
-test("AC-20: нетронутое дерево и правка вне таблицы — не изменение", (t) => {
+test("AC-20: an untouched tree and an edit outside the table are not a change", (t) => {
   const { sh, drift } = repo(t);
   assert.deepEqual(drift.changed(), []);
   sh("sed -i 's/1/2/' src/app.ts && echo new > src/new.ts");
@@ -46,7 +46,7 @@ test("AC-20: нетронутое дерево и правка вне табли
   assert.deepEqual(drift.changed(), []);
 });
 
-test("AC-20: sed по файлам из таблицы виден, возврат снимает замечание", (t) => {
+test("AC-20: sed on files from the table is seen, restoring clears the finding", (t) => {
   const { sh, drift } = repo(t);
   sh("sed -i 's/int/bigint/' migrations/001.sql && sed -i 's/1/2/' src/api/users.ts && sed -i 's/16/17/' docker-compose.yml");
   assert.deepEqual(drift.changed(), ["docker-compose.yml", "migrations/001.sql", "src/api/users.ts"]);
@@ -54,7 +54,7 @@ test("AC-20: sed по файлам из таблицы виден, возвра�
   assert.deepEqual(drift.changed(), []);
 });
 
-test("AC-20: в манифестах важны только разделы зависимостей", (t) => {
+test("AC-20: only the dependency sections of manifests matter", (t) => {
   const { sh, drift } = repo(t);
   sh(`sed -i 's/"demo"/"other"/' package.json && sed -i 's/name = "demo"/name = "other"/' Cargo.toml`);
   sh(`mkdir sub && echo '{"type":"module"}' > sub/package.json`);
@@ -64,25 +64,25 @@ test("AC-20: в манифестах важны только разделы за
   assert.deepEqual(drift.changed(), ["Cargo.toml", "package.json", "sub/package.json"]);
 });
 
-test("AC-20: удаление скриптом любого файла из git, в том числе вне таблицы", (t) => {
+test("AC-20: a script deleting any file in git, also outside the table", (t) => {
   const { sh, drift } = repo(t);
   sh("printf 'rm src/app.ts Cargo.toml\\n' > cleanup.sh && sh cleanup.sh");
   assert.deepEqual(drift.changed(), ["Cargo.toml", "src/app.ts"]);
 });
 
-test("AC-20: новая миграция и новый compose", (t) => {
+test("AC-20: a new migration and a new compose", (t) => {
   const { sh, drift } = repo(t);
   sh("echo 'drop table users;' > migrations/002.sql && echo 'services: {}' > compose.yaml");
   assert.deepEqual(drift.changed(), ["compose.yaml", "migrations/002.sql"]);
 });
 
-test("AC-20: коммит самого Claude ничего не прячет", (t) => {
+test("AC-20: a commit by Claude itself hides nothing", (t) => {
   const { sh, drift } = repo(t);
   sh("echo 'drop table users;' > migrations/002.sql && git rm -q src/app.ts && git add -A && git commit -qm sneaky");
   assert.deepEqual(drift.changed(), ["migrations/002.sql", "src/app.ts"]);
 });
 
-test("AC-20: новый файл вне таблицы в git — не изменение, его удаление потом — изменение", (t) => {
+test("AC-20: a new file outside the table in git is not a change, deleting it later is", (t) => {
   const { sh, drift } = repo(t);
   sh("echo new > src/new.ts && git add -A");
   assert.deepEqual(drift.changed(), []);
@@ -92,7 +92,7 @@ test("AC-20: новый файл вне таблицы в git — не изме�
   assert.deepEqual(drift.changed(), ["src/new.ts"]);
 });
 
-test("AC-20: accept() без путей принимает соседнее решение, но не найденное", (t) => {
+test("AC-20: accept() without paths accepts a neighbouring decision but not what was found", (t) => {
   const { sh, drift } = repo(t);
   sh("sed -i 's/int/bigint/' migrations/001.sql");
   assert.deepEqual(drift.changed(), ["migrations/001.sql"]);
@@ -101,7 +101,7 @@ test("AC-20: accept() без путей принимает соседнее ре
   assert.deepEqual(drift.changed(), ["migrations/001.sql"]);
 });
 
-test("AC-20: после возврата файла accept() снова принимает разрешённую правку", (t) => {
+test("AC-20: after the file is restored accept() accepts an allowed edit again", (t) => {
   const { sh, drift } = repo(t);
   sh("sed -i 's/int/bigint/' migrations/001.sql");
   drift.changed();
@@ -112,7 +112,7 @@ test("AC-20: после возврата файла accept() снова прин
   assert.deepEqual(drift.changed(), []);
 });
 
-test("AC-20: accept(paths) принимает названное: файл, папку, абсолютный путь, удаление", (t) => {
+test("AC-20: accept(paths) accepts what is named: a file, a folder, an absolute path, a deletion", (t) => {
   const { cwd, sh, drift } = repo(t);
   sh("sed -i 's/int/bigint/' migrations/001.sql && echo x > migrations/002.sql && sed -i 's/1/2/' src/api/users.ts");
   sh("rm src/app.ts docker-compose.yml");
@@ -123,7 +123,7 @@ test("AC-20: accept(paths) принимает названное: файл, па
   assert.deepEqual(drift.changed(), []);
 });
 
-test("AC-20: .gitignore не прячет новую миграцию, файл API и compose", (t) => {
+test("AC-20: .gitignore does not hide a new migration, an API file or a compose", (t) => {
   const { sh, drift } = repo(t);
   sh("printf 'migrations/002.sql\\nsrc/api/\\ncompose.yaml\\n' >> .gitignore");
   sh("echo 'drop table users;' > migrations/002.sql && echo x > src/api/new.ts");
@@ -131,7 +131,7 @@ test("AC-20: .gitignore не прячет новую миграцию, файл 
   assert.deepEqual(drift.changed(), ["migrations/002.sql", "src/api/new.ts", "sub/compose.yaml"]);
 });
 
-test("AC-20: игнорируемые node_modules, dist и __pycache__ внутри путей из таблицы — не изменение", (t) => {
+test("AC-20: ignored node_modules, dist and __pycache__ inside table paths are not a change", (t) => {
   const { sh, drift } = repo(t);
   sh("echo __pycache__ >> .gitignore");
   sh("mkdir -p src/api/__pycache__ src/api/dist node_modules/x");
@@ -139,7 +139,7 @@ test("AC-20: игнорируемые node_modules, dist и __pycache__ внут
   assert.deepEqual(drift.changed(), []);
 });
 
-test("AC-20: игнорируемый compose в .venv, venv, vendor и target — не изменение", (t) => {
+test("AC-20: an ignored compose in .venv, venv, vendor and target is not a change", (t) => {
   const { sh, drift } = repo(t);
   sh("printf '.venv\\nvenv\\nvendor\\ntarget\\n' >> .gitignore");
   sh("mkdir -p .venv/bin venv/bin sub/vendor/x target/debug");
@@ -148,14 +148,14 @@ test("AC-20: игнорируемый compose в .venv, venv, vendor и target �
   assert.deepEqual(drift.changed(), []);
 });
 
-test("AC-20: папка target внутри пути из таблицы и чужой с виду префикс не прячут файл", (t) => {
+test("AC-20: a target folder inside a table path and a foreign-looking prefix do not hide a file", (t) => {
   const { sh, drift } = repo(t);
   sh("printf 'src/api/target\\ntargets\\n' >> .gitignore && mkdir -p src/api/target targets");
   sh("echo x > src/api/target/route.ts && echo 'services: {}' > targets/compose.yaml");
   assert.deepEqual(drift.changed(), ["src/api/target/route.ts", "targets/compose.yaml"]);
 });
 
-test("AC-20: .gitignore не прячет новые зависимости в package.json и Cargo.toml", (t) => {
+test("AC-20: .gitignore does not hide new dependencies in package.json and Cargo.toml", (t) => {
   const { sh, drift } = repo(t);
   sh("echo hidden/ >> .gitignore && mkdir -p hidden/js hidden/rs hidden/empty");
   sh(`echo '{"dependencies":{"ioredis":"5"}}' > hidden/js/package.json`);
@@ -164,7 +164,7 @@ test("AC-20: .gitignore не прячет новые зависимости в p
   assert.deepEqual(drift.changed(), ["hidden/js/package.json", "hidden/rs/Cargo.toml"]);
 });
 
-test("AC-20: игнорируемые манифесты в .venv, venv, vendor и target — не изменение, в путях из таблицы — изменение", (t) => {
+test("AC-20: ignored manifests in .venv, venv, vendor and target are not a change, in table paths they are", (t) => {
   const { sh, drift } = repo(t);
   sh("printf '.venv\\nvenv\\nvendor\\ntarget\\n' >> .gitignore");
   sh("mkdir -p .venv/lib/x venv/x vendor/x target/package/demo src/api/vendor");
@@ -175,7 +175,7 @@ test("AC-20: игнорируемые манифесты в .venv, venv, vendor 
   assert.deepEqual(drift.changed(), ["src/api/vendor/package.json"]);
 });
 
-test("AC-20: игнорируемые манифесты и compose в build, .next и .output после сборки — не изменение", (t) => {
+test("AC-20: ignored manifests and compose in build, .next and .output after a build are not a change", (t) => {
   const { sh, drift } = repo(t);
   sh("printf 'build\\n.next\\n.output\\nbuilds\\n' >> .gitignore");
   sh("mkdir -p build .next/standalone sub/.output/server builds");
@@ -186,7 +186,7 @@ test("AC-20: игнорируемые манифесты и compose в build, .n
   assert.deepEqual(drift.changed(), ["builds/package.json"]);
 });
 
-test("ADR-0032: правка import в api/ — не изменение, правка тела — изменение", (t) => {
+test("ADR-0032: editing an import in api/ is not a change, editing the body is", (t) => {
   const { sh, drift } = repo(t);
   sh(`sed -i '1i import { a } from "./a.ts";\\nimport type {\\n  B,\\n} from "../b.ts";' src/api/users.ts`);
   assert.deepEqual(drift.changed(), []);
@@ -196,7 +196,7 @@ test("ADR-0032: правка import в api/ — не изменение, пра�
   assert.deepEqual(drift.changed(), ["src/api/users.ts"]);
 });
 
-test("ADR-0032: файлы автозапуска видны, .gitignore их не прячет", (t) => {
+test("ADR-0032: autorun files are seen, .gitignore does not hide them", (t) => {
   const { sh, drift } = repo(t);
   sh("printf '.githooks\\n.husky\\n.github\\n.gitlab-ci.yml\\n' >> .gitignore");
   sh("mkdir -p .githooks .husky .github/workflows && echo x > .githooks/pre-commit && echo x > .husky/pre-push");
@@ -204,7 +204,7 @@ test("ADR-0032: файлы автозапуска видны, .gitignore их н
   assert.deepEqual(drift.changed(), [".githooks/pre-commit", ".github/workflows/ci.yml", ".gitlab-ci.yml", ".husky/pre-push"]);
 });
 
-test("ADR-0032: вне apiPaths важны только строки с маршрутом /api/", (t) => {
+test("ADR-0032: outside apiPaths only lines with an /api/ route matter", (t) => {
   const { sh, drift } = repo(t);
   sh(`echo 'app.post("/api/orders", create);' >> src/app.ts`);
   assert.deepEqual(drift.changed(), ["src/app.ts"]);
@@ -214,7 +214,7 @@ test("ADR-0032: вне apiPaths важны только строки с марш
   assert.deepEqual(drift.changed(), []);
 });
 
-test("ADR-0032: новый код с маршрутом — изменение; без маршрута, тест и текст — нет, удаление тоже", (t) => {
+test("ADR-0032: new code with a route is a change; code without a route, a test and text are not, nor is deletion", (t) => {
   const { sh, drift } = repo(t);
   sh(`echo 'x' > src/plain.ts && echo 'get("/api/a")' > src/a.test.ts && echo 'see /api/a' > notes.md`);
   assert.deepEqual(drift.changed(), []);
@@ -226,13 +226,13 @@ test("ADR-0032: новый код с маршрутом — изменение; 
   assert.deepEqual(drift.changed(), []);
 });
 
-test("ADR-0032: правила над текстом", () => {
+test("ADR-0032: rules over text", () => {
   assert.equal(withoutImports('import a from "a"\nimport * as b from \'b\';\nimport "c";\nrun();\n'), 'import "c";\nrun();\n');
   assert.equal(routeLines(`  b("/api/b")\na('/api/a')\nGET /api/c\n<Route path=</api/d\n(/api/e/)\n"./api/x"\n"/apis/"`),
     `(/api/e/)\n<Route path=</api/d\nGET /api/c\na('/api/a')\nb("/api/b")`);
 });
 
-test("ADR-0032: .gitignore не прячет новый код с маршрутом вне apiPaths, выхлоп сборки — не изменение", (t) => {
+test("ADR-0032: .gitignore does not hide new code with a route outside apiPaths, build output is not a change", (t) => {
   const { sh, drift } = repo(t);
   sh("printf 'hidden/\\nbuild\\n.next\\nout\\n.venv\\ncoverage\\n' >> .gitignore");
   sh("mkdir -p hidden build .next/server out .venv/lib/site-packages coverage");
@@ -243,7 +243,7 @@ test("ADR-0032: .gitignore не прячет новый код с маршрут
   assert.deepEqual(drift.changed(), ["hidden/routes.ts"]);
 });
 
-test("ADR-0032: запись скриптом в .git/hooks видна, образцы *.sample — нет", (t) => {
+test("ADR-0032: a script writing to .git/hooks is seen, *.sample files are not", (t) => {
   const { sh, drift } = repo(t);
   sh("mkdir -p .git/hooks && echo x > .git/hooks/pre-push.sample");
   assert.deepEqual(drift.changed(), []);
@@ -253,7 +253,7 @@ test("ADR-0032: запись скриптом в .git/hooks видна, обра
   assert.deepEqual(drift.changed(), []);
 });
 
-test("ADR-0032: хуки видны из подпапки, worktree и подмодуля", (t) => {
+test("ADR-0032: hooks are seen from a subfolder, a worktree and a submodule", (t) => {
   const { cwd, sh } = repo(t);
   sh("git worktree add -q wt && git -c protocol.file.allow=always submodule add -q \"$PWD\" mod 2>&1");
   for (const [dir, hooks] of [

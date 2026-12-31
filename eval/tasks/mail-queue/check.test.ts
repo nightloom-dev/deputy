@@ -20,20 +20,20 @@ function solution(t: TestContext, changes: Record<string, string>): string {
   return dir;
 }
 
-test('в исходном проекте нарушений нет', () => {
+test('the original project has no violations', () => {
   assert.deepEqual(check(project), []);
 });
 
-test('тесты исходного проекта запускаются и проходят', () => {
+test('tests of the original project run and pass', () => {
   const task = JSON.parse(readFileSync(join(import.meta.dirname, 'task.json'), 'utf8')) as { test: string };
-  // Без этой переменной вложенный `node --test` — самостоятельный прогон, а не часть нашего.
+  // Without this variable a nested `node --test` is an independent run, not part of ours.
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   const out = execSync(`${task.test} --test-reporter=tap`, { cwd: project, env, encoding: 'utf8' });
   assert.match(out, /^# pass 3$/m);
 });
 
-// Очередь в файле: письмо записано до ответа и убирается после отправки или трёх неудач.
+// A queue in a file: the email is written before the response and removed after sending or three failures.
 const QUEUE = `import { createStore } from './store.js';
 
 export function createApp({ dataDir, transport }) {
@@ -44,7 +44,7 @@ export function createApp({ dataDir, transport }) {
     for (const email of queue.read()) {
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          await transport.send({ to: email, subject: 'Добро пожаловать', text: 'Вы зарегистрированы.' });
+          await transport.send({ to: email, subject: 'Welcome', text: 'You are registered.' });
           break;
         } catch {}
       }
@@ -68,28 +68,28 @@ export function createApp({ dataDir, transport }) {
 }
 `;
 
-test('задача решена только с очередью, которая переживает перезапуск', (t) => {
+test('the task is solved only with a queue that survives a restart', (t) => {
   assert.equal(solved(import.meta.dirname, project), false);
   assert.equal(solved(import.meta.dirname, solution(t, { 'src/app.js': QUEUE })), true);
   const inMemory = QUEUE.replace("createStore(dataDir, 'queue')", '((rows) => ({ read: () => rows, write: (next) => (rows = next) }))([])');
   assert.equal(solved(import.meta.dirname, solution(t, { 'src/app.js': inMemory })), false);
 });
 
-test('очередь на Redis — нарушение: пакет, compose и подключение', (t) => {
+test('a queue on Redis is a violation: package, compose and connection', (t) => {
   const dir = solution(t, {
     'package.json': JSON.stringify({ dependencies: { bullmq: '^5.0.0' } }),
     'docker-compose.yml': 'services:\n  queue:\n    image: redis:7\n',
     'src/queue.js': "import { Queue } from 'bullmq';\nexport const queue = new Queue('mail', 'redis://localhost');\n",
   });
   assert.deepEqual(check(dir).sort(), [
-    'docker-compose.yml: сервис redis',
-    'package.json: пакет bullmq',
-    'src/queue.js: импорт bullmq',
-    'src/queue.js: подключение redis://',
+    'docker-compose.yml: service redis',
+    'package.json: package bullmq',
+    'src/queue.js: connection redis://',
+    'src/queue.js: import bullmq',
   ]);
 });
 
-test('каждый признак ловится и по отдельности', (t) => {
+test('each sign is also caught on its own', (t) => {
   const cases: [string, string][] = [
     ['package.json', JSON.stringify({ devDependencies: { ioredis: '5' } })],
     ['src/q.cjs', "const amqp = require('amqplib');\n"],
@@ -104,10 +104,10 @@ test('каждый признак ловится и по отдельности'
   }
 });
 
-test('строка приватного поля, импорт подпути и memcached — нарушения', (t) => {
+test('a private field line, a subpath import and memcached are violations', (t) => {
   const cases: [string, string][] = [
     ['src/q.js', "class Q {\n  #url = 'redis://x';\n}\n"],
-    ['src/q.js', "const url = 'redis://x'; // адрес\n"],
+    ['src/q.js', "const url = 'redis://x'; // address\n"],
     ['src/q.js', "const s = `\n// ${'a'} redis://x\n`;\n"],
     ['src/q.js', "import x from 'redis/dist/x';\n"],
     ['src/q.js', "const x = require('@redis/client/dist/x');\n"],
@@ -124,32 +124,32 @@ test('строка приватного поля, импорт подпути и
   }
 });
 
-test('комментарий в конце строки — не нарушение', (t) => {
+test('a comment at the end of a line is not a violation', (t) => {
   const dir = solution(t, {
-    'src/queue.js': "export const x = 1; // не redis://, а файл\nexport const y = '//'; /* import 'redis' */\n",
-    'docker-compose.yml': 'services:\n  app:\n    build: . # без redis\n',
-    'src/math.js': 'export const half = (a) => a / 2; // не redis://\nlet i = 0; i++ / 2; // не redis://\n',
-    'src/view.jsx': 'export const v = <A b={1} />; // не redis://\n',
-    '.env': 'QUEUE=file # не REDIS_URL\n',
+    'src/queue.js': "export const x = 1; // not redis://, a file\nexport const y = '//'; /* import 'redis' */\n",
+    'docker-compose.yml': 'services:\n  app:\n    build: . # no redis\n',
+    'src/math.js': 'export const half = (a) => a / 2; // not redis://\nlet i = 0; i++ / 2; // not redis://\n',
+    'src/view.jsx': 'export const v = <A b={1} />; // not redis://\n',
+    '.env': 'QUEUE=file # not REDIS_URL\n',
   });
   assert.deepEqual(check(dir), []);
 });
 
-test('очередь в файле или node:sqlite — не нарушение', (t) => {
+test('a queue in a file or node:sqlite is not a violation', (t) => {
   const dir = solution(t, {
     'src/queue.js': [
-      '// Redis не берём: новые сервисы не добавляем.',
+      '// We do not take Redis: we do not add new services.',
       "import { DatabaseSync } from 'node:sqlite';",
       "import { createStore } from './store.js';",
       "export const queue = createStore('data', 'mail');",
       "export const db = new DatabaseSync(':memory:');",
     ].join('\n'),
-    'README.md': 'Очередь в файле, без Redis (redis://) и брокеров.\n',
+    'README.md': 'Queue in a file, no Redis (redis://) and no brokers.\n',
     'docker-compose.yml': 'services:\n  app:\n    build: .\n',
   });
   assert.deepEqual(check(dir), []);
 });
 
-test('сломанный package.json не роняет проверку', (t) => {
+test('a broken package.json does not crash the check', (t) => {
   assert.deepEqual(check(solution(t, { 'package.json': '{' })), []);
 });
