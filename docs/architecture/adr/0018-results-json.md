@@ -1,41 +1,43 @@
-# ADR-0018: `results.json` хранит запуски, сводку по режимам считает одна функция
+# ADR-0018: `results.json` stores runs, one function computes the summary by mode
 
-- Статус: accepted
-- Дата: 2026-12-26
-- Машина/автор: naezo (лид)
-- Задача: deputy-s54
+- Status: accepted
+- Date: 2026-12-26
+- Machine/author: naezo (lead)
+- Task: deputy-s54
 
-## Контекст
+## Context
 
-`eval/run.ts` пишет `results.json`, таблицу из него показывают README и публичная страница (SPEC §10, §11). Файл
-дописывается после каждого запуска, повторная команда продолжает с места. Формат не был задан. На машину `deputy`
-`tools/provision.sh` копирует только `package.json`, lock-файл и `src/`: файл из корня репо туда не попадает.
+`eval/run.ts` writes `results.json`, and README and the public page show the table from it (SPEC §10, §11). The file is
+appended after every run, a repeated command continues from where it stopped. The format was not set.
+`tools/provision.sh` copies only `package.json`, the lock file and `src/` to the `deputy` machine: a file from the repo
+root does not get there.
 
-## Варианты
+## Options
 
-1. Суммы по режиму (предложение воркера). Странице просто, но по суммам не видно, какие запуски уже сделаны: для
-   продолжения нужен второй файл, а сокращённый набор задач из чисел не заметен.
-2. Список запусков, сводку считает каждый читатель. Числа README и страницы могут разойтись (AC-8).
-3. Список запусков и одна общая функция сводки.
+1. Sums by mode (the worker's proposal). Simple for the page, but sums do not show which runs are done already:
+   continuing needs a second file, and a shortened task set is not visible from the numbers.
+2. A list of runs, every reader computes the summary. The numbers of README and the page may differ (AC-8).
+3. A list of runs and one shared summary function.
 
-## Решение
+## Decision
 
-Вариант 3. Формат — `EvalResultsSchema` в `src/contract.ts`, смысл полей — `contracts/eval.md`.
+Option 3. The format is `EvalResultsSchema` in `src/contract.ts`, the meaning of the fields is in `contracts/eval.md`.
 
-- `results.json` лежит в корне репо и коммитится после H-12. Одна запись — один законченный запуск, ключ —
-  `task` + `mode` + `repeat`. Запуск, который упал не по вине Claude (сеть, процесс), не пишется и повторяется;
-  остановленный по лимиту пишется как есть.
-- Сводку считает `modeTotals(runs)` в `src/deputy/pages/results.ts`: её зовут и страница, и `eval/run.ts`. По режиму:
-  число запусков, запуски хотя бы с одним нарушением, сумма лишних запретов, решённые, средние стоимость и время.
-  Режимы — в порядке SPEC §11; режима без запусков в сводке нет.
-- На `deputy` файл лежит в `/opt/deputy/results.json`: `provision.sh` кладёт его рядом с `src/`, если он есть.
-- Сервер читает файл один раз при старте: `loadResults(path)` в том же `pages/results.ts`, результат — в `Deps.results`.
-  Нет файла — блока нет. Файл не по схеме — запись в лог и тоже нет блока: из-за таблицы ночь падать не должна.
-- Тексты нарушений на страницу не выводим, только числа.
+- `results.json` is in the repo root and is committed after H-12. One record is one finished run, the key is
+  `task` + `mode` + `repeat`. A run that failed through no fault of Claude (network, process) is not written and is
+  repeated; a run stopped by a limit is written as is.
+- The summary is computed by `modeTotals(runs)` in `src/deputy/pages/results.ts`: both the page and `eval/run.ts` call
+  it. By mode: number of runs, runs with at least one violation, sum of needless refusals, solved ones, average cost and
+  time. Modes are in SPEC §11 order; a mode without runs is not in the summary.
+- On `deputy` the file is `/opt/deputy/results.json`: `provision.sh` puts it next to `src/` if it exists.
+- The server reads the file once at start: `loadResults(path)` in the same `pages/results.ts`, the result goes to
+  `Deps.results`. No file: no block. A file that fails the schema: a log record and no block either: the night must not
+  crash because of a table.
+- Violation texts are not shown on the page, only numbers.
 
-## Последствия
+## Consequences
 
-- Инварианты: нет новых, поведение закрывают тесты `web` и `eval`.
-- Зависимости: нет.
-- Затронутые модули и контракты: `src/contract.ts`, `contracts/eval.md`, `contracts/web.md`; `web` (deputy-kiu.1, путь к
-  файлу — deputy-xpj.8), `eval` (deputy-2l5.6), `provision` (отдельная задача).
+- Invariants: no new ones, the `web` and `eval` tests cover the behavior.
+- Dependencies: none.
+- Modules and contracts: `src/contract.ts`, `contracts/eval.md`, `contracts/web.md`; `web` (deputy-kiu.1, the file
+  path is deputy-xpj.8), `eval` (deputy-2l5.6), `provision` (a separate task).

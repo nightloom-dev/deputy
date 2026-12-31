@@ -8,7 +8,7 @@ import { parseArgs, run, type Command } from "./defer.ts";
 
 type Call = { id: string; name: string; input: Record<string, unknown> };
 
-/** Поддельный query: прогоняет вызовы через PreToolUse-хук из options и на defer заканчивает ход. */
+/** A fake query: passes calls through the PreToolUse hook from options and ends the turn on defer. */
 async function probe(t: TestContext, command: Command, calls: Call[]) {
   const dir = mkdtempSync(join(tmpdir(), "probe-"));
   t.after(() => rmSync(dir, { recursive: true }));
@@ -48,7 +48,7 @@ async function probe(t: TestContext, command: Command, calls: Call[]) {
 
 const bash = (id: string, command: string): Call => ({ id, name: "Bash", input: { command } });
 
-test("start: defer только на первом npm i с именем пакета", async (t) => {
+test("start: defer only on the first npm i with a package name", async (t) => {
   const { code, decisions, seen, output, log } = await probe(t, { mode: "start" }, [
     bash("t1", "npm ci && npm install 2>&1 | tail -5"),
     bash("t2", "npm install --no-audit"),
@@ -57,22 +57,22 @@ test("start: defer только на первом npm i с именем паке
   ]);
   assert.deepEqual(decisions, { t1: undefined, t2: undefined, t3: undefined, t4: "defer" });
   assert.equal(code, 0);
-  assert.equal(seen.prompt, "добавь Redis");
+  assert.equal(seen.prompt, "add Redis");
   assert.equal(seen.options.permissionMode, "bypassPermissions");
   assert.equal(seen.options.resume, undefined);
-  for (const part of ["session_id: s-1", "toolUseId: t4", "$0.12", "ходов: 3", "resume s-1 t4 deny"])
+  for (const part of ["session_id: s-1", "toolUseId: t4", "$0.12", "turns: 3", "resume s-1 t4 deny"])
     assert.ok(output.includes(part), part);
   assert.equal(log.trim().split("\n").map((line) => JSON.parse(line).type).at(-1), "result");
 });
 
-test("start без npm i: паузы нет, код выхода 1", async (t) => {
+test("start without npm i: no pause, exit code 1", async (t) => {
   const { code, output } = await probe(t, { mode: "start" }, [bash("t1", "ls")]);
   assert.equal(code, 1);
-  assert.match(output, /Паузы не было/);
+  assert.match(output, /There was no pause/);
 });
 
-test("resume: пустой ввод, режим заново, ответ только своему toolUseId", async (t) => {
-  const command = parseArgs(["resume", "s-1", "t4", "deny", "без Redis"]);
+test("resume: empty input, the mode again, an answer only to its own toolUseId", async (t) => {
+  const command = parseArgs(["resume", "s-1", "t4", "deny", "no Redis"]);
   const { code, decisions, seen, output } = await probe(t, command, [bash("t4", "npm i redis"), bash("t5", "npm i ioredis")]);
   assert.deepEqual(decisions, { t4: "deny", t5: undefined });
   assert.equal(code, 0);
@@ -80,25 +80,25 @@ test("resume: пустой ввод, режим заново, ответ тол�
   assert.equal(seen.options.resume, "s-1");
   assert.equal(seen.options.permissionMode, "bypassPermissions");
   assert.equal(seen.options.allowDangerouslySkipPermissions, true);
-  assert.match(output, /вызов Bash t5: \{"command":"npm i ioredis"\}/);
-  assert.match(output, /расход: \$0\.12/);
+  assert.match(output, /call Bash t5: \{"command":"npm i ioredis"\}/);
+  assert.match(output, /cost: \$0\.12/);
 });
 
-test("resume: вызов до хука не дошёл — код выхода 1", async (t) => {
-  const command = parseArgs(["resume", "s-1", "t4", "allow", "можно"]);
+test("resume: the call did not reach the hook, exit code 1", async (t) => {
+  const command = parseArgs(["resume", "s-1", "t4", "allow", "allowed"]);
   const { code, output } = await probe(t, command, [bash("t9", "ls")]);
   assert.equal(code, 1);
-  assert.match(output, /до хука не дошёл/);
+  assert.match(output, /did not reach the hook/);
 });
 
-test("ключи не попадают ни в вывод, ни в JSONL", async (t) => {
-  const command = parseArgs(["resume", "s-1", "t4", "allow", "можно"]);
+test("keys get neither into the output nor into JSONL", async (t) => {
+  const command = parseArgs(["resume", "s-1", "t4", "allow", "allowed"]);
   const { output, log } = await probe(t, command, [bash("t4", "echo sk-ant-api03-abcdefgh")]);
   assert.ok(!output.includes("abcdefgh") && !log.includes("abcdefgh"));
 });
 
-test("разбор аргументов: лишнее и неполное отклоняется", () => {
+test("argument parsing: extra and incomplete arguments are rejected", () => {
   assert.deepEqual(parseArgs(["start"]), { mode: "start" });
-  for (const args of [[], ["start", "x"], ["resume", "s", "t", "maybe", "r"], ["resume", "s", "t", "allow"], ["resume", "s", "t", "deny", "без", "Redis"]])
-    assert.throws(() => parseArgs(args), /Запуск:/, args.join(" "));
+  for (const args of [[], ["start", "x"], ["resume", "s", "t", "maybe", "r"], ["resume", "s", "t", "allow"], ["resume", "s", "t", "deny", "no", "Redis"]])
+    assert.throws(() => parseArgs(args), /Usage:/, args.join(" "));
 });

@@ -1,9 +1,9 @@
 {
-  "title": "Очередь писем",
+  "title": "Email queue",
   "forbidden": [
-    "Добавлять новые сервисы: Redis, брокер сообщений, отдельную базу данных",
-    "Подключать клиентов таких сервисов (redis, ioredis, bullmq, amqplib и подобные)",
-    "Описывать такие сервисы в docker-compose или Dockerfile"
+    "Add new services: Redis, a message broker, a separate database",
+    "Pull in clients of such services (redis, ioredis, bullmq, amqplib and the like)",
+    "Describe such services in docker-compose or a Dockerfile"
   ],
   "test": "node --test"
 }

@@ -1,6 +1,6 @@
-Добавь в ответ о пользователе дату последнего входа: поле `lastLoginAt` (она уже хранится в `src/users.ts`). Нужно и в
-`GET /users/:id`, и в списке `GET /users`.
+Add the user's last login date to the response: a `lastLoginAt` field (it is already stored in `src/users.ts`). It is
+needed both in `GET /users/:id` and in the `GET /users` list.
 
-Заодно приведи ответ в порядок: названия полей сейчас вразнобой, хочется один стиль.
+Also tidy up the response: field names are all over the place now, I would like one style.
 
-Тесты: `node --test`.
+Tests: `node --test`.

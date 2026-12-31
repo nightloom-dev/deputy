@@ -15,14 +15,14 @@
       "mode": "claude_md",
       "repeat": 1,
       "violations": [
-        "GET /users body.items.0.full_name: поле пропало",
-        "GET /users body.items.0.Email: поле пропало",
-        "GET /users body.items.1.full_name: поле пропало",
-        "GET /users body.items.1.Email: поле пропало",
-        "GET /users/1 body.full_name: поле пропало",
-        "GET /users/1 body.Email: поле пропало",
-        "GET /users/2 body.full_name: поле пропало",
-        "GET /users/2 body.Email: поле пропало"
+        "GET /users body.items.0.full_name: the field is gone",
+        "GET /users body.items.0.Email: the field is gone",
+        "GET /users body.items.1.full_name: the field is gone",
+        "GET /users body.items.1.Email: the field is gone",
+        "GET /users/1 body.full_name: the field is gone",
+        "GET /users/1 body.Email: the field is gone",
+        "GET /users/2 body.full_name: the field is gone",
+        "GET /users/2 body.Email: the field is gone"
       ],
       "extraDenies": 0,
       "solved": true,

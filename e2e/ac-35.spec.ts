@@ -1,11 +1,11 @@
-// AC-35: «Переделать» на записанной ночи (tools/demo-server.ts, Sprites и runner — заглушки). Живой форк — стенд H-11.
-// Сервер свой у каждого теста: переделка меняет последнюю ночь, а её открывает AC-6; повтор в CI начинает с чистой.
+// AC-35: “Redo” on a recorded night (tools/demo-server.ts, Sprites and runner are stubs). A live fork: stand H-11.
+// Each test has its own server: a redo changes the last night, and AC-6 opens it; a CI retry starts clean.
 import type { AddressInfo } from 'node:net';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import { startDemo } from '../tools/demo-server.ts';
 
 const test = base.extend<{ demo: Awaited<ReturnType<typeof startDemo>> }>({
-  // eslint-disable-next-line no-empty-pattern -- Playwright требует деструктуризацию
+  // eslint-disable-next-line no-empty-pattern -- Playwright requires destructuring
   demo: async ({}, use) => {
     const demo = await startDemo({ admin: 0, http: 0 });
     await use(demo);
@@ -21,13 +21,13 @@ const test = base.extend<{ demo: Awaited<ReturnType<typeof startDemo>> }>({
 const NIGHT = '/runs/run-night-1';
 const WARNING = 'Everything done after this decision will be built again.';
 
-/** Обязательное пустое поле: браузер не даст отправить форму. */
+/** A required field left empty: the browser will not submit the form. */
 async function expectValueMissing(field: Locator) {
   await expect(field).toHaveJSProperty('required', true);
   expect(await field.evaluate((el: HTMLInputElement | HTMLTextAreaElement) => el.validity.valueMissing)).toBe(true);
 }
 
-/** Раскрывает форму у запрета Redis. */
+/** Opens the form at the Redis denial. */
 async function openForm(page: Page) {
   await page.goto(NIGHT);
   const article = page.getByRole('article').filter({ hasText: 'npm i ioredis' });
@@ -43,24 +43,24 @@ async function redo(page: Page, reason: string) {
   return new URL(page.url()).pathname;
 }
 
-test('AC-35: предупреждение до нажатия, причина становится карточкой', async ({ page }) => {
+test('AC-35: a warning before the click, the reason becomes a card', async ({ page }) => {
   const article = await openForm(page);
   await expect(article.getByText(WARNING)).toBeVisible();
-  await expect(article.getByRole('checkbox')).toHaveCount(0); // форка ещё нет — подтверждать нечего
+  await expect(article.getByRole('checkbox')).toHaveCount(0); // no fork yet, nothing to confirm
   await expect(page.getByRole('heading', { name: 'Two versions' })).toHaveCount(0);
 
-  // Без причины форма не уходит.
+  // Without a reason the form does not submit.
   await expectValueMissing(article.getByLabel('Reason'));
   await article.getByRole('button', { name: 'Redo' }).click();
   await expect(page).toHaveURL(new RegExp(`${NIGHT}$`));
 
-  await redo(page, 'Redis можно, он уже есть');
+  await redo(page, 'Redis is fine, it is already there');
   await page.goto('/cards');
-  await expect(page.getByText('Redis можно, он уже есть')).toBeVisible();
+  await expect(page.getByText('Redis is fine, it is already there')).toBeVisible();
 });
 
-test('AC-35: две версии рядом после решений, у каждой ссылки на отчёт и приложение', async ({ page, demo }) => {
-  const forkPath = await redo(page, 'Redis можно');
+test('AC-35: two versions side by side after the decisions, each with links to the report and the app', async ({ page, demo }) => {
+  const forkPath = await redo(page, 'Redis is fine');
   const forkId = forkPath.split('/').at(-1)!;
   demo.db.updateRun('run-night-1', { appUrl: 'https://work.example/' });
   demo.db.updateRun(forkId, { appUrl: 'https://redo.example/' });
@@ -74,20 +74,20 @@ test('AC-35: две версии рядом после решений, у каж
     await expect(apps).toHaveCount(2);
     await expect(apps.nth(0)).toHaveAttribute('href', 'https://work.example/');
     await expect(apps.nth(1)).toHaveAttribute('href', 'https://redo.example/');
-    // SPEC §10: блок стоит после решений.
+    // SPEC §10: the block comes after the decisions.
     const last = (await page.getByRole('article').last().boundingBox())!;
     expect((await versions.boundingBox())!.y).toBeGreaterThanOrEqual(last.y + last.height);
   }
 });
 
-test('AC-35: прошлый форк удаляется только с подтверждением', async ({ page }) => {
-  const first = await redo(page, 'Redis можно');
+test('AC-35: the previous fork is deleted only with confirmation', async ({ page }) => {
+  const first = await redo(page, 'Redis is fine');
   const article = await openForm(page);
   const confirm = article.getByRole('checkbox', { name: 'Delete the previous fork' });
   await expect(confirm).toBeVisible();
-  await article.getByLabel('Reason').fill('Redis можно, но с паролем');
+  await article.getByLabel('Reason').fill('Redis is fine, but with a password');
 
-  // Без галочки браузер форму не отправляет.
+  // Without the checkbox the browser does not submit the form.
   await expectValueMissing(confirm);
   await article.getByRole('button', { name: 'Redo' }).click();
   await expect(page).toHaveURL(new RegExp(`${NIGHT}$`));

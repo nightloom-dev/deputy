@@ -1,80 +1,82 @@
 ---
 name: plan-milestone
-description: Нарезать ТЗ на вехи (вертикальные срезы) и текущую веху — на задачи в bd с метками, зависимостями и тремя гейтами. Использовать в фазе 0, после апрува вехи и при перепланировании.
+description: Cut the spec into milestones (vertical slices) and the current milestone into bd tasks with labels, dependencies and three gates. Use in phase 0, after a milestone approval and when replanning.
 ---
 
 # plan-milestone
 
-Вход: `docs/spec/BRIEF.md` и `INDEX.md` (из `SPEC.md` — только нужные разделы по INDEX), `ACCEPTANCE.md`,
+Input: `docs/spec/BRIEF.md` and `INDEX.md` (from `SPEC.md` only the needed sections via INDEX), `ACCEPTANCE.md`,
 `ASSUMPTIONS.md`, `ARCHITECTURE.md`, `OWNERS`, `MILESTONES.md`.
-Если BRIEF и INDEX ещё заготовки — сначала напиши их из `SPEC.md` и `docs/spec/sources/` (BRIEF — выжимка
-≤10 000 символов, INDEX — «раздел SPEC → тема → какой модуль читает»), потом режь.
-Профиль: `scripts/hydrate profile` → `machine`. Режешь **только свои модули** (OWNERS).
+If BRIEF and INDEX are still stubs, first write them from `SPEC.md` and `docs/spec/sources/` (BRIEF is a brief of
+≤10,000 characters, INDEX is “SPEC section → topic → which module reads it”), then cut.
+Profile: `scripts/hydrate profile` → `machine`. Cut **only your own modules** (OWNERS).
 
-## 1. Вехи (один раз на проект, обновлять при изменении ТЗ)
+## 1. Milestones (once per project, update when the spec changes)
 
-Веха = вертикальный срез, который можно запустить и показать за 5 минут. M0 всегда
-«Архитектура и скелет» плюс ключи и живые пробы всех внешних API (ответы — в фикстуры): что не
-работает, узнаём в M0. Каждая следующая закрывает набор сценариев `AC-*`.
-В `MILESTONES.md` на каждую веху секция:
-`## M<n>: <суть> — status: planned` + цель, сценарии AC, критерии демо, «Как запустить демо: —».
-В bd — эпик на каждую веху, чтобы весь план был виден на доске (общие для обеих машин: сначала
-`bd list -t epic`; без метки `machine:`, иначе эпик попадёт в «Готово к работе»):
-`bd create "M<n>: <суть>" -t epic -d "<цель; AC-…; критерий демо>" --silent`.
-Срок вехи, если он есть, — в `--due` (`+2d`, `2026-12-14`; у заведённого эпика `bd update <id> --due …`),
-а не текстом в описании: доска считает по нему, сколько осталось и отстаёт ли веха.
+A milestone = a vertical slice that can be run and shown in 5 minutes. M0 is always
+“Architecture and skeleton” plus keys and live probes of all external APIs (responses into fixtures): we learn what
+does not work in M0. Each next one closes a set of `AC-*` scenarios.
+In `MILESTONES.md` a section for each milestone:
+`## M<n>: <summary> — status: planned` + goal, AC scenarios, demo criteria, “How to run the demo: —”.
+In bd, an epic for each milestone, so that the whole plan is visible on the board (shared by both machines: first
+`bd list -t epic`; without a `machine:` label, otherwise the epic lands in “Ready to work”):
+`bd create "M<n>: <summary>" -t epic -d "<goal; AC-…; demo criterion>" --silent`.
+A milestone deadline, if there is one, goes into `--due` (`+2d`, `2026-12-14`; for an existing epic
+`bd update <id> --due …`), not as text in the description: the board uses it to count the time left and whether the
+milestone is behind.
 
-## 2. Эпик и гейты текущей вехи
+## 2. Epic and gates of the current milestone
 
-Гейты — только если `[process] gates = true` в `.longhaul/verify.toml` (по умолчанию). При `false`
-заведи только эпик: вехи идут подряд, демо — сообщением `to:human`.
-Если эпика ещё нет (общий для обеих машин — проверь `bd list -t epic`):
+Gates only if `[process] gates = true` in `.longhaul/verify.toml` (the default). With `false`
+create only the epic: milestones run back to back, the demo is a `to:human` message.
+If the epic does not exist yet (shared by both machines, check `bd list -t epic`):
 ```bash
-E=$(bd create "M<n>: <суть>" -t epic --silent)
-G1=$(bd create "M<n>: апрув naezo" -t gate -l machine:naezo --silent)
-G2=$(bd create "M<n>: апрув artem" -t gate -l machine:artem --silent)
-GD=$(bd create "M<n>: общая демо" -t gate --silent)
+E=$(bd create "M<n>: <summary>" -t epic --silent)
+G1=$(bd create "M<n>: approval naezo" -t gate -l machine:naezo --silent)
+G2=$(bd create "M<n>: approval artem" -t gate -l machine:artem --silent)
+GD=$(bd create "M<n>: joint demo" -t gate --silent)
 bd dep add $GD $G1 && bd dep add $GD $G2
 ```
-Гейт апрува — только для машин, у которых есть модуль в `OWNERS` (одна машина — один гейт апрува).
-Задачи следующей вехи (когда будут заведены) зависят от `GD` предыдущей: `bd dep add <task> <GD>`.
-Запиши id эпика и гейтов в секцию вехи в `MILESTONES.md`.
+An approval gate only for machines that have a module in `OWNERS` (one machine, one approval gate).
+Tasks of the next milestone (once filed) depend on the previous one's `GD`: `bd dep add <task> <GD>`.
+Write the epic and gate ids into the milestone section in `MILESTONES.md`.
 
-## 3. Задачи своих модулей
+## 3. Tasks of your modules
 
-Правила нарезки:
-- Размер — одна сессия воркера: один модуль, ≤ ~400 строк диффа, проверяемый результат. Оценку пиши в
-  описание строкой `~N строк`: больше 400 — режь (verify: >400 ⚠, >800 красный без `Large-Diff:`).
-  Задачи >800 строк получали reject в 77 % случаев.
-- У каждой: `module:<имя>`, `machine:<своя>`, критерии готовности (`--acceptance`), ссылки на
-  ADR/контракты/AC в описании и метка `ac:<AC-n>` на каждый сценарий. Без ссылки на источник задача
-  не заводится. Строка `read: <файл>#<раздел>, <файл>:<от>-<до>` в описании — `hydrate worker`
-  вставит воркеру ровно эти куски, и он не будет читать доки целиком. Разделы ТЗ — по `INDEX.md`:
-  `read: docs/spec/SPEC.md#<раздел>` на каждый раздел, который нужен задаче.
-- Задача на сервер соседа, которого ещё нет → мок контракта + метка `mock-only` на свою задачу.
-- Порядок — через зависимости, не через номера: `--deps blocked-by:<id>`.
-- Модель воркера — `models.worker` (sonnet). Метка `model:opus` на задаче — opus на все её запуски: только если
-  sonnet с ней не справился или нужна тонкая визуальная подгонка.
-- Сначала контракты и моки, потом реализация против мока.
+Cutting rules:
+- Size: one worker session, one module, ≤ ~400 diff lines, a checkable result. Write the estimate in the
+  description as a line `~N lines`: over 400, split it (verify: >400 ⚠, >800 red without `Large-Diff:`).
+  Tasks of >800 lines got a reject in 77 % of cases.
+- Each has: `module:<name>`, `machine:<yours>`, done criteria (`--acceptance`), links to
+  ADRs/contracts/AC in the description and an `ac:<AC-n>` label for each scenario. No task is filed without a link
+  to its source. A line `read: <file>#<section>, <file>:<from>-<to>` in the description: `hydrate worker`
+  inserts exactly these pieces for the worker, and it will not read whole docs. Spec sections come from `INDEX.md`:
+  `read: docs/spec/SPEC.md#<section>` for each section the task needs.
+- A task for a neighbour's server that does not exist yet → a mock of the contract + the `mock-only` label on your
+  task.
+- Order through dependencies, not numbers: `--deps blocked-by:<id>`.
+- Worker model: `models.worker` (sonnet). The `model:opus` label on a task means opus for all its runs: only if
+  sonnet failed at it or delicate visual tuning is needed.
+- Contracts and mocks first, then the implementation against the mock.
 ```bash
-bd create "<что сделать>" -t task --parent $E -l module:<m>,machine:<своя> \
-  -d "<контекст, ADR-NNNN, контракт, AC-n>" --acceptance "<проверяемые критерии>" \
+bd create "<what to do>" -t task --parent $E -l module:<m>,machine:<yours> \
+  -d "<context, ADR-NNNN, contract, AC-n>" --acceptance "<checkable criteria>" \
   --deps blocked-by:<id> --silent
 ```
-- Нужна работа в модуле соседа → задача с `machine:<сосед>` + `--deps blocks:<своя задача>`,
-  и сообщение соседу `bd create "..." -t message -l to:<сосед>`.
-- Архитектурный вопрос без ADR → сначала `decision` и скилл `write-adr`.
-- Хвосты ревью прошлой вехи (`scripts/bd list --label review-tail --status open`) — разобрать до
-  закрытия вехи: в задачи этой вехи или закрыть с причиной.
+- Work needed in a neighbour's module → a task with `machine:<neighbour>` + `--deps blocks:<your task>`,
+  and a message to the neighbour `bd create "..." -t message -l to:<neighbour>`.
+- An architecture question without an ADR → first a `decision` and the `write-adr` skill.
+- Review tails of the last milestone (`scripts/bd list --label review-tail --status open`): sort them out before
+  the milestone closes: into tasks of this milestone, or close with a reason.
 
-## 4. e2e вехи
+## 4. Milestone e2e
 
-Для каждого `AC-*` вехи лид пишет e2e-спеку в `e2e/` (воркерам только чтение) и мержит её с
-`test.fixme` — иначе `verify` красный до реализации. Задачу воркеру «снять fixme» не заводи: `e2e/` ему
-закрыт. Лид снимает `test.fixme` сам в PR закрытия вехи (`lead/<машина>-close-m<n>`) — зелёные e2e
-и есть критерий вехи.
+For each `AC-*` of the milestone the lead writes an e2e spec in `e2e/` (read-only for workers) and merges it with
+`test.fixme`, otherwise `verify` is red until implementation. Do not file a worker task “remove fixme”: `e2e/` is
+closed to it. The lead removes `test.fixme` itself in the milestone closing PR (`lead/<machine>-close-m<n>`): green
+e2e is the milestone criterion.
 
-## 5. Зафиксировать
+## 5. Record
 
-`MILESTONES.md` (статус вехи `active`, id эпика и гейтов) — PR ветки `lead/<машина>-plan-m<n>`.
-STATE (`scripts/hydrate state --set`): следующий шаг. `scripts/hydrate coverage` — все `AC-*` с задачей.
+`MILESTONES.md` (milestone status `active`, epic and gate ids): a PR from branch `lead/<machine>-plan-m<n>`.
+STATE (`scripts/hydrate state --set`): the next step. `scripts/hydrate coverage`: every `AC-*` has a task.

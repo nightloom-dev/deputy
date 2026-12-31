@@ -608,7 +608,7 @@ export class Ride {
     const half = view * WALL;
     const covered = wall ? Math.max(0, Math.min(half, wall.to) - Math.max(-half, wall.from)) / (2 * half) : 0;
     const near = (1 - 0.9 * covered) * (1 - 0.7 * meeting.cover(train.x, view)) * this.stage.world.shade(train.x);
-    this.stage.draw(train.x, speed, t, eyes, { dark: this.driver.dark || this.anew, calm: this.still && !this.frozen, fade: smooth(this.fade), near, glow: meeting.light(train.x), mirror: 1 - smooth(this.out * 2), card: this.lying ? [UNDER * (1 - smooth(this.hand)), 1 - smooth(this.hand * 1.5)] : [UNDER, 1] });
+    this.stage.draw(train.x, speed, t, eyes, { dark: this.driver.dark || this.anew, calm: this.still && !this.frozen, fade: smooth(this.fade), near, glow: meeting.light(train.x), card: this.lying ? [UNDER * (1 - smooth(this.hand)), 1 - smooth(this.hand * 1.5)] : [UNDER, 1] });
     this.anew = false;
     this.drawn = this.come;
   }

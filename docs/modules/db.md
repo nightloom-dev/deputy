@@ -1,30 +1,30 @@
-# Модуль db
+# Module db
 
-- Владелец: naezo (см. OWNERS)
-- Пути: `src/deputy/db.ts`, `src/deputy/db.test.ts`
-- Контракты: `contracts/db.md`, `contracts/cards.md`
-- Связанные ADR: ADR-0013, ADR-0019
-- Для карточки: `read: docs/spec/SPEC.md#10. Хранение, docs/architecture/contracts/cards.md#Контракт, docs/architecture/contracts/decide.md#Контракт, docs/spec/ACCEPTANCE.md#AC-33`
+- Owner: naezo (see OWNERS)
+- Paths: `src/deputy/db.ts`, `src/deputy/db.test.ts`
+- Contracts: `contracts/db.md`, `contracts/cards.md`
+- Related ADRs: ADR-0013, ADR-0019
+- For the card: `read: docs/spec/SPEC.md#10, docs/architecture/contracts/cards.md#Contract, docs/architecture/contracts/decide.md#Contract, docs/spec/ACCEPTANCE.md#AC-33`
 
-## Назначение
+## Purpose
 
-SQLite на `deputy`: карточки, запуски, журнал решений. SPEC §14, часть B3.
+SQLite on `deputy`: cards, runs, the decision log. SPEC §14, part of B3.
 
-## Публичный API
+## Public API
 
-Функции по смыслу, без SQL наружу: добавить карточки, выключить карточку, активные карточки, начать запуск, создать решение
-`pending`, записать итог, записать слово владельца, найти незавершённое.
+Functions by meaning, no SQL outside: add cards, disable a card, active cards, start a run, create a `pending`
+decision, write the result, write the owner's word, find unfinished.
 
-## Зависит от
+## Depends on
 
-`src/contract.ts`, `node:sqlite`. Путь к файлу — аргументом, в тестах база в памяти.
+`src/contract.ts`, `node:sqlite`. The file path is an argument, tests use an in-memory database.
 
-## Заметки для воркера
+## Notes for the worker
 
-- Удаления решений нет. Повторная запись итога — ошибка, а не молчаливая замена (A-22).
-- Событие и `last_seq` — в одной транзакции.
-- `source` карточки уникальный: повторный импорт не меняет и не дублирует. Выключенная остаётся выключенной.
-- Поля `*_json` и `card_ids` на чтении проверяет `zod`.
-- Только подстановка параметров, никаких строк, склеенных в SQL.
-- Время — UTC, ISO 8601.
-- Каких полей не хватает (правила, лимиты, счётчики `/try`) — A-37, A-46. Новое поле или таблица — через лида.
+- No deletion of decisions. Writing a result twice is an error, not a silent replacement (A-22).
+- An event and `last_seq` go in one transaction.
+- A card's `source` is unique: re-import neither changes nor duplicates. A disabled card stays disabled.
+- `*_json` and `card_ids` fields are checked by `zod` on read.
+- Parameter binding only, no strings glued into SQL.
+- Time is UTC, ISO 8601.
+- Which fields are missing (rules, limits, `/try` counters): A-37, A-46. A new field or table goes through the lead.

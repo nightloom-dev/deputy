@@ -34,7 +34,7 @@ const operations = {
   },
 };
 
-/** Свежая база в памяти: все миграции по порядку. */
+/** A fresh in-memory database: all migrations in order. */
 export function openDb() {
   const tables = {};
   for (const file of readdirSync(migrationsDir).filter((name) => name.endsWith('.json')).sort()) {

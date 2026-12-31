@@ -1,4 +1,4 @@
-// Импорт прошлых решений из сессий Claude Code (SPEC §9, ADR-0012): найти → вырезать секреты → claude → cards.json → --push.
+// Import of past decisions from Claude Code sessions (SPEC §9, ADR-0012): find → redact → claude → cards.json → --push.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdir, readFile, writeFile } from "node:fs/promises";
@@ -10,12 +10,12 @@ import { z } from "zod";
 import { CardSchema, CategorySchema, type Card } from "../src/contract.ts";
 import { redact } from "../src/redact.ts";
 
-/** То, что уходит в «фрагмент → карточка». Все тексты уже без секретов. */
+/** What goes into “fragment → card”. All texts are already free of secrets. */
 export type Fragment = { source: string; date: string; projectType: string; why: string } & (
   | { kind: "answer"; question: string; options: string[]; recommended: string | null; chosen: string; rejected: string[] }
-  | { kind: "rejection"; tool: string; input: string } // input — вызов в JSON
+  | { kind: "rejection"; tool: string; input: string } // input is the call in JSON
 );
-/** null — «это не правило». */
+/** null means “this is not a rule”. */
 export type ToCard = (fragment: Fragment) => Promise<Card | null>;
 
 export type Files = {
@@ -32,7 +32,7 @@ export type ProjectReport = {
   files: number;
   answers: number;
   rejections: number;
-  skipped: Record<string, number>; // причина → сколько
+  skipped: Record<string, number>; // reason → count
 };
 
 const USAGE = "List your projects: --include <project folder>=<project type>, for example --include ~/code/shop=hackathon";
@@ -62,10 +62,10 @@ function projectPath(project: string, home: string): string {
   return path.startsWith("/") ? resolve(path) : path;
 }
 
-/** Claude Code называет папку сессий по пути проекта: всё, кроме букв и цифр, — дефис. */
+/** Claude Code names a session folder by the project path: everything except letters and digits becomes a hyphen. */
 const sessionsDir = (path: string): string => path.replace(/[^A-Za-z0-9]/g, "-");
 
-/** Файлы сессий проекта; null — папки нет. Чужие папки не открываются, ссылки не проходятся. */
+/** Session files of a project; null means no folder. Other folders are not opened, links are not followed. */
 async function sessionFiles(dir: string, files: Files): Promise<string[] | null> {
   let entries;
   try {
@@ -98,7 +98,7 @@ const Line = z.object({
   type: z.string(),
   cwd: z.string().optional(),
   timestamp: z.string().optional(),
-  isSidechain: z.boolean().optional(), // переписка субагента: там пишет не владелец
+  isSidechain: z.boolean().optional(), // subagent conversation: the owner does not write there
   isMeta: z.boolean().optional(),
   isCompactSummary: z.boolean().optional(),
   message: z.object({ content: z.union([z.string(), z.array(Block)]) }).optional(),
@@ -110,17 +110,17 @@ const Answers = z.object({
   answers: z.record(z.string(), z.unknown()),
 });
 
-// string[] — несколько выбранных (Verdict.answers, SPEC §5).
+// string[] means several chosen (Verdict.answers, SPEC §5).
 const Answer = z.union([z.string(), z.array(z.string())]).optional();
 
 const REJECTED = "The user doesn't want to proceed";
-// Причина, вписанная прямо в окно отказа, приходит внутри результата инструмента.
+// A reason typed right into the rejection dialog comes inside the tool result.
 const SAID = /the user said:\n([\s\S]*?)(?:\n\nNote: The user's next message|$)/;
-// Служебные записи от имени пользователя — не слова владельца.
+// Service entries on behalf of the user are not words of the owner.
 const SERVICE = /^(?:\[Request interrupted|<(?:command-|local-command-|bash-|task-notification))/;
 
-// Напоминания, вставки IDE (открытый файл, выделенное) и чужой текст из буфера: в записи владельца, но слова не его.
-// Закрывающий тег повторяет атрибуты открывающего (id): чужой такой же тег внутри вставки блок не обрывает.
+// Reminders, IDE inserts (open file, selection) and foreign clipboard text: in the owner's entry, but not their words.
+// The closing tag repeats the attributes of the opening one (id): a foreign tag alike inside does not end the block.
 const INSERTED = /<(system-reminder|ide_[a-z_]+|pasted_content)((?:\s[^>]*)?)>[\s\S]*?<\/\1\2>/g;
 const ownWords = (text: string): string => text.replace(INSERTED, "").trim();
 
@@ -131,7 +131,7 @@ const textOf = (content: unknown): string =>
     ? content
     : (z.array(Block).safeParse(content).data ?? []).map((b) => (b.type === "text" ? (b.text ?? "") : "")).join("\n");
 
-/** Что владелец написал в этой записи; пусто — не его сообщение. */
+/** What the owner wrote in this entry; empty means it is not their message. */
 function ownerText(line: Line): string {
   if (line.type !== "user" || line.isMeta || line.isCompactSummary) return "";
   if (blocksOf(line).some((b) => b.type === "tool_result")) return "";
@@ -148,11 +148,11 @@ function answerFragments(result: unknown, { call, ...base }: AnswerBase, skip: S
     const chosen = Array.isArray(answer.data) ? answer.data.join(", ") : answer.data;
     if (!chosen) return skip("question without an answer");
     const labels = options.map((o) => o.label);
-    // Несколько выбранных приходят одной строкой через запятую.
+    // Several chosen arrive as one comma-separated string.
     const parts = chosen.split(", ");
     const split = !labels.includes(chosen) && parts.every((p) => labels.includes(p)) ? parts : [chosen];
     const picked = Array.isArray(answer.data) ? answer.data : split;
-    const recommended = labels.find((l) => /\((?:Recommended|рекоменду[^)]*)\)/i.test(l));
+    const recommended = labels.find((l) => /\((?:Recommended|\u0440\u0435\u043a\u043e\u043c\u0435\u043d\u0434\u0443[^)]*)\)/i.test(l));
     return {
       ...base,
       source: sourceOf(call, index + 1),
@@ -165,7 +165,7 @@ function answerFragments(result: unknown, { call, ...base }: AnswerBase, skip: S
     };
   });
 }
-/** Ключ карточки от ID вызова: он один во всех копиях истории (ADR-0020). */
+/** The card key from the call ID: it is the same in all copies of history (ADR-0020). */
 const sourceOf = (call: string, question: number): string => `session:${call}:${question}`;
 type AnswerField = "why" | "question" | "options" | "recommended" | "chosen" | "rejected";
 type AnswerBase = Omit<Fragment & { kind: "answer" }, AnswerField | "source"> & { call: string };
@@ -178,13 +178,13 @@ const count = (report: ProjectReport, reason: string) => {
 type Rejection = { source: string; date: string; tool: string; input: string };
 
 /**
- * Продолженная сессия копирует историю в новый файл, поэтому память о вызовах общая на все файлы.
- * seen — вызовы, из которых уже вышел фрагмент. unresolved — отказы, которые пока не засчитаны:
- * сообщение владельца может быть только в копии, так что в отчёт они идут после всех файлов.
+ * A resumed session copies history into a new file, so the memory of calls is shared by all files.
+ * seen: calls that already produced a fragment. unresolved: rejections not counted yet:
+ * the message of the owner may be only in a copy, so they go into the report after all files.
  */
 type Calls = { seen: Set<string>; unresolved: Map<string, { report: ProjectReport; reason: string }> };
 
-/** Фрагменты одного файла. project — полный путь проекта из --include. */
+/** Fragments of one file. project is the full project path from --include. */
 function parseSession(
   text: string,
   { project, projectType }: Include,
@@ -193,7 +193,7 @@ function parseSession(
 ): Fragment[] {
   const found: Fragment[] = [];
   const calls = new Map<string, Block>();
-  let waiting: (Rejection & { id: string })[] = []; // отказы, после которых владелец ещё ничего не написал
+  let waiting: (Rejection & { id: string })[] = []; // rejections after which the owner has not written anything yet
   const skip: Skip = (reason) => (count(report, reason), []);
   const repeat = () => skip("repeat from a resumed session");
   const postpone = (id: string, reason: string) => known.unresolved.set(id, { report, reason });
@@ -218,9 +218,9 @@ function parseSession(
       continue;
     }
     if (line.isSidechain) continue;
-    // Одна папка сессий бывает у разных проектов (/w/shop/old и /w/shop-old), поэтому верим только cwd записи.
+    // One session folder can serve different projects (/w/shop/old and /w/shop-old), so only the entry cwd is trusted.
     if (line.message && line.cwd !== project && !line.cwd?.startsWith(join(project, "/"))) {
-      drop(); // что было в пропущенной записи, неизвестно: следующее сообщение уже не про отказ
+      drop(); // what was in the skipped entry is unknown: the next message is no longer about the rejection
       skip(line.cwd ? "entry from another project" : "entry without cwd");
       continue;
     }
@@ -234,7 +234,7 @@ function parseSession(
     const date = line.timestamp ?? "";
     for (const block of blocksOf(line)) {
       if (block.type === "tool_use" && block.id) {
-        drop(); // Claude пошёл дальше: более позднее сообщение уже не про отказ
+        drop(); // Claude moved on: a later message is no longer about the rejection
         calls.set(block.id, block);
       }
       const id = block.tool_use_id;
@@ -266,14 +266,14 @@ function parseSession(
   return found;
 }
 
-/** ГГГГ-ММ-ДД в начале и такой день есть: 30 февраля Date.parse молча переносит на март. */
+/** YYYY-MM-DD at the start and the day exists: Date.parse silently moves 30 February into March. */
 function realDay(date: string): boolean {
   const day = /^\d{4}-\d{2}-\d{2}(?=$|T)/.exec(date)?.[0];
   const time = Date.parse(day ?? "");
   return !Number.isNaN(time) && new Date(time).toISOString().startsWith(day!);
 }
 
-/** Без --include — ошибка до первого файлового вызова (INV-13). */
+/** Without --include: an error before the first file call (INV-13). */
 export async function readSessions(
   args: string[],
   home: string,
@@ -301,7 +301,7 @@ export async function readSessions(
   return { fragments, reports };
 }
 
-/** Фрагмент пропущен не по решению модели; message — причина для счёта. */
+/** A fragment skipped not by the decision of the model; message is the reason for the count. */
 class Skipped extends Error {}
 const NO_ANSWER = "claude did not answer";
 const BAD_ANSWER = "model reply does not match the schema";
@@ -321,10 +321,10 @@ const reply = z.object({
   rejected: z.array(z.string().min(1)).min(1).optional(),
   category: CategorySchema.optional(),
 });
-const REPLY_SCHEMA = { ...z.toJSONSchema(reply), $schema: undefined }; // $schema команда claude не нужна
+const REPLY_SCHEMA = { ...z.toJSONSchema(reply), $schema: undefined }; // the claude command does not need $schema
 const Output = z.object({ is_error: z.literal(false), structured_output: z.unknown() });
 
-/** Вызов `claude -p`: без инструментов, настроек и записи сессии; фрагмент — через stdin. */
+/** A `claude -p` call: no tools, settings or session record; the fragment goes via stdin. */
 function claudeCard(command: string): ToCard {
   return async (fragment) => {
     const { source, date, projectType, why } = fragment;
@@ -334,7 +334,7 @@ function claudeCard(command: string): ToCard {
         "--tools", "", "--safe-mode", "--strict-mcp-config", "--no-session-persistence"],
       { timeout: 180_000, maxBuffer: 16 * 1024 * 1024 },
     );
-    run.child.stdin?.on("error", () => {}); // команда вышла, не дочитав: причину скажет код выхода
+    run.child.stdin?.on("error", () => {}); // exited before reading it all: the exit code says why
     run.child.stdin?.end(JSON.stringify(fragment));
     let stdout: string;
     try {
@@ -354,12 +354,12 @@ function claudeCard(command: string): ToCard {
     if (!category) throw new Skipped(BAD_ANSWER);
     let choice: Pick<Card, "question" | "options" | "recommended" | "chosen" | "rejected">;
     if (fragment.kind === "answer") {
-      choice = fragment; // вопрос и выбор уже известны, от модели только category
+      choice = fragment; // the question and the choice are already known, only category is taken from the model
     } else {
       if (!question || !rejected) throw new Skipped(BAD_ANSWER);
       choice = { question, options: rejected, recommended: null, chosen: null, rejected };
     }
-    // id из source: повторный запуск даёт те же карточки. why — из фрагмента, модель его не пишет.
+    // id from source: a repeated run gives the same cards. why comes from the fragment, the model does not write it.
     return CardSchema.parse({
       ...choice,
       id: `d-${createHash("sha256").update(source).digest("hex").slice(0, 12)}`,
@@ -385,7 +385,7 @@ export async function importCards(
       skipped[error.message] = (skipped[error.message] ?? 0) + 1;
     }
   }
-  // Ни одного ответа (не выполнен вход и т. п.) — не затираем прошлый cards.json пустым.
+  // Not a single reply (not logged in, etc.): do not overwrite the previous cards.json with an empty one.
   if (fragments.length && skipped[NO_ANSWER] === fragments.length) throw new Error(NO_ANSWER);
   return { cards, reports, skipped };
 }
@@ -398,7 +398,7 @@ const formatCard = (c: Card): string =>
     `  why: ${c.why}`,
   ].join("\n");
 
-/** Токен не попадает в вывод: ни из ошибки fetch, ни из ответа сервера. */
+/** The token does not get into the output: neither from a fetch error nor from a server response. */
 async function push(path: string, env: NodeJS.ProcessEnv): Promise<string> {
   const { DEPUTY_URL: url, DEPUTY_TOKEN: token } = env;
   if (!url || !token) throw new Error("Set DEPUTY_URL (the admin address) and DEPUTY_TOKEN (the organization token)");
@@ -413,10 +413,10 @@ async function push(path: string, env: NodeJS.ProcessEnv): Promise<string> {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(cards),
-      redirect: "manual", // вход Fly.io отвечает переадресацией: это не успех
+      redirect: "manual", // a Fly.io login answers with a redirect: that is not success
     });
   } catch {
-    // Текст ошибки fetch может содержать заголовок с токеном.
+    // The text of a fetch error can contain the header with the token.
     throw new Error(`Could not send to ${target.origin}`);
   }
   const body = (await response.text()).replaceAll(token, "[token]");
@@ -425,7 +425,7 @@ async function push(path: string, env: NodeJS.ProcessEnv): Promise<string> {
   return `Cards sent: ${cards.length}, new: ${added}`;
 }
 
-/** Что напечатать. `--push` отправляет cards.json, иначе — импорт в него. */
+/** What to print. `--push` sends cards.json, otherwise it imports into it. */
 export async function main(
   args: string[],
   { home, cwd, env, claude }: { home: string; cwd: string; env: NodeJS.ProcessEnv; claude: string },

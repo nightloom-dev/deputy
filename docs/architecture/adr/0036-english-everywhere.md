@@ -25,7 +25,7 @@ Option 3.
   change, so a card can still be traced to its session. The Russian original stays with the owner and is never committed
   (Q-9). README says that the phrases are translated from Russian.
 - **Pages.** A string with an entry in `translations.json` is shown in English instead of the original, not next to it.
-  Without an entry the text is shown as it is. This holds for the public night, `/try` and the owner's report.
+  Without an entry the text is shown as it is. A string needs a translation if it has a letter outside the Latin script. This holds for the public night, `/try` and the owner's report.
 - **The decision log is not rewritten.** Nights recorded with Russian cards keep their reasons; the pages show them through
   `translations.json`.
 - **Code.** `ACTION_OPTION` is `"do it"`, the project type of `/try` and of the comparison is `hackathon`. A redo card

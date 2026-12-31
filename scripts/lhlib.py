@@ -131,7 +131,7 @@ def bd_env(profile):
 TRANSIENT = re.compile(r"circuit breaker|connection refused|connection reset|broken pipe|i/o timeout|"
                        r"bad connection|invalid connection|unexpected EOF|timeout|no route to host|"
                        r"server has gone away|lost connection|gate unavailable", re.I)
-REVOKED = "запуск отозван или просрочен: остановись, больше ничего не пиши и не пушь"
+REVOKED = "the run is revoked or expired: stop, do not write or push anything else"
 
 
 def gate(r, path, body=None, timeout=75):
@@ -168,7 +168,7 @@ def gate_bd(r, args):
         return 1, "", f"bd: {REVOKED}\n"
     if code == 0 or code >= 500:
         return 1, "", f"bd: gate unavailable ({code or text})\n"
-    return 1, "", f"bd: отказ шлюза ({code}): {data.get('error') or text[:300]}\n"
+    return 1, "", f"bd: the gateway refused ({code}): {data.get('error') or text[:300]}\n"
 
 
 def bd_call(profile, args, timeout=30, tries=1, cwd=ROOT):
@@ -377,9 +377,9 @@ def worker_may_not_write(path):
 def protected_for(branch, path):
     """Reason string if `path` must not be changed on `branch`, else None."""
     if under(path, HUMAN_ONLY) and not (branch == "main" or (branch or "").startswith("human/")):
-        return "ТЗ и его исходники меняет только человек (ветка human/* или main)"
+        return "only a person changes the spec and its sources (a human/* branch or main)"
     if worker_branch(branch) and worker_may_not_write(path):
-        return "защищённый путь: воркеру только чтение"
+        return "protected path: read-only for the worker"
     return None
 
 
@@ -491,7 +491,7 @@ def ci_state(sha, wait=0):
     while True:
         runs = ci_runs(sha)
         if runs is None:
-            return "none", "gh недоступен"
+            return "none", "gh is unavailable"
         pending = [r for r in runs if r.get("status") != "completed"]
         left = wait - (time.time() - start)
         if (runs and not pending) or left <= 0 or (not runs and time.time() - start > 180):
@@ -501,15 +501,16 @@ def ci_state(sha, wait=0):
         else:
             time.sleep(min(15, max(1, left)))
     if not runs:
-        return "none", "на этот коммит нет прогонов CI (ветка не запушена или Actions не запускаются)"
+        return "none", "no CI runs for this commit (the branch is not pushed or Actions do not start)"
     if pending:
         return "pending", ", ".join(r["workflowName"] for r in pending)
     bad = [r for r in runs if r.get("conclusion") not in ("success", "skipped", "neutral")]
     if not bad:
         return "pass", ", ".join(r["workflowName"] for r in runs)
     if all(r.get("conclusion") == "failure" and not_started(r["databaseId"]) for r in bad):
-        return "not-started", (f"{bad[0]['workflowName']}: job без шагов — Actions не стартуют (биллинг или настройки). "
-                               "Переключись на `verify = \"local\"` (machine.toml или [process] в .longhaul/verify.toml)")
+        return "not-started", (f"{bad[0]['workflowName']}: job with no steps, Actions do not start (billing or "
+                               f"settings). "
+                               "Switch to `verify = \"local\"` (machine.toml or [process] in .longhaul/verify.toml)")
     return "fail", "; ".join(f"{r['workflowName']}: {r.get('conclusion')} {r.get('url', '')}" for r in bad)
 
 
@@ -551,12 +552,12 @@ def review_model(profile, base, head):
     """(model, why): a small diff that touches no contracts, ADR or protected paths gets models.reviewer_small."""
     models = profile["models"]
     if not profile.get("review_risk") or not models.get("reviewer_small"):
-        return models["reviewer"], "review_risk выключен"
+        return models["reviewer"], "review_risk is off"
     files = git("diff", "--name-only", f"{base}..{head}").splitlines()
     risky = [f for f in files if under(f, contract_paths()) or worker_may_not_write(f) or under(f, HUMAN_ONLY)]
     n = diff_lines(base, head)
     if risky:
-        return models["reviewer"], f"трогает {risky[0]}"
+        return models["reviewer"], f"touches {risky[0]}"
     if n > int(profile.get("review_small_lines") or 0):
-        return models["reviewer"], f"{n} строк > {profile.get('review_small_lines')}"
-    return models["reviewer_small"], f"{n} строк, без контрактов, ADR и защищённых путей"
+        return models["reviewer"], f"{n} lines > {profile.get('review_small_lines')}"
+    return models["reviewer_small"], f"{n} lines, no contracts, ADRs or protected paths"

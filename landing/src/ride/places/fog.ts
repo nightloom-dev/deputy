@@ -22,7 +22,7 @@ export const FOG: Air = {
   ...NIGHT, fog: MILK, moonFog: [0, 0, 0], density: [0.024, 14, 0.105], low: MILK, high: [0.53, 0.61, 0.60], moonPower: 0,
   // Its trees come out of the wood's kit, taken by moonlight: a little of that makes shadows of them.
   cold: 0.30, day: [1.045, 1.157, 1.134], sun: [0, 0, 0], exposure: 1.62, bloom: 0.07, snow: 0.22, flakes: [0.50, 0.56, 0.54], mist: 0.8, mistTint: [0.62, 0.695, 0.67],
-  lamp: 0.62, window: [6.4, 7.0, 6.7], mirror: 0.5, frost: 0.85,
+  lamp: 0.62, window: [6.4, 7.0, 6.7], frost: 0.85,
 };
 /** The last of the wood before it: the night goes grey. */
 export const EDGE: Air = {

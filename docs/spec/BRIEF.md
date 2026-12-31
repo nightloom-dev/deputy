@@ -1,109 +1,119 @@
 # BRIEF: deputy
 
-Выжимка для лида. Детали — по `INDEX.md` в нужный раздел. `SPEC §N` — `docs/spec/SPEC.md`, `idea` и `hackathon` — в
-`docs/spec/sources/`. При расхождении idea и ТЗ прав SPEC: отличия перечислены в SPEC §2.
+A brief for the lead. For details, follow `INDEX.md` to the section you need. `SPEC §N` is `docs/spec/SPEC.md`, `idea`
+and `hackathon` are in `docs/spec/sources/`. Where idea and the spec differ, SPEC wins: the differences are in SPEC §2.
 
-**Код не пишем до 26 декабря 2026** (SPEC, начало; hackathon §2). Час старта правила не называют, безопасное чтение —
-26.12 08:00Z, полночь PST (A-54). До этого — только документы и нарезка задач.
+**No code before 26 December 2026** (SPEC, top; hackathon §2). The rules give no start hour, the safe reading is
+26 Dec 08:00Z, midnight PST (A-54). Until then only documents and task breakdown.
 
-## Продукт
+## Product
 
-Deputy (заместитель) — агент на Fly.io Sprite, который ночью решает за владельца, пока Claude Code работает на соседнем
-Sprite (SPEC §1). Он:
+Deputy is an agent on a Fly.io Sprite that decides for the owner at night while Claude Code works on the neighbouring
+Sprite (SPEC §1). It:
 
-1. останавливает правки, от которых владелец раньше отказывался, и ссылается на эти отказы;
-2. отвечает на вопросы Claude по прошлым решениям владельца;
-3. откладывает необратимые действия до утра;
-4. утром показывает отчёт и переделывает любое решение с того места, где оно было принято: рядом работают две версии.
+1. stops edits the owner has refused before, and cites those refusals;
+2. answers Claude's questions from the owner's past decisions;
+3. holds irreversible actions until morning;
+4. shows a report in the morning and redoes any decision from the point where it was made: two versions run side by
+   side.
 
-Одна фраза для судей: «Memory tells Claude what I like. My deputy stops it from doing anything else» (idea, «Суть»).
-Это не вторая память: заместитель стоит снаружи и действует, а карточки прошлых решений для него — доказательства.
+One phrase for the contest judges: “Memory tells Claude what I like. My deputy stops it from doing anything else”
+(idea, the opening section). This is not a second memory: the deputy stands outside and acts, and the cards of past
+decisions are its evidence.
 
-## Решения, на которых всё держится
+## Decisions everything rests on
 
-- **`deputy` вызывает `work`, обратного доступа нет.** Claude не может обратиться к журналу (SPEC §2, §3). ADR-0005.
-- **Пауза — `defer`, потом чекпоинт.** Чекпоинт сохраняет диск, но не процессы, поэтому к снимку сессия уже остановлена
-  и лежит на диске (SPEC §4, idea «Архитектура»). ADR-0006.
-- **Модель сопоставляет, код решает.** Итог выбирает чистая функция по семи правилам (SPEC §8). ADR-0007.
-- **Сбой никогда не превращается в разрешение** (SPEC §7). Упал хук — вызов остановлен, молчит модель — `hold`. ADR-0008.
-- **Переделка — форк чекпоинта и та же сессия с другим ответом** (SPEC §4). ADR-0010. Держится на проверке №1 (A-1).
+- **`deputy` calls `work`, there is no access back.** Claude cannot reach the log (SPEC §2, §3). ADR-0005.
+- **The pause is `defer`, then a checkpoint.** A checkpoint saves the disk but not processes, so by the time of the
+  snapshot the session is already stopped and on disk (SPEC §4, idea, architecture). ADR-0006.
+- **The model matches, code decides.** A pure function picks the result by seven rules (SPEC §8). ADR-0007.
+- **A failure never turns into an approval** (SPEC §7). Hook crashed: the call is stopped; model silent: `hold`. ADR-0008.
+- **A redo is a fork of the checkpoint and the same session with another answer** (SPEC §4). ADR-0010. It depends on
+  probe #1 (A-1).
 
-## Что легко забыть
+## Easy to forget
 
-- `deny` без существующей карточки невозможен. Необратимое и сбой — это `hold`, а не `deny` (SPEC §8).
-- Дорогой выбор без карточек — не форк, а рекомендация Claude с пометкой «проверь первым» (SPEC §2).
-- При продолжении в `query()` идут ID сессии и пустой генератор: на текст Claude ответит и отложенный вызов не выполнит.
-  Режим разрешений передаём заново (SPEC §6).
-- Ответ привязан к `toolUseId`, любой другой вызов проверяется заново (SPEC §6).
-- Доводы Claude до модели не доходят: `description` у `Bash`, «(Recommended)», текст вокруг вызова (SPEC §8).
-- ID чекпоинта равен ID решения, повторно его использовать нельзя; хранятся последние 100 (SPEC §7).
-- Импорт без `--include` не читает ничего (SPEC §9).
-- Заместитель защищает от решений не по вкусу, а не от злонамеренного агента. Так и пишем в README (SPEC §12).
+- `deny` without an existing card is impossible. Irreversible and failure give `hold`, not `deny` (SPEC §8).
+- An expensive choice without cards is not a fork but Claude's recommendation marked “check first” (SPEC §2).
+- On resume, `query()` gets the session ID and an empty generator: Claude would answer a text and not execute the
+  deferred call. The permission mode is passed again (SPEC §6).
+- The answer is bound to `toolUseId`, any other call is checked anew (SPEC §6).
+- Claude's arguments do not reach the model: `description` of `Bash`, “(Recommended)”, the text around the call (SPEC §8).
+- The checkpoint ID equals the decision ID and cannot be reused; the last 100 are kept (SPEC §7).
+- Import without `--include` reads nothing (SPEC §9).
+- The deputy guards against decisions the owner would not like, not against a malicious agent. README says so (SPEC §12).
 
-## Стек (SPEC §3, ADR-0003)
+## Stack (SPEC §3, ADR-0003)
 
-TypeScript на Node 24, `.ts` запускается напрямую, без сборки. Зависимостей три: `@anthropic-ai/claude-agent-sdk`,
-`@anthropic-ai/sdk`, `zod`. HTTP — `node:http`, база — `node:sqlite`, тесты — `node:test` рядом с файлом, страницы —
-обычный HTML с сервера. Проверки настроены под это по ADR-0004, контракт — `src/contract.ts` (ADR-0015).
+TypeScript on Node 24, `.ts` runs directly, no build. Three dependencies: `@anthropic-ai/claude-agent-sdk`,
+`@anthropic-ai/sdk`, `zod`. HTTP is `node:http`, the database is `node:sqlite`, tests are `node:test` next to the file,
+pages are plain HTML from the server. The checks are set up for this by ADR-0004, the contract is `src/contract.ts`
+(ADR-0015).
 
-## Приоритеты
+## Priorities
 
-**P0, всё обязательно к 30 декабря (SPEC §1):**
+**P0, all required by 30 December (SPEC §1):**
 
-| № | Функция | № | Функция |
+| № | Feature | № | Feature |
 | --- | --- | --- | --- |
-| F1 | импорт карточек из сессий Claude Code | F6 | журнал и утренний отчёт с кнопками |
-| F2 | пауза, чекпоинт, ответ, продолжение той же сессии | F7 | переделка через форк, две версии рядом |
-| F3 | запрет со ссылкой на прошлые отказы | F8 | сравнение четырёх режимов в README |
-| F4 | ответ на `AskUserQuestion` | F9 | публичная страница: журнал ночей и `/try` |
-| F5 | необратимое откладывается до владельца | | |
+| F1 | import of cards from Claude Code sessions | F6 | log and morning report with buttons |
+| F2 | pause, checkpoint, answer, resume of the same session | F7 | redo through a fork, two versions side by side |
+| F3 | denial citing past refusals | F8 | comparison of four modes in README |
+| F4 | answer to `AskUserQuestion` | F9 | public page: night log and `/try` |
+| F5 | irreversible actions wait for the owner | | |
 
-**P1, если останется время, строго в этом порядке:** Pinecone для похожих решений (даёт право на приз) → автофорк, когда
-выбор дорогой, а карточек нет → pull request с выбранной версией через коннектор GitHub → утреннее сообщение (Resend или
-Slack) → импорт из Git, пять вопросов для профиля судьи, голосовой отчёт (Deepgram).
+**P1, if time remains, strictly in this order:** Pinecone for similar decisions (makes us eligible for a prize) →
+auto-fork when the choice is expensive and there are no cards → pull request with the chosen version through the GitHub
+connector → morning message (Resend or Slack) → import from Git, five questions for the judge profile, voice report
+(Deepgram).
 
-**Порядок урезания (SPEC §14):** число задач в сравнении, до трёх → страница карточек → `/try` (журнал остаётся).
-**Переделку через форк не сокращаем.** В сравнении режем задачи, а не повторы, и пишем об этом в README (SPEC §11).
+**Cut order (SPEC §14):** number of comparison tasks, down to three → the cards page → `/try` (the log stays).
+**We do not cut redo through a fork.** In the comparison we cut tasks, not repeats, and say so in README (SPEC §11).
 
-**Не делаем:** другие кодинг-агенты, командный режим и аккаунты, собственную память, самостоятельный push и деплой
-(SPEC §1). В `/try` нельзя ввести свой текст (SPEC §10).
+**Not doing:** other coding agents, team mode and accounts, our own memory, push and deploy on our own (SPEC §1).
+`/try` does not accept the visitor's own text (SPEC §10).
 
-## Как работаем
+## How we work
 
-Код пишут агенты в облачных сессиях: без ключей, без Fly.io, Sprites и машины владельца, сеть — по списку доменов.
-Поэтому агент делает и проверяет всё на заглушках и записанных ответах, а живой стенд, импорт, 60 запусков сравнения,
-видео и заявка достаются человеку. Разделение по задачам и шаги человека по дням — `docs/state/MILESTONES.md`.
-Ветки и ревью вторым человеком из SPEC §14 заменяет процесс Longhaul; сроки и общие точки вечером остаются.
+Agents write the code in cloud sessions: no keys, no Fly.io, Sprites or the owner's machine, network by a domain list.
+So an agent does and checks everything on stubs and recorded answers, while the live stand, the import, 60 comparison
+runs, the video and the entry are a person's job. The split into tasks and the human steps by day are in
+`docs/state/MILESTONES.md`. The Longhaul process replaces the branches and review by a second person of SPEC §14; the
+deadlines and the evening checkpoints stay.
 
-## Сроки (SPEC §14)
+## Deadlines (SPEC §14)
 
-| Дата | Веха | Общая точка вечером |
+| Date | Milestone | Evening checkpoint |
 | --- | --- | --- |
-| 26.12 | M0 каркас, runner, проверки стенда | Claude хочет Redis, заглушка запрещает, Claude делает на Postgres |
-| 27.12 | M1 настоящее решение | то же, но запрет настоящий и со ссылкой на карточку |
-| 28.12 | M2 ночь и отчёт | первая настоящая ночь запущена со страницы |
-| 29.12 | M3 переделка и сравнение | кнопка «Переделать» даёт вторую версию |
-| 30.12 | M4 подача | заявка отправлена |
-| 31.12–1.01 | M5 запас и P1 | — |
+| 26 Dec | M0 skeleton, runner, stand probes | Claude wants Redis, a stub denies, Claude does it on Postgres |
+| 27 Dec | M1 real decision | the same, but the denial is real and cites a card |
+| 28 Dec | M2 night and report | the first real night is started from the page |
+| 29 Dec | M3 redo and comparison | the “Redo” button gives a second version |
+| 30 Dec | M4 submission | the entry is sent |
+| 31 Dec – 1 Jan | M5 reserve and P1 | — |
 
-Дедлайн правил — 2 января 2027, 08:00Z (hackathon §1). **Сдаём 30 декабря.** Демо желательно держать живым до 7 января,
-когда закончат объявлять результаты (hackathon §1, §6).
+The rules deadline is 2 January 2027, 08:00Z (hackathon §1). **We submit on 30 December.** The demo should preferably
+stay alive until 7 January, when the results are announced (hackathon §1, §6).
 
-## Что сдавать (hackathon §2)
+## What to submit (hackathon §2)
 
-Агент работает на Sprite и использует минимум один коннектор (у нас — Claude); проект сделан с 26 декабря; есть аккаунт
-Fly.io; пост с коротким демо в X, Bluesky, LinkedIn или Reddit с тегом @flydotio; в заявке — ссылка на код, ссылка на
-демо и описание в одно-два предложения. Заявка одна на человека. Форма откроется 26 декабря, поля прошлой — hackathon §7.
-Критериев оценки в правилах нет. Проверки — `ACCEPTANCE.md`, AC-40 и дальше.
+The agent runs on a Sprite and uses at least one connector (ours is Claude); the project is made since 26 December;
+there is a Fly.io account; a post with a short demo on X, Bluesky, LinkedIn or Reddit tagging @flydotio; the entry has
+a link to the code, a link to the demo and a description of one or two sentences. One entry per person. The form opens
+on 26 December, the fields of the previous one are in hackathon §7. The rules give no judging criteria. The checks are
+in `ACCEPTANCE.md`, AC-40 onwards.
 
-## Главные риски
+## Main risks
 
-1. **Сессия не продолжится в форке** (A-1). Проверяем первой, 26.12; запасной путь — запуск заново с кратким описанием.
-2. **Карточек не хватит или они не сработают** (A-8, A-21): у ответов на вопросы нет фразы владельца, а без неё SPEC §8
-   карточку отбрасывает. Нужно решение человека (Q-8).
-3. **Контракт §5 не покрывает лимиты ночи, несколько вопросов в одном вызове и «проскочившее»** (A-23, A-24, A-25).
-   Закрыть до того, как контракт заморожен, утром 26.12.
-4. **Расходы:** сверх $5 в месяц оплачивается весь месяц с первого цента (SPEC §12). Цена ночи неизвестна (A-16).
-5. **29 декабря перегружено:** переделка, 60 запусков и вторая ночь ждут одного человека.
+1. **The session does not resume in a fork** (A-1). Probed first, 26 Dec; the fallback is a new run with a short
+   summary.
+2. **Too few cards, or they do not fire** (A-8, A-21): answers to questions have no owner phrase, and without one SPEC
+   §8
+   drops the card. Needs a human decision (Q-8).
+3. **Contract §5 does not cover night limits, several questions in one call and “slipped through”** (A-23, A-24, A-25).
+   Close them before the contract is frozen, on the morning of 26 Dec.
+4. **Cost:** above $5 a month the whole month is billed from the first cent (SPEC §12). The price of a night is unknown
+   (A-16).
+5. **29 December is overloaded:** the redo, 60 runs and the second night wait for one person.
 
-Полный список, противоречия и вопросы человеку — `ASSUMPTIONS.md`.
+The full list, the contradictions and the questions for a person are in `ASSUMPTIONS.md`.

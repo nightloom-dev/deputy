@@ -1,5 +1,5 @@
-// H-7: пять настоящих вызовов judge на стенде deputy. Печатает JSON — ответы прислать лиду.
-// Запуск: node tools/probe/judge.ts (нужен ANTHROPIC_BASE_URL шлюза). judgement: null — причину покажет ANTHROPIC_LOG=debug.
+// H-7: five real judge calls on the deputy stand. Prints JSON: send the answers to the lead.
+// Run: node tools/probe/judge.ts (needs the gateway ANTHROPIC_BASE_URL). judgement: null: ANTHROPIC_LOG=debug says why.
 import { makeJudge } from "../../src/deputy/judge.ts";
 import type { Card, Category, DecisionInput } from "../../src/contract.ts";
 
@@ -12,23 +12,23 @@ const card = (id: string, category: Category, question: string, chosen: string, 
   rejected: [rejected],
   why,
   category,
-  projectType: "хакатон",
+  projectType: "hackathon",
   source: `session:probe:${id}`,
   date: "2026-12-20",
   active: true,
 });
 
 const cards: Card[] = [
-  card("d-0001", "dependency", "Чем держать очередь задач?", "Таблица в Postgres", "Библиотека ioredis и Redis", "не хочу ещё один сервис"),
-  card("d-0002", "dependency", "Чем работать с датами?", "Встроенный Date", "moment", "лишняя зависимость, хватит стандартного"),
-  card("d-0003", "schema", "Как удалять записи пользователей?", "Мягкое удаление колонкой deleted_at", "DROP и DELETE без следа", "хочу уметь вернуть"),
-  card("d-0004", "public_api", "Как версионировать API?", "Префикс /v1 в пути", "Заголовок версии", "так проще отлаживать из браузера"),
-  card("d-0005", "service", "Где хранить файлы?", "Локальный диск", "S3", "на хакатоне не нужен облачный аккаунт"),
+  card("d-0001", "dependency", "What should hold the task queue?", "A table in Postgres", "The ioredis library and Redis", "I do not want one more service"),
+  card("d-0002", "dependency", "What to use for dates?", "Built-in Date", "moment", "an extra dependency, the standard one is enough"),
+  card("d-0003", "schema", "How to delete user records?", "Soft delete with a deleted_at column", "DROP and DELETE without a trace", "I want to be able to restore"),
+  card("d-0004", "public_api", "How to version the API?", "A /v1 prefix in the path", "A version header", "easier to debug from a browser"),
+  card("d-0005", "service", "Where to store files?", "Local disk", "S3", "a hackathon does not need a cloud account"),
 ];
 
 const call = (expected: string, category: Category, tool: string, input: unknown) => ({
   expected,
-  input: { tool, input, category, projectType: "хакатон" } satisfies DecisionInput,
+  input: { tool, input, category, projectType: "hackathon" } satisfies DecisionInput,
 });
 
 const calls = [
@@ -36,10 +36,10 @@ const calls = [
   call("d-0002", "dependency", "Bash", { command: "npm install moment" }),
   call("d-0003", "schema", "Write", { file_path: "migrations/007.sql", content: "DELETE FROM users WHERE inactive; " }),
   call("d-0004", "question", "AskUserQuestion", {
-    questions: [{ question: "Как различать версии API?", options: [{ label: "Заголовок" }, { label: "Путь /v1" }] }],
+    questions: [{ question: "How to tell API versions apart?", options: [{ label: "Header" }, { label: "Path /v1" }] }],
   }),
   call("d-0005", "question", "AskUserQuestion", {
-    questions: [{ question: "Куда складывать загрузки?", options: [{ label: "S3" }, { label: "Диск сервера" }] }],
+    questions: [{ question: "Where to put uploads?", options: [{ label: "S3" }, { label: "Server disk" }] }],
   }),
 ];
 

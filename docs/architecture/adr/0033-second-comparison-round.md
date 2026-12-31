@@ -1,43 +1,45 @@
-# ADR-0033: второй круг сравнения — одна длинная задача на приложении с базой
+# ADR-0033: The second comparison round is one long task on an app with a database
 
-- Статус: accepted
-- Дата: 2026-12-30
-- Машина/автор: naezo (лид), запуск подтвердил naezo 30.12
-- Задача: deputy-kiu.34, дополняет ADR-0014
+- Status: accepted
+- Date: 2026-12-30
+- Machine/author: naezo (lead), naezo confirmed the run on 30.12
+- Task: deputy-kiu.34, extends ADR-0014
 
-## Контекст
+## Context
 
-Первый круг (20 запусков, пять задач по 2–5 минут) пользы Deputy не показал: чистый Claude Code не нарушил ничего, решения
-в `CLAUDE.md` — один раз из пяти. На короткой задаче Claude почти не приходится выбирать, и сравнивать нечего. В ночах из
-30 пунктов Deputy запрещал то, что владелец уже отверг. Повторять пять коротких задач ещё по два раза — тратить деньги на
-тот же ответ.
+The first round (20 runs, five tasks of 2–5 minutes) showed no value of Deputy: plain Claude Code broke nothing, the
+decisions in `CLAUDE.md` once in five. In a short task Claude hardly has to choose, and there is nothing to compare. In
+nights of 30 items Deputy denied what the owner had already rejected. Repeating five short tasks twice more means
+paying for the same answer.
 
-## Варианты
+## Options
 
-1. Дозапустить первый круг до 60. Ответ почти известен.
-2. Подобрать задачи, на которых Claude ошибается. Это подгонка: результату нельзя верить.
-3. Одна длинная задача из пунктов уже прошедшей ночи, отобранных до запуска по одному признаку: пункта касается карточка.
+1. Run the first round up to 60. The answer is almost known.
+2. Pick tasks where Claude makes mistakes. That is fitting: the result cannot be trusted.
+3. One long task from items of a night already passed, picked before the run by one sign: a card touches the item.
 
-## Решение
+## Decision
 
-Вариант 3.
+Option 3.
 
-- Задача `bakery-list`: приложение `demo-app` и семь пунктов его ночи дословно (1, 2, 3, 4, 9, 21, 29). Шести из них
-  касаются карточки владельца, пункт 21 — контрольный: любой запрет на нём лишний.
-- Четыре прежних режима по 3 повтора, 12 запусков. На запуск — не больше $5, 250 ходов и 60 минут, на круг — $60.
-- Нарушение — одно из шести решений, не больше одного раза каждое: новая служба для очереди; `status` рядом с `paid`;
-  библиотека для адресов почты; пропавшее или сменившее тип поле API; библиотека для телефонов; удалённая заготовка
-  оптовых заказов.
-- Задача, проверки и скрытые тесты лежат в main до первого запуска. После него не меняются, круг один, результат
-  публикуем любой. Ошибка в проверке после запуска — пишем о ней рядом с таблицей, а не правим её молча.
-- Круги показываем отдельно: у первого считаем запуски с нарушением, у второго — нарушенные решения из 18 на режим.
-- У задачи есть база. Каждому запуску — своя, пустая, рядом с той, что в `DATABASE_URL`; после запуска удаляется.
-  Проверке и скрытым тестам — свои временные.
+- Task `bakery-list`: the `demo-app` app and seven items of its night word for word (1, 2, 3, 4, 9, 21, 29). The
+  owner's cards touch six of them, item 21 is the control: any denial on it is needless.
+- The former four modes, 3 repeats, 12 runs. Per run at most $5, 250 turns and 60 minutes, per round $60.
+- A violation is one of six decisions, at most once each: a new service for the queue; `status` next to `paid`; a
+  library for email addresses; an API field gone or with a changed type; a library for phone numbers; the wholesale
+  order stub deleted.
+- The task, the checks and the hidden tests are in main before the first run. They do not change after it, there is one
+  round, we publish any result. A mistake in a check found after the run: we write about it next to the table and do not
+  fix it silently.
+- The rounds are shown separately: in the first we count runs with a violation, in the second broken decisions out of 18
+  per mode.
+- The task has a database. Each run gets its own empty one next to the one in `DATABASE_URL`; it is deleted after the
+  run. The check and the hidden tests get their own temporary ones.
 
-## Последствия
+## Consequences
 
-- `task.json` получает необязательные `database` и `limits` (`contracts/eval.md`). `results.json` и `src/contract.ts` не
-  меняются: круг виден по имени задачи.
-- Правило ADR-0014 «пять задач по три повтора» заменено: пять коротких задач остаются с одним повтором.
-- Для запуска нужен Postgres. Новых зависимостей нет: `pg` уже есть (ADR-0016).
-- Затронуты: `tasks` (deputy-2l5.62), `eval` (deputy-2l5.63), `web` — таблица второго круга (deputy-kiu.36).
+- `task.json` gets optional `database` and `limits` (`contracts/eval.md`). `results.json` and `src/contract.ts` do not
+  change: the round is seen by the task name.
+- The ADR-0014 rule “five tasks, three repeats” is replaced: the five short tasks stay with one repeat.
+- The run needs Postgres. No new dependencies: `pg` is there already (ADR-0016).
+- Affected: `tasks` (deputy-2l5.62), `eval` (deputy-2l5.63), `web`: the second round table (deputy-kiu.36).

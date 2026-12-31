@@ -1,63 +1,66 @@
 ---
 name: take-task
-description: Ручной цикл задачи (claim → воркер → ревью → land) — только когда человек велел вести задачу руками. Обычно этот цикл ведёт диспетчер scripts/dispatch.
+description: Manual task loop (claim → worker → review → land), only when a human told you to run a task by hand. Usually the dispatcher scripts/dispatch runs this loop.
 ---
 
 # take-task
 
-## 0. Ёмкость
+## 0. Capacity
 
-Цикл задач ведёт диспетчер `scripts/dispatch`; не запущен — запусти его фоном (Bash `run_in_background`),
-а не этот скилл. Скилл — только для задачи, которую человек велел вести руками: возьми её с `dispatch=0`
-(`scripts/bd update <id> -s in_progress -a <машина> --set-metadata dispatch=0 --set-metadata by_lead="<его слова>"
---if-status open`), чтобы диспетчер её не трогал. Воркеры + ревьюеры (твои и диспетчера) одновременно ≤ `max_workers`.
+The dispatcher `scripts/dispatch` runs the task loop; if it is not running, start it in background (Bash
+`run_in_background`) instead of this skill. The skill is only for a task a human told you to run by hand: take it
+with `dispatch=0`
+(`scripts/bd update <id> -s in_progress -a <machine> --set-metadata dispatch=0 --set-metadata by_lead="<their words>"
+--if-status open`), so the dispatcher leaves it alone. Workers + reviewers (yours and the dispatcher's) at once ≤
+`max_workers`.
 
-## 1. Взять
+## 1. Take
 
 ```bash
-scripts/bd update <id> --claim     # без диспетчера; падает, если задачу уже взяли — бери следующую
+scripts/bd update <id> --claim     # without the dispatcher; fails if already taken: take the next one
 ```
-Задачи `decision` своей машины — не воркеру, а тебе: скилл `write-adr`. Несколько мелких задач
-одного модуля (≤50 строк каждая) — одному воркеру пачкой, коммит на каждую.
+`decision` tasks of your machine are not for a worker but for you: the `write-adr` skill. Several small tasks
+of one module (≤50 lines each) go to one worker as a batch, one commit per task.
 
-## 2. Воркер
+## 2. Worker
 
-Claude Code: сабагент `worker` (своя worktree от `origin/main`), `model` = `models.worker`, в фоне.
-Промпт — только id, карточку не пересказывай (воркер получит её из пакета):
-> «Задача <id>. Первым делом `scripts/hydrate worker <id>`, ветка `<модуль>/<id>`.»
+Claude Code: a `worker` subagent (own worktree from `origin/main`), `model` = `models.worker`, in background.
+The prompt is only the id, do not retell the card (the worker gets it from the pack):
+> “Task <id>. First of all `scripts/hydrate worker <id>`, branch `<module>/<id>`.”
 
-`scripts/bd update <id> --set-metadata branch=<модуль>/<id>` — по ней `land` найдёт ветку.
+`scripts/bd update <id> --set-metadata branch=<module>/<id>`: `land` finds the branch by it.
 
-Внешний CLI (по желанию, другая модель):
+External CLI (optional, another model):
 ```bash
-git fetch -q origin && git worktree add .longhaul/tmp/wt-<id> -b <модуль>/<id> origin/main
+git fetch -q origin && git worktree add .longhaul/tmp/wt-<id> -b <module>/<id> origin/main
 codex exec -C .longhaul/tmp/wt-<id> -s workspace-write -c sandbox_workspace_write.network_access=true \
   "$(cd .longhaul/tmp/wt-<id> && scripts/hydrate worker <id>)" < /dev/null
-git -C .longhaul/tmp/wt-<id> add -A && git -C .longhaul/tmp/wt-<id> commit -m "<id>: ..."   # коммит за Codex
+git -C .longhaul/tmp/wt-<id> add -A && git -C .longhaul/tmp/wt-<id> commit -m "<id>: ..."   # commit for Codex
 ```
 
-## 3. Отчёт воркера (≤5 строк; детали — в `scripts/bd comments <id>`)
+## 3. Worker report (≤5 lines; details in `scripts/bd comments <id>`)
 
-- Создал `decision` → задача ждёт ADR (`write-adr`), потом новый воркер с той же веткой.
-- `verify` (или CI на его SHA — `scripts/hydrate ci <sha>`) красный → новый воркер на ту же ветку.
-- Зелёный → скилл `review`.
-- Ждёт approve или работы соседа → задача соседу с `--deps blocks:<id>`, не тред с просьбой.
+- It created a `decision` → the task waits for an ADR (`write-adr`), then a new worker on the same branch.
+- `verify` (or CI on its SHA: `scripts/hydrate ci <sha>`) is red → a new worker on the same branch.
+- Green → the `review` skill.
+- It waits for a neighbour's approve or work → a task for the neighbour with `--deps blocks:<id>`, not a request
+  thread.
 
-## 4. Посадить
+## 4. Land
 
 ```bash
-scripts/land <id>           # approve на HEAD (или тот же патч после rebase) + verify (CI на SHA или
-                            # локальный след) → PR, CI, squash, bd close, уборка
-scripts/land <id> --queue   # то же фоном; итог придёт событием wake
+scripts/land <id>           # approve on HEAD (or the same patch after rebase) + verify (CI on the SHA or
+                            # a local trace) → PR, CI, squash, bd close, cleanup
+scripts/land <id> --queue   # the same in background; the result comes as a wake event
 ```
-`land` отказывает с причиной (ревью не на этот коммит, verify не было, CI красный или не стартует,
-конфликт, контракт без `peer_approve`) — исправь причину, не обходи. Конфликт с main — rebase делает
-воркер (approve сохранится: тот же патч). Посадки идут по одной (блокировка).
+`land` refuses with a reason (review is for another commit, verify was not run, CI is red or does not start,
+conflict, contract without `peer_approve`): fix the cause, do not work around it. On a conflict with main the
+worker does the rebase (the approve survives: same patch). Landings go one at a time (lock).
 
-## 5. После
+## 5. After
 
-- Итог задачи — в `--reason` закрытия (land пишет его из заголовка; важное узнанное — `scripts/bd
-  comment <id>` до land).
-- STATE (`scripts/hydrate state --set`) — только когда меняется «где мы»: веха, следующий шаг, блокеры.
-- Разблокировал задачу соседа — ничего не делай: его разбудит wake-channel.
-- Раз в несколько задач — `scripts/hydrate gc` (смерженные worktree и ветки).
+- The task result goes into the close `--reason` (land writes it from the title; anything important you learned:
+  `scripts/bd comment <id>` before land).
+- STATE (`scripts/hydrate state --set`) only when “where we are” changes: milestone, next step, blockers.
+- If you unblocked a neighbour's task, do nothing: the wake-channel wakes them.
+- Once every few tasks: `scripts/hydrate gc` (merged worktrees and branches).

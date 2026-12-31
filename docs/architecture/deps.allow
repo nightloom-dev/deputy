@@ -1,5 +1,5 @@
-# Разрешённые зависимости: <пакет> <ADR-NNNN>
-# verify сверяет манифесты (package.json, Cargo.toml) с этим списком; ADR-файл должен существовать.
+# Allowed dependencies: <package> <ADR-NNNN>
+# verify compares the manifests (package.json, Cargo.toml) with this list; the ADR file must exist.
 typescript ADR-0002
 @types/node ADR-0002
 eslint ADR-0002
@@ -9,15 +9,15 @@ dependency-cruiser ADR-0002
 @playwright/test ADR-0002
 jscpd ADR-0002
 knip ADR-0002
-# Приложение: ровно три зависимости (SPEC §3). @modelcontextprotocol/sdk Agent SDK требует сам: если npm впишет его в
-# package.json, нужна строка и здесь.
+# The app: exactly three dependencies (SPEC §3). The Agent SDK itself requires @modelcontextprotocol/sdk: if npm
+# writes it into package.json, a line is needed here too.
 @anthropic-ai/claude-agent-sdk ADR-0003
 @anthropic-ai/sdk ADR-0003
 zod ADR-0003
-# Клиент Postgres: только demo-app/ и его тесты
+# Postgres client: only demo-app/ and its tests
 pg ADR-0016
 @types/pg ADR-0016
-# Сборка лендинга: только landing/, на Sprite не ставится
+# Landing page build: only landing/, not installed on the Sprite
 vite ADR-0034
 three ADR-0034
 @types/three ADR-0034

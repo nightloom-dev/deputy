@@ -1,35 +1,39 @@
-# Модуль runner
+# Module runner
 
-- Владелец: naezo (см. OWNERS)
-- Пути: `src/runner/server.ts`, `src/runner/server.test.ts`
-- Контракты: `contracts/runner.md`, `contracts/common.md`
-- Связанные ADR: ADR-0005, ADR-0006, ADR-0008, ADR-0022
-- Для карточки: `read: docs/spec/SPEC.md#6. Runner, docs/spec/SPEC.md#4. Как, docs/architecture/contracts/common.md#Контракт, docs/spec/ACCEPTANCE.md#AC-17, docs/spec/ACCEPTANCE.md#AC-18, docs/spec/ACCEPTANCE.md#AC-19`
+- Owner: naezo (see OWNERS)
+- Paths: `src/runner/server.ts`, `src/runner/server.test.ts`
+- Contracts: `contracts/runner.md`, `contracts/common.md`
+- Related ADRs: ADR-0005, ADR-0006, ADR-0008, ADR-0022
+- For the card: `read: docs/spec/SPEC.md#6. Runner, docs/spec/SPEC.md#4, docs/architecture/contracts/common.md#Contract, docs/spec/ACCEPTANCE.md#AC-17, docs/spec/ACCEPTANCE.md#AC-18, docs/spec/ACCEPTANCE.md#AC-19`
 
-## Назначение
+## Purpose
 
-HTTP-сервис на `work`: запускает Claude Code через Agent SDK, останавливает его на решении и продолжает с ответом. SPEC §14, A3.
+An HTTP service on `work`: runs Claude Code through the Agent SDK, stops it on a decision and resumes with the answer.
+SPEC §14, A3.
 
-## Публичный API
+## Public API
 
-`POST /run`, `GET /events?after=N`, `GET /state`, порт 8090. Для `eval` — та же функция запуска без HTTP.
+`POST /run`, `GET /events?after=N`, `GET /state`, port 8090. For `eval`, the same run function without HTTP.
 
-Процесс — `node src/runner/server.ts`. Окружение, всё необязательное: `DEPUTY_PROJECT_DIR` — папка проекта под git
-(по умолчанию `~/project`), `DEPUTY_EVENTS_FILE` (по умолчанию `/opt/deputy/data/events.jsonl`), `DEPUTY_RUNNER_PORT`
-(по умолчанию 8090). Для `eval` с настоящим watch — `makeProjectLaunch`.
+The process is `node src/runner/server.ts`. Environment, all optional: `DEPUTY_PROJECT_DIR` is the project folder under
+git (default `~/project`), `DEPUTY_EVENTS_FILE` (default `/opt/deputy/data/events.jsonl`), `DEPUTY_RUNNER_PORT`
+(default 8090). For `eval` with the real watch: `makeProjectLaunch`.
 
-## Зависит от
+## Depends on
 
-`src/contract.ts`, `watch`, `drift`, `@anthropic-ai/claude-agent-sdk`. `query` и путь к файлу событий приходят аргументом.
+`src/contract.ts`, `watch`, `drift`, `@anthropic-ai/claude-agent-sdk`. `query` and the events file path are arguments.
 
-## Заметки для воркера
+## Notes for the worker
 
-- Настоящего Claude у тебя нет. Тесты — на поддельном `query`, который отдаёт записанный поток; живой поток пришлёт человек (H-3, H-6).
-- Параметры запуска — таблица SPEC §6, все до одного. Режим разрешений при продолжении передаём заново: он не восстанавливается.
-- Продолжение — ID сессии и **пустой** генератор. Любой текст Claude примет за реплику и отложенный вызов не выполнит.
-- Порядок: конец хода → `sync` → запись `deferred` в файл → отправка. Иначе сессия не попадёт в чекпоинт.
-- Ответ хранится вместе с `toolUseId` и действует один раз. Совпала команда, но другой `toolUseId` — новое решение.
-- `irreversible` хук отклоняет сам, без `defer`: событие `held`, работа идёт дальше.
-- Первую пустую строку в `/events` отправляй сразу: на первый байт у Sprite 100 секунд (hackathon §5).
-- После перезапуска состояние восстанавливается из `events.jsonl`. В форке там события исходной ночи (A-41).
-- Режим `bypassPermissions` может не работать под root (A-9).
+- You have no real Claude. Tests use a fake `query` that returns a recorded stream; a person sends a live stream
+  (H-3, H-6).
+- Run parameters are the SPEC §6 table, every one. The permission mode is passed again on resume: it is not restored.
+- Resume is the session ID and an **empty** generator. Claude takes any text as a reply and does not execute the
+  deferred call.
+- Order: end of turn → `sync` → write `deferred` to the file → send. Otherwise the session does not get into the
+  checkpoint.
+- The answer is stored with `toolUseId` and applies once. Same command but another `toolUseId` is a new decision.
+- The hook rejects `irreversible` itself, without `defer`: event `held`, work goes on.
+- Send the first empty line of `/events` right away: a Sprite has 100 seconds for the first byte (hackathon §5).
+- After a restart the state is restored from `events.jsonl`. In a fork it holds the original night's events (A-41).
+- `bypassPermissions` mode may not work under root (A-9).

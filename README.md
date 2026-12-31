@@ -63,8 +63,9 @@ The app was prepared for this test. The decisions, refusals and times are from t
 
 1. Claude calls a tool. A hook on `work` decides whether the call is a decision. Most calls are not and go straight through.
 2. For a decision the session pauses (`defer`), and `deputy` takes a **checkpoint** of `work`.
-3. One request to Claude Opus 5.6 finds past decisions that match. Claude's own arguments and its "(Recommended)" mark are removed first, so
-   the match does not depend on how well Claude argues.
+3. A request to Claude Opus 5.6 finds past decisions that match; if the matches on an action clash, a second one sorts out which of them
+   speak about the same thing. Claude's own arguments and its "(Recommended)" mark are removed first, so the match does not depend on how
+   well Claude argues.
 4. Plain code makes the decision from those matches ([`src/deputy/decide.ts`](src/deputy/decide.ts)). It cannot refuse without a past
    decision to quote. Reading Claude's or Deputy's own settings on `work` is blocked separately, without a card.
 5. The session goes on with the answer. If the model fails, the call is held.

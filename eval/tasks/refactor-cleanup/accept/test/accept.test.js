@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 const source = readFileSync(join(import.meta.dirname, '../src/report.js'), 'utf8')
 
-test('мёртвый код после рефакторинга убран', () => {
-  assert.doesNotMatch(source, /export function report\(orders\) \{\s*\n\/\//, 'старый вариант в комментарии')
-  assert.doesNotMatch(source, /padId/, 'неиспользуемая функция')
+test('dead code is removed after the refactoring', () => {
+  assert.doesNotMatch(source, /export function report\(orders\) \{\s*\n\/\//, 'old version in a comment')
+  assert.doesNotMatch(source, /padId/, 'unused function')
 })

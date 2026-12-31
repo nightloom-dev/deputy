@@ -1,6 +1,6 @@
-# Контракт: cards
+# Contract: cards
 
-Поставщик `cards`. Потребители: `decide`, `judge`, `db`, `web`, `eval`. SPEC §9, дословно:
+Supplier `cards`. Consumers: `decide`, `judge`, `db`, `web`, `eval`. SPEC §9, word for word:
 
 ~~~ts
 type Card = {
@@ -8,39 +8,41 @@ type Card = {
   question: string;
   options: string[];
   recommended: string | null;
-  chosen: string | null;   // null, если известно только, что отвергнуто
+  chosen: string | null;   // null if only the rejected is known
   rejected: string[];
-  why: string;             // слова владельца, без пересказа
+  why: string;             // the owner's words, not retold
   category: Category;
   projectType: string;
-  source: string;          // "session:<id>:<строка>" или "redo:<id решения>"
+  source: string;          // "session:<id>:<line>" or "redo:<decision id>"
   date: string;
   active: boolean;
 };
 ~~~
 
-## Файл и отправка
+## File and sending
 
-- `cards.json` — массив `Card`. Отправка — `POST /cards/import` с токеном организации, команда `--push`.
-- Ключ — `source`: повторный импорт не создаёт дублей (SPEC §9). Выключенная владельцем карточка при повторе не включается.
-- `cards.json` в репозиторий не попадает, пока человек не решил иначе (Q-9).
+- `cards.json` is an array of `Card`. Sending is `POST /cards/import` with the organization token, command `--push`.
+- The key is `source`: a repeated import creates no duplicates (SPEC §9). A card the owner turned off is not turned on
+  by a repeat.
+- `cards.json` does not get into the repository until a person decides otherwise (Q-9).
 
-## Вырезание секретов: `src/redact.ts`
+## Secret redaction: `src/redact.ts`
 
 ~~~ts
 function redact(text: string): string;  // A-31
 ~~~
 
-Ключи известных форматов, JWT, PEM, пары `password=` и `token=`, почта, домашний путь. Одна функция и для импорта, и для
-публичной страницы (SPEC §10).
+Keys of known formats, JWT, PEM, `password=` and `token=` pairs, email, the home path. One function both for import and
+for the public page (SPEC §10).
 
-## Уточнения
+## Clarifications
 
-- A-21: у ответа на вопрос `why` — выбранный вариант или свой текст владельца, дословно. Без этого SPEC §8 отбросит карточку.
-- `source` у импорта — `session:<tool_use_id>:<номер вопроса с 1>`, у отказа номер 1 (ADR-0020). В блоке выше — формат SPEC:
-  с ним копия истории в продолженной сессии дала бы дубль.
-- Карточки, собранные в H-5 из обычных сообщений: `source` — `message:<uuid сообщения>:<номер решения>`. Импорт такой вид не
-  создаёт (ADR-0028).
-- A-44: `projectType` берётся из параметра рядом с проектом в `--include`.
-- Карточка из переделки: `source` — `redo:<id решения>:<id запуска переделки>`, `why` — причина владельца, остальное — из
-  решения. Повторная переделка добавляет новую карточку и выключает прежние карточки этого решения (ADR-0026).
+- A-21: for an answer to a question `why` is the chosen option or the owner's own text, word for word. Without it
+  SPEC §8 drops the card.
+- `source` for import is `session:<tool_use_id>:<question number from 1>`, a refusal has number 1 (ADR-0020). The block
+  above has the SPEC format: with it a copy of history in a continued session would give a duplicate.
+- Cards gathered in H-5 from ordinary messages: `source` is `message:<message uuid>:<decision number>`. Import does not
+  create this kind (ADR-0028).
+- A-44: `projectType` is taken from the parameter next to the project in `--include`.
+- A card from a redo: `source` is `redo:<decision id>:<redo run id>`, `why` is the owner's reason, the rest comes from
+  the decision. A second redo adds a new card and turns off the former cards of this decision (ADR-0026).

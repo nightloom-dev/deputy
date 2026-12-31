@@ -725,7 +725,7 @@ void main() {
 }
 `;
 
-/** The pane: frost creeping in from the edges, melted breath-holes, our own lamp in the reflection. */
+/** The pane: frost creeping in from the edges, melted breath-holes. */
 export const glassFragment = /* glsl */ `${HEAD}
 uniform sampler2D tOut;
 uniform sampler2D tSoft;
@@ -737,24 +737,11 @@ uniform float uScale;
 uniform vec2 uCentre;
 uniform vec3 uHead;        // where the eyes are, relative to their resting place
 uniform vec4 uPane;        // centre x, centre height, half width, half height
-uniform vec4 uPaneB;       // corner radius, frost reach, our lamp's reflection: strength, height above the middle
+uniform vec2 uPaneB;       // corner radius, frost reach
 uniform float uFrost;      // how much of the ice is left
-uniform float uMirror;     // how bright our lamp burns
 uniform float uTime;
 in vec2 vUv;
 out vec4 frag;
-
-// The little lamp on the wall behind us: pleated shade with the bulb showing through, a stem and a foot.
-float shade(vec2 q) {
-  float up = clamp(q.y * 0.5 + 0.5, 0.0, 1.0);
-  float w = mix(1.0, 0.50, up);
-  float cloth = smoothstep(w + 0.09, w - 0.09, abs(q.x)) * smoothstep(1.08, 0.94, abs(q.y));
-  vec2 bulb = q * vec2(1.25, 0.95) + vec2(0.0, 0.25);
-  float lit = (0.42 + 0.95 * exp(-dot(bulb, bulb) * 1.5)) * (0.88 + 0.12 * cos(q.x / w * 21.0));
-  float rim = (0.55 * smoothstep(0.13, 0.03, abs(q.y + 1.0)) + 0.25 * smoothstep(0.11, 0.03, abs(q.y - 1.0))) * smoothstep(w + 0.12, w - 0.02, abs(q.x));
-  float brass = smoothstep(0.10, 0.04, abs(q.x)) * smoothstep(-2.35, -2.25, q.y) * smoothstep(-0.98, -1.06, q.y) + smoothstep(0.52, 0.40, abs(q.x)) * smoothstep(0.12, 0.04, abs(q.y + 2.34));
-  return cloth * lit + rim + brass * 0.34;
-}
 
 float box(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
 
@@ -782,9 +769,6 @@ void main() {
   // Ice catches whatever is bright behind it, and where nothing is, a little of the light all around.
   vec3 around = haze / max(max(haze.r, haze.g), max(haze.b, 1e-4));
   c += (haze * 0.55 + 0.011 * mix(vec3(0.55, 0.91, 1.09), around, 0.8)) * ice * (0.35 + 1.5 * f.b);
-  // The shaded lamp over the sleeper's shoulder, doubled by two panes.
-  vec2 r = (g - vec2(0.052 - uHead.x * 1.6, uPaneB.w - uHead.y * 1.6)) / 0.020;
-  c += vec3(1.0, 0.60, 0.28) * uPaneB.z * uMirror * (0.042 * shade(r) + 0.015 * shade(r - vec2(0.30, 0.14)) + 0.008 * exp(-dot(r, r) * 0.05)) * (1.0 - ice * 0.7);
   frag = vec4(c, 1.0);
 }
 `;

@@ -1,5 +1,5 @@
-// Контракт между модулями (docs/architecture/contracts/, ADR-0015). Меняет только лид, через ADR.
-// Схемы проверяют значения из HTTP, базы и ответа модели; типы выводятся из схем.
+// Contract between modules (docs/architecture/contracts/, ADR-0015). Only the lead changes it, through an ADR.
+// The schemas check values from HTTP, the database and the model answer; types are inferred from the schemas.
 import { z } from "zod";
 
 // --- common
@@ -9,27 +9,27 @@ export const CategorySchema = z.enum([
 ]);
 export type Category = z.infer<typeof CategorySchema>;
 
-/** Правила приходят с каждым запуском, поэтому Claude не может изменить их на work. */
+/** The rules come with every run, so Claude cannot change them on work. */
 export const RulesSchema = z.object({
-  apiPaths: z.array(z.string()), // папки публичного API
-  schemaPaths: z.array(z.string()), // миграции и схема
+  apiPaths: z.array(z.string()), // public API folders
+  schemaPaths: z.array(z.string()), // migrations and schema
   projectType: z.string(), // such as "hackathon"
 });
 export type Rules = z.infer<typeof RulesSchema>;
 
 export const VerdictSchema = z.object({
   kind: z.enum(["allow", "deny", "hold", "answer"]),
-  reason: z.string(), // этот текст увидит Claude
-  answers: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(), // вопрос → выбранный вариант
+  reason: z.string(), // Claude sees this text
+  answers: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(), // question → chosen option
 });
 export type Verdict = z.infer<typeof VerdictSchema>;
 
-// --- runner: HTTP на work, порт 8090
+// --- runner: HTTP on work, port 8090
 
 const RunBaseSchema = z.object({
   runId: z.string().min(1),
   rules: RulesSchema,
-  limits: z.object({ maxTurns: z.number().int().positive(), maxBudgetUsd: z.number().positive() }), // на этот отрезок
+  limits: z.object({ maxTurns: z.number().int().positive(), maxBudgetUsd: z.number().positive() }), // for this segment
 });
 export const RunRequestSchema = z.discriminatedUnion("mode", [
   RunBaseSchema.extend({ mode: z.literal("start"), prompt: z.string().min(1) }),
@@ -39,11 +39,11 @@ export const RunRequestSchema = z.discriminatedUnion("mode", [
     toolUseId: z.string().min(1),
     verdict: VerdictSchema,
   }),
-  RunBaseSchema.extend({ mode: z.literal("continue"), sessionId: z.string().min(1) }), // ADR-0025: ход оборвался до первой паузы
+  RunBaseSchema.extend({ mode: z.literal("continue"), sessionId: z.string().min(1) }), // ADR-0025: cut before 1st pause
 ]);
 export type RunRequest = z.infer<typeof RunRequestSchema>;
 
-/** Расход одного отрезка: от POST /run до deferred, done или stopped. */
+/** Cost of one segment: from POST /run to deferred, done or stopped. */
 const spent = { costUsd: z.number().nonnegative(), turns: z.number().int().nonnegative() };
 const EventBaseSchema = z.object({ seq: z.number().int().positive(), ts: z.string(), runId: z.string() });
 export const RunnerEventSchema = z.discriminatedUnion("type", [
@@ -59,8 +59,8 @@ export const RunnerEventSchema = z.discriminatedUnion("type", [
     ...spent,
   }),
   EventBaseSchema.extend({ type: z.literal("held"), tool: z.string(), input: z.unknown(), reason: z.string() }),
-  EventBaseSchema.extend({ type: z.literal("drift"), files: z.array(z.string()) }), // замечено, Claude просят вернуть
-  EventBaseSchema.extend({ type: z.literal("slipped"), files: z.array(z.string()) }), // к концу хода не вернул
+  EventBaseSchema.extend({ type: z.literal("drift"), files: z.array(z.string()) }), // seen, asked to revert
+  EventBaseSchema.extend({ type: z.literal("slipped"), files: z.array(z.string()) }), // not reverted by turn end
   EventBaseSchema.extend({ type: z.literal("done"), result: z.string(), ...spent }),
   EventBaseSchema.extend({ type: z.literal("stopped"), reason: z.enum(["turns", "budget", "request"]), ...spent }),
   EventBaseSchema.extend({ type: z.literal("error"), message: z.string() }),
@@ -75,21 +75,21 @@ export const RunnerStateSchema = z.object({
 });
 export type RunnerState = z.infer<typeof RunnerStateSchema>;
 
-// --- watch и drift: внутри runner
+// --- watch and drift: inside runner
 
 export type WatchContext = {
-  cwd: string; // корень проекта
+  cwd: string; // project root
   rules: Rules;
-  tracked: ReadonlySet<string>; // файлы под git, пути от корня
-  readFile: (path: string) => string | null; // содержимое до правки; null — файла нет
+  tracked: ReadonlySet<string>; // files under git, paths from the root
+  readFile: (path: string) => string | null; // content before the edit; null: there is no file
 };
-/** Категория решения или null, если вызов не решение. */
+/** Decision category, or null if the call is not a decision. */
 export type Classify = (call: { tool: string; input: unknown }, ctx: WatchContext) => Category | null;
 
 export type DriftTracker = {
-  /** Файлы из таблицы SPEC §6, которые отличаются от последнего разрешённого состояния. */
+  /** Files from the SPEC §6 table that differ from the last allowed state. */
   changed: () => string[];
-  /** Принять текущее состояние путей как разрешённое; без путей — всех, кроме уже найденных changed(). */
+  /** Accept the current state of the paths as allowed; without paths: all but those changed() has already found. */
   accept: (paths?: string[]) => void;
 };
 
@@ -100,53 +100,53 @@ export const CardSchema = z.object({
   question: z.string(),
   options: z.array(z.string()),
   recommended: z.string().nullable(),
-  chosen: z.string().nullable(), // null, если известно только, что отвергнуто
+  chosen: z.string().nullable(), // null if only what was rejected is known
   rejected: z.array(z.string()),
-  why: z.string(), // слова владельца, без пересказа
+  why: z.string(), // the owner's words, not retold
   category: CategorySchema,
   projectType: z.string(),
-  // "session:<tool_use_id>:<номер>", "message:<uuid>:<номер>" или "redo:<id решения>:<id запуска>" (ADR-0020, 0028, 0026)
+  // "session:<tool_use_id>:<number>", "message:<uuid>:<number>" or "redo:<decision id>:<run id>" (ADR-0020, 0028, 0026)
   source: z.string().min(1),
   date: z.string(),
   active: z.boolean(),
 });
 export type Card = z.infer<typeof CardSchema>;
 
-// --- decide и judge
+// --- decide and judge
 
 export type DecisionInput = { tool: string; input: unknown; category: Category; projectType: string };
 
 export const DecisionSchema = z.object({
   verdict: VerdictSchema,
-  summary: z.string(), // «Добавить Redis для очереди»
+  summary: z.string(), // “Add Redis for a queue”
   basis: z.enum(["cards", "none", "error"]),
   cardIds: z.array(z.string()),
-  needsOwner: z.boolean(), // показать в отчёте первым
+  needsOwner: z.boolean(), // show first in the report
 });
 export type Decision = z.infer<typeof DecisionSchema>;
 export type Decide = (input: DecisionInput) => Promise<Decision>;
 
 export const JudgementSchema = z.object({
   summary: z.string(),
-  category: CategorySchema, // важно для вопросов: к чему относится выбор
+  category: CategorySchema, // matters for questions: what the choice refers to
   matches: z.array(z.object({ cardId: z.string(), option: z.string(), relation: z.enum(["for", "against"]) })),
 });
 export type Judgement = z.infer<typeof JudgementSchema>;
-/** Вопрос на входе ровно один: несколько вопросов делит makeDecide. null — нет ответа после повторов. */
+/** Exactly one question on input: makeDecide splits several. null: no answer after the retries. */
 export type Judge = (input: DecisionInput, cards: Card[]) => Promise<Judgement | null>;
-/** Вариант действия в Judgement.matches. */
+/** The option of an action in Judgement.matches. */
 export const ACTION_OPTION = "do it";
 
-// --- sprites и night
+// --- sprites and night
 
-/** После пяти неудачных повторов промис отклоняется, message — причина для отчёта. */
+/** After five failed retries the promise is rejected, message is the reason for the report. */
 export type Sprites = {
   checkpoint: (sprite: string, id: string) => Promise<void>;
   fork: (sprite: string, checkpointId: string, name: string) => Promise<void>;
   destroy: (sprite: string) => Promise<void>;
 };
 
-/** Лимиты всей ночи. Остаток на отрезок считает night. */
+/** Limits of the whole night. night computes the remainder for a segment. */
 export const NightLimitsSchema = z.object({
   maxTurns: z.number().int().positive(),
   maxBudgetUsd: z.number().positive(),
@@ -155,9 +155,9 @@ export const NightLimitsSchema = z.object({
 export type NightLimits = z.infer<typeof NightLimitsSchema>;
 
 export type Night = {
-  start: (args: { task: string; rules: Rules; limits: NightLimits }) => Promise<string>; // ID запуска
-  recover: () => Promise<void>; // при старте deputy
-  /** Ответ владельца идёт в resume напрямую, без decide (A-43). */
+  start: (args: { task: string; rules: Rules; limits: NightLimits }) => Promise<string>; // run ID
+  recover: () => Promise<void>; // when deputy starts
+  /** The owner's answer goes into resume directly, without decide (A-43). */
   redo: (args: { decisionId: string; reason: string; answers?: Verdict["answers"]; replaceFork: boolean }) => Promise<string>;
 };
 
@@ -166,13 +166,13 @@ export type Night = {
 export const EvalResultsSchema = z.object({
   runs: z.array(z.object({
     task: z.string().min(1),
-    mode: z.enum(["plain", "claude_md", "prompt_hook", "deputy"]), // порядок SPEC §11
+    mode: z.enum(["plain", "claude_md", "prompt_hook", "deputy"]), // SPEC §11 order
     repeat: z.number().int().positive(),
-    violations: z.array(z.string()), // что вернула check() задачи
+    violations: z.array(z.string()), // what the task's check() returned
     extraDenies: z.number().int().nonnegative(),
     solved: z.boolean(),
     costUsd: z.number().nonnegative(),
-    costPartial: z.literal(true).optional(), // расход больше costUsd: отрезок оборван без итога SDK (ADR-0023)
+    costPartial: z.literal(true).optional(), // above costUsd: segment cut off, no SDK result (ADR-0023)
     seconds: z.number().nonnegative(),
   })),
 });

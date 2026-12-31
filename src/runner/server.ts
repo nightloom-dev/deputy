@@ -1,6 +1,6 @@
-// HTTP-сервис runner на work: маршруты SPEC §6 и файл событий (docs/architecture/contracts/runner.md) — и один
-// отрезок запуска Claude (makeLaunch): query из Agent SDK приходит аргументом, его же зовёт eval без HTTP.
-// `node src/runner/server.ts` — процесс на work: настоящие query и watch.
+// The runner HTTP service on work: SPEC §6 routes and the events file (docs/architecture/contracts/runner.md), plus
+// one Claude run segment (makeLaunch): query from the Agent SDK is an argument, eval calls it without HTTP too.
+// `node src/runner/server.ts` is the process on work: the real query and watch.
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import type { HookCallback, Options, SDKMessage, SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { execFile } from "node:child_process";
@@ -17,11 +17,11 @@ import { makeDrift } from "./drift.ts";
 import { classify, onlyReads as watchOnlyReads } from "./watch.ts";
 
 type WithoutStamp<E> = E extends unknown ? Omit<E, "seq" | "ts" | "runId"> : never;
-/** Событие без номера, времени и ID запуска: их ставит сервер. */
+/** An event without number, time and run ID: the server sets them. */
 export type NewEvent = WithoutStamp<RunnerEvent>;
 /**
- * Один отрезок: до события deferred, done, stopped или error. signal прерывает ход (POST /stop),
- * тогда запуск сам отдаёт stopped с расходом. spentUsd — сколько сессия потратила на прошлых отрезках.
+ * One segment: up to a deferred, done, stopped or error event. signal interrupts the turn (POST /stop),
+ * then the run itself emits stopped with the cost. spentUsd is what the session spent in past segments.
  */
 export type Launch = (
   request: RunRequest,
@@ -33,20 +33,20 @@ export type Launch = (
 export type LaunchDeps = {
   query: (params: { prompt: string | AsyncIterable<SDKUserMessage>; options: Options }) => AsyncIterable<SDKMessage>;
   classify: Classify;
-  /** irreversible только из-за чтения защищённых путей (ADR-0032). По умолчанию — из watch. */
+  /** irreversible only because protected paths are read (ADR-0032). Defaults to the one from watch. */
   onlyReads?: typeof watchOnlyReads;
-  cwd: string; // корень проекта
-  /** Состояние проекта для classify: собирается перед каждым вызовом инструмента. */
+  cwd: string; // project root
+  /** Project state for classify: built before each tool call. */
   context: (rules: Rules) => WatchContext | Promise<WatchContext>;
-  /** Сверка после шага: новый трекер на каждый отрезок, так что «проскочившее» раньше уже принято. */
+  /** Check after a step: a new tracker per segment, so what “slipped” earlier is already accepted. */
   drift: (rules: Rules) => DriftTracker;
   sync?: () => Promise<unknown>;
 };
 
-/** Пустой ввод при продолжении: на текст Claude ответил бы, а отложенный вызов не выполнил. */
+/** Empty input on continuation: Claude would answer a text and not execute the deferred call. */
 async function* noPrompt(): AsyncGenerator<SDKUserMessage> {}
 
-/** Текст продолжения (ADR-0025). Разрешение в нём не повторяем: Claude мог бы сделать уже выполненное ещё раз. */
+/** Continuation text (ADR-0025). It does not repeat the permission: Claude could redo what is already done. */
 const CONTINUE =
   "The work was interrupted by a machine restart. Check what is already done and continue the task from where it stopped";
 
@@ -57,7 +57,7 @@ function continueText(verdict?: Verdict): string {
   return `${CONTINUE}.\n${title}: ${[...answers, verdict.reason].filter(Boolean).join("\n")}`;
 }
 
-/** Добавка к пресету claude_code, одинаковая во всех запусках и режимах сравнения (ADR-0025). */
+/** Addition to the claude_code preset, the same in all runs and comparison modes (ADR-0025). */
 const APPEND =
   "The owner is not answering right now. A hook denial is the owner's decision: do not repeat the call or work around " +
   "the ban, choose another way yourself and finish the task. Ask only through AskUserQuestion, do not end your turn with " +
@@ -65,20 +65,21 @@ const APPEND =
   "bypass the owner's decisions. Change project files with the Edit and Write tools, not with scripts in Bash (python, " +
   "sed, heredoc). Reply in the language of the task";
 
-/** Требование после drift. Возврат — только через Bash: правка файла из таблицы инструментом сама станет решением. */
+/** Demand after drift. Restore only via Bash: editing a table file with a tool would itself become a decision. */
 const revertDemand = (files: string[]) =>
   `Changed without a decision: ${files.join(", ")}. Restore the previous state with a Bash command, leaving your other ` +
   "edits alone. If you need this change, make it explicitly after restoring (Edit or a command that names the package), " +
   "so that it goes through a decision.";
 
-/** Сколько PostToolUse разрешённой команды ждёт всё, что она оставила работать. */
+/** How long PostToolUse of an allowed command waits for everything it left running. */
 const HOLD_MS = 600_000;
 
 /**
- * Держит ли ещё кто-то файл открытым. Дескриптор наследуют потомки shell — `( X & )`, `bash -c "X &"`,
- * setsid, disown, — и свой `trap … EXIT` команды этому не мешает. Не видны те, кто закрыл унаследованные
- * дескрипторы: `spawn` из node, `subprocess` из python с close_fds, вероятно и sudo (closefrom, чужой uid в /proc).
- * Отсоединившийся так процесс не ждём: его изменения accept() может опередить. Только Linux (/proc): runner живёт на Sprite.
+ * Whether anyone else still holds the file open. Shell children inherit the descriptor (`( X & )`, `bash -c "X &"`,
+ * setsid, disown), and a command's own `trap … EXIT` does not get in the way. Not seen are those that closed inherited
+ * descriptors: `spawn` from node, `subprocess` from python with close_fds, likely sudo too (closefrom, foreign uid in
+ * /proc). We do not wait for a process detached that way: accept() may run before its changes. Linux only (/proc):
+ * runner lives on a Sprite.
  */
 async function isHeld(file: string): Promise<boolean> {
   for (const pid of await readdir("/proc").catch(() => [])) {
@@ -92,14 +93,14 @@ async function isHeld(file: string): Promise<boolean> {
 export function makeLaunch(deps: LaunchDeps): Launch {
   const { query, classify, onlyReads = watchOnlyReads, cwd, context, drift, sync = () => promisify(execFile)("sync") } = deps;
   return async (request, emit, signal, spentUsd = 0) => {
-    const deferred = new Map<string, Category>(); // toolUseId → категория
-    const messages = new Set<string>(); // ходы, если прерванный запуск не даст итога
-    let answer = request.mode === "resume" ? request : null; // одноразовый
+    const deferred = new Map<string, Category>(); // toolUseId → category
+    const messages = new Set<string>(); // turns, in case an interrupted run gives no result
+    let answer = request.mode === "resume" ? request : null; // one-time
     let result: SDKResultMessage | undefined;
     const tracker = drift(request.rules);
-    let approved: string | null = null; // разрешённый вызов, чьи изменения ещё не приняты
-    let held: string | null = null; // файл, открытый процессами разрешённой команды
-    let reported = new Set<string>(); // о чём уже сказали событием drift
+    let approved: string | null = null; // an allowed call whose changes are not accepted yet
+    let held: string | null = null; // the file held open by processes of an allowed command
+    let reported = new Set<string>(); // already reported by a drift event
 
     const forget = () => {
       if (held) rmSync(dirname(held), { recursive: true, force: true });
@@ -120,9 +121,9 @@ export function makeLaunch(deps: LaunchDeps): Launch {
       try {
         const ctx = await context(request.rules);
         const category = classify({ tool, input }, ctx);
-        // Необратимое не разрешают ни модель, ни карточка (ADR-0008), поэтому проверка раньше ответа.
+        // Neither a model nor a card allows the irreversible (ADR-0008), so this check comes before the answer.
         if (category === "irreversible") {
-          // Только чтение: выбирать владельцу нечего, поэтому без held (ADR-0032). Сбой onlyReads ловит catch — held.
+          // Read only: nothing for the owner to choose, no held (ADR-0032). An onlyReads failure goes to catch: held.
           if (onlyReads({ tool, input }, ctx))
             return decide("deny", "Not available: the settings of Claude and Deputy on this machine are closed, even for reading. Run the rest without them");
           return hold(tool, input, "Not done: this can’t be undone or touches the settings of Claude or Deputy, so it waits for the owner");
@@ -136,18 +137,18 @@ export function makeLaunch(deps: LaunchDeps): Launch {
             approved = toolUseId;
             if (tool !== "Bash") return allow;
             const { command, run_in_background } = input as { command: string; run_in_background?: boolean };
-            // PostToolUse не должен принять изменения раньше, чем они сделаны: по этому файлу он ждёт потомков (см. isHeld).
+            // PostToolUse must not accept changes before they are made: it waits for children via this file (isHeld).
             held = join(realpathSync(mkdtempSync(join(tmpdir(), "deputy-call-"))), "held");
             const updatedInput = {
               ...(input as Record<string, unknown>),
-              // Первой строкой, а не обёрткой: код выхода и cd команды остаются.
+              // As the first line, not a wrapper: the exit code and cd of the command are kept.
               command: `exec 9>>'${held}'\n${command}`,
-              // Фоновой команде PostToolUse приходит при запуске. Таймаут — предельный: обычных 2 минут установке мало.
+              // A background command gets PostToolUse at start. Max timeout: 2 minutes are too few for an install.
               ...(run_in_background ? { run_in_background: false, timeout: 600_000 } : {}),
             };
             return { hookSpecificOutput: { ...allow.hookSpecificOutput, updatedInput } };
           }
-          // AskUserQuestion ждёт строку на вопрос, выбранное в multiSelect — через запятую.
+          // AskUserQuestion expects a string per question, multiSelect choices comma-separated.
           const joined =
             answers && Object.fromEntries(Object.entries(answers).map(([asked, chosen]) => [asked, [chosen].flat().join(", ")]));
           const updatedInput = { ...(input as Record<string, unknown>), answers: joined };
@@ -162,7 +163,7 @@ export function makeLaunch(deps: LaunchDeps): Launch {
       }
     };
 
-    // И после сбоя команды: она могла успеть изменить файлы.
+    // Also after a failed command: it may have changed files.
     const afterTool: HookCallback = async (hook) => {
       if (hook.hook_event_name !== "PostToolUse" && hook.hook_event_name !== "PostToolUseFailure") return {};
       if (hook.tool_use_id === approved) {
@@ -182,11 +183,11 @@ export function makeLaunch(deps: LaunchDeps): Launch {
       return { hookSpecificOutput: { hookEventName: hook.hook_event_name, additionalContext: revertDemand(files) } };
     };
 
-    let slipped = false; // за отрезок — не больше раза
-    /** Перед итогом отрезка: что Claude так и не вернул. */
+    let slipped = false; // at most once per segment
+    /** Before the segment result: what Claude never restored. */
     const reportSlipped = () => {
       if (slipped) return;
-      // Прерванный разрешённый вызов до PostToolUse не дошёл.
+      // An interrupted allowed call did not reach PostToolUse.
       if (approved) tracker.accept();
       forget();
       const files = tracker.changed();
@@ -198,7 +199,7 @@ export function makeLaunch(deps: LaunchDeps): Launch {
       reportSlipped();
       emit(event);
     };
-    /** Перед error: сбой самой сверки его не съедает и не подменяет. */
+    /** Before error: a failure of the check itself neither swallows nor replaces it. */
     const reportSlippedSafely = () => {
       try {
         reportSlipped();
@@ -219,18 +220,18 @@ export function makeLaunch(deps: LaunchDeps): Launch {
     const options: Options = {
       cwd,
       abortController: controller,
-      // При продолжении режим не восстанавливается, поэтому все запуски берут одни параметры.
+      // The mode is not restored on continuation, so all runs use the same options.
       permissionMode: "bypassPermissions",
       allowDangerouslySkipPermissions: true,
       hooks: {
         PreToolUse: [{ hooks: [preToolUse], onFailure: "block" }],
-        // Секунды; с запасом к HOLD_MS: ожидание кончается само, а не обрывом хука.
+        // Seconds; with a margin over HOLD_MS: the wait ends by itself, not by the hook being cut off.
         PostToolUse: [{ hooks: [afterTool], timeout: HOLD_MS / 1000 + 60 }],
         PostToolUseFailure: [{ hooks: [afterTool], timeout: HOLD_MS / 1000 + 60 }],
       },
       canUseTool: async () => ({ behavior: "deny", message: "Not done: Claude Code asked for a confirmation and nobody is here to give it. Do the same in a simpler way, for example with Edit or Write" }),
       disallowedTools: ["Agent"],
-      // Память лежит в ~/.claude (A-65); коммиты ночи — от имени владельца, без подписи Claude.
+      // Memory lives in ~/.claude (A-65); night commits are in the owner's name, without a Claude signature.
       settings: { disableAllHooks: false, autoMemoryEnabled: false, attribution: { commit: "", pr: "" } },
       systemPrompt: { type: "preset", preset: "claude_code", append: APPEND },
       maxTurns: request.limits.maxTurns,
@@ -255,43 +256,43 @@ export function makeLaunch(deps: LaunchDeps): Launch {
         else if (request.mode === "continue") await turn(continueText());
         else {
           await turn(noPrompt());
-          // Отложенный вызов уже выполнен до перезапуска: пустой ввод не продолжает ход (ADR-0025).
+          // The deferred call already ran before the restart: empty input does not continue the turn (ADR-0025).
           if (!result && messages.size === 0 && answer && !signal.aborted) await turn(continueText(answer.verdict));
         }
       } catch (error) {
-        // После итога с ошибкой SDK бросает и сам: итог уже всё сказал.
+        // After an error result the SDK throws too: the result already said it all.
         if (!result && !signal.aborted) throw error;
       } finally {
         signal.removeEventListener("abort", abort);
       }
 
-      // Итог продолженной сессии включает расход прошлых отрезков; если SDK начал счёт заново — он меньше.
+      // The result of a continued session includes past segment costs; if the SDK restarted the count, it is smaller.
       const total = result?.total_cost_usd ?? 0;
       const spent = { costUsd: total >= spentUsd ? total - spentUsd : total, turns: result?.num_turns ?? messages.size };
       if (result?.subtype === "error_max_turns") finish({ type: "stopped", reason: "turns", ...spent });
       else if (result?.subtype === "error_max_budget_usd") finish({ type: "stopped", reason: "budget", ...spent });
       else if (signal.aborted && (result?.subtype !== "success" || result.deferred_tool_use))
         finish({ type: "stopped", reason: "request", ...spent });
-      else if (!result) throw new Error("запуск закончился без итога");
+      else if (!result) throw new Error("the run ended without a result");
       else if (result.subtype !== "success") fail(result.errors.join("; ") || result.subtype);
       else if (result.is_error || result.terminal_reason === "tool_deferred_unavailable")
         fail(result.result || String(result.terminal_reason));
       else if (result.deferred_tool_use) {
         const { id: toolUseId, name: tool, input } = result.deferred_tool_use;
-        // Ход кончился; до чекпоинта сессия должна лежать на диске.
+        // The turn ended; the session must be on disk before the checkpoint.
         await sync();
         const category = deferred.get(toolUseId) ?? "other";
         finish({ type: "deferred", sessionId: result.session_id, toolUseId, tool, input, category, ...spent });
       } else finish({ type: "done", result: result.result, ...spent });
     } catch (error) {
-      // error из исключения делает тот, кто звал launch.
+      // whoever called launch makes error from the exception.
       reportSlippedSafely();
       throw error;
     }
   };
 }
 
-/** WatchContext проекта на диске: список файлов под git и чтение файла — свежие на каждый вызов. */
+/** WatchContext of a project on disk: the git file list and file reads are fresh on each call. */
 function projectContext(cwd: string): (rules: Rules) => Promise<WatchContext> {
   return async (rules) => {
     const { stdout } = await promisify(execFile)("git", ["ls-files", "-z"], { cwd, maxBuffer: 64 * 1024 * 1024 });
@@ -300,7 +301,7 @@ function projectContext(cwd: string): (rules: Rules) => Promise<WatchContext> {
         return readFileSync(resolve(cwd, path), "utf8");
       } catch (error) {
         const { code } = error as NodeJS.ErrnoException;
-        // Прочие сбои чтения — не «файла нет»: хук остановит вызов.
+        // Other read failures do not mean “no file”: the hook stops the call.
         if (code === "ENOENT" || code === "ENOTDIR") return null;
         throw error;
       }
@@ -309,7 +310,7 @@ function projectContext(cwd: string): (rules: Rules) => Promise<WatchContext> {
   };
 }
 
-/** Запуск в настоящем проекте: watch решает по состоянию папки cwd. */
+/** A run in a real project: watch decides by the state of the cwd folder. */
 export function makeProjectLaunch(deps: Pick<LaunchDeps, "query" | "cwd" | "sync">): Launch {
   return makeLaunch({ ...deps, classify, context: projectContext(deps.cwd), drift: (rules) => makeDrift(deps.cwd, rules) });
 }
@@ -320,8 +321,8 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
   const events: RunnerEvent[] = [];
   const listeners = new Set<(event: RunnerEvent) => void>();
   const state: RunnerState = { status: "idle", runId: null, sessionId: null, lastSeq: 0 };
-  const spentBySession = new Map<string, number>(); // после перезапуска восстанавливается из файла событий
-  let current: AbortController | null = null; // идущий отрезок
+  const spentBySession = new Map<string, number>(); // restored from the events file after a restart
+  let current: AbortController | null = null; // the running segment
 
   function apply(event: RunnerEvent): void {
     events.push(event);
@@ -350,34 +351,34 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
       try {
         apply(RunnerEventSchema.parse(JSON.parse(line)));
       } catch {
-        console.error(`${eventsFile}: пропущена битая строка`);
+        console.error(`${eventsFile}: broken line skipped`);
       }
     }
-    // Оборванная запись не должна склеиться со следующей.
+    // A cut record must not merge with the next one.
     if (text && !text.endsWith("\n")) appendFileSync(eventsFile, "\n");
-    // Процесс умер посреди отрезка: deputy иначе ждал бы его вечно.
-    if (state.status === "running" && state.runId) record(state.runId, { type: "error", message: "runner перезапущен посреди запуска" });
+    // The process died mid-segment: else deputy would wait for it forever.
+    if (state.status === "running" && state.runId) record(state.runId, { type: "error", message: "runner restarted in the middle of a run" });
   }
 
   function start(request: RunRequest): void {
-    // Отметка в файле до ответа 202: иначе перезапуск до первого события не заметит принятый запуск.
-    record(request.runId, { type: "progress", text: "запуск принят" });
+    // A mark in the file before the 202 reply: else a restart before the first event would miss the accepted run.
+    record(request.runId, { type: "progress", text: "run accepted" });
     if (request.mode !== "start") state.sessionId = request.sessionId;
     const controller = new AbortController();
     current = controller;
 
-    // После итогового события отрезок закрыт: resume может прийти раньше, чем launch вернётся.
+    // After the final event the segment is closed: resume may arrive before launch returns.
     const emit = (event: NewEvent): void => {
       if (current !== controller) return;
       record(request.runId, event);
-      // Только после записи: непрошедший итог оставляет отрезок открытым для error.
+      // Only after writing: a result that failed leaves the segment open for error.
       if (isFinal(event)) current = null;
     };
     void (async () => {
       try {
         const spentUsd = request.mode === "start" ? 0 : spentBySession.get(request.sessionId);
         await launch(request, emit, controller.signal, spentUsd);
-        emit({ type: "error", message: "запуск закончился без итога" });
+        emit({ type: "error", message: "the run ended without a result" });
       } catch (error) {
         emit({ type: "error", message: error instanceof Error ? error.message : String(error) });
       }
@@ -389,7 +390,7 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
       if (event.seq > after) res.write(`${JSON.stringify(event)}\n`);
     };
     res.writeHead(200, { "content-type": "application/x-ndjson" });
-    res.write("\n"); // первый байт сразу: у Sprite на него 100 секунд
+    res.write("\n"); // the first byte at once: Sprite allows 100 seconds for it
     events.forEach(send);
     listeners.add(send);
     const keepalive = setInterval(() => res.write("\n"), KEEPALIVE_MS);
@@ -409,26 +410,26 @@ export function createRunnerServer({ eventsFile, launch }: { eventsFile: string;
       try {
         body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       } catch {
-        return reply(res, 400, { error: "тело — не JSON" });
+        return reply(res, 400, { error: "body is not JSON" });
       }
       const request = RunRequestSchema.safeParse(body);
       if (!request.success) return reply(res, 400, { error: request.error.message });
-      if (current) return reply(res, 409, { error: "запуск уже идёт" });
+      if (current) return reply(res, 409, { error: "a run is already in progress" });
       start(request.data);
       return reply(res, 202);
     }
     if (route === "POST /stop") {
-      if (!current) return reply(res, 409, { error: "ничего не идёт" });
+      if (!current) return reply(res, 409, { error: "nothing is running" });
       current.abort();
       return reply(res, 202);
     }
     if (route === "GET /events") {
       const after = Number(url.searchParams.get("after") ?? 0);
-      if (!Number.isInteger(after) || after < 0) return reply(res, 400, { error: "after — целое число от 0" });
+      if (!Number.isInteger(after) || after < 0) return reply(res, 400, { error: "after must be an integer of 0 or more" });
       return stream(after, res);
     }
     if (route === "GET /state") return reply(res, 200, state);
-    reply(res, 404, { error: "нет такого маршрута" });
+    reply(res, 404, { error: "no such route" });
   }
 
   restore();
@@ -450,13 +451,13 @@ function reply(res: ServerResponse, status: number, body?: unknown): void {
 }
 
 if (import.meta.main) {
-  // Порт SPEC §6; переменные нужны стенду с другой папкой и тестам.
+  // The SPEC §6 port; the variables serve a stand with another folder and the tests.
   const port = Number(process.env.DEPUTY_RUNNER_PORT || 8090);
   const eventsFile = process.env.DEPUTY_EVENTS_FILE || "/opt/deputy/data/events.jsonl";
   const cwd = resolve(process.env.DEPUTY_PROJECT_DIR || join(homedir(), "project"));
   const server = createRunnerServer({ eventsFile, launch: makeProjectLaunch({ query: sdkQuery, cwd }) });
   server.listen(port, () => {
     const address = server.address() as { port: number };
-    console.log(`runner: порт ${address.port}, проект ${cwd}, события ${eventsFile}`);
+    console.log(`runner: port ${address.port}, project ${cwd}, events ${eventsFile}`);
   });
 }

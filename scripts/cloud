@@ -19,22 +19,30 @@ from lhlib import REVOKED, ROOT, cloud_run, gate, git, run  # noqa: E402
 
 RUN = ROOT / ".longhaul" / "tmp" / "run.json"
 PACK = {"worker": "worker", "reviewer": "review", "lead": "lead"}
-NAME = {"worker": "воркер", "reviewer": "ревьюер", "lead": "лид"}
-COMMON = ("- bd — только через `scripts/bd`; `gh pr` и `gh issue` здесь не работают (GraphQL закрыт), `gh run` и "
-          "`gh api repos/…` — работают.\n- «Запуск отозван или просрочен» в ответе — остановись сразу: задачу уже ведёт другой.")
+NAME = {"worker": "worker", "reviewer": "reviewer", "lead": "lead"}
+COMMON = ("- bd only through `scripts/bd`; `gh pr` and `gh issue` do not work here (GraphQL is closed), `gh run` and "
+          "`gh api repos/…` work.\n- “The run is revoked or expired” in a reply: stop at once, someone else has the "
+          "task.")
 RULES = {
-    "worker": "- **Работа не сохранена, пока не запушена**: машина исчезнет вместе с сессией. Коммить и пушь (`git push -q -u "
-              "origin HEAD`, после rebase — с `--force-with-lease`) после каждого шага; последнее действие перед отчётом — push.\n"
-              "- Папка — весь репозиторий, отдельной worktree нет; ветка уже выбрана, другую не создавай.",
-    "reviewer": "- Код не правишь и не пушишь; единственный результат — вердикт через `scripts/hydrate verdict`.",
-    "lead": "- Событий не жди: не запускай `hydrate wait` и `scripts/dispatch`. Разобрал всё — закончи ход: на новое событие "
-            "диспетчер разбудит тебя — здесь же или, на новую веху, новой сессией. Что должно её пережить — в bd, STATE "
-            "(`hydrate state --set`) или запушенных доках.\n"
-            "- Правки доков и скелета — ветка `lead/<что>` от `origin/main`, push, затем `scripts/land <id> --branch "
-            "lead/<что>`: сажает диспетчер на VPS, о неудаче придёт событие.\n"
-            "- Человек может писать прямо в эту сессию: его слова — решение. Вопрос человеку — сообщением `to:human`, "
-            "и закончи ход; ответа в сессии не жди.\n"
-            "- Воркеров и ревьюеров сабагентами не запускай: задачи раздаёт диспетчер."}
+    "worker": "- **Work is not saved until it is pushed**: the machine disappears with the session. Commit and push "
+              "(`git push -q -u origin HEAD`, after a rebase with `--force-with-lease`) after each step; the last "
+              "action "
+              "before the report is a push.\n"
+              "- The folder is the whole repository, there is no separate worktree; the branch is already checked out, "
+              "do not create another one.",
+    "reviewer": "- You do not edit or push code; the only result is a verdict through `scripts/hydrate verdict`.",
+    "lead": "- Do not wait for events: do not run `hydrate wait` or `scripts/dispatch`. When everything is handled, "
+            "end "
+            "the turn: on a new event the dispatcher wakes you, here or, for a new milestone, in a new session. What "
+            "must "
+            "outlive this one goes into bd, STATE (`hydrate state --set`) or pushed docs.\n"
+            "- Doc and skeleton edits: a branch `lead/<what>` from `origin/main`, push, then `scripts/land <id> "
+            "--branch "
+            "lead/<what>`: the dispatcher on the VPS lands it, a failure arrives as an event.\n"
+            "- A person may write straight into this session: their words are a decision. Ask a person with a "
+            "`to:human` "
+            "message and end the turn; do not wait for an answer in the session.\n"
+            "- Do not start workers or reviewers as subagents: the dispatcher hands out the tasks."}
 
 
 def ask(r, path, body=None):
@@ -75,10 +83,10 @@ def checkout(branch, role, again):
             break
         time.sleep(2 * 3 ** n)
     else:
-        die(f"git fetch: {out.strip()[-300:]} — повтори эту же команду")
+        die(f"git fetch: {out.strip()[-300:]}: run this same command again")
     there = git("rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch}")
     if role == "reviewer" and not there:
-        die(f"ветки {branch} нет на origin — ревьюить нечего, закончи ход")
+        die(f"branch {branch} is not on origin: there is nothing to review, end the turn")
     if git("rev-parse", "--abbrev-ref", "HEAD") != branch:
         here = git("rev-parse", "-q", "--verify", f"refs/heads/{branch}")
         if here and again:
@@ -93,15 +101,15 @@ def checkout(branch, role, again):
 
 def start(text):
     if os.environ.get("CLAUDE_CODE_REMOTE") != "true":
-        die("это не облачная сессия: на машине агентов запускает scripts/dispatch")
+        die("this is not a cloud session: on a machine scripts/dispatch starts the agents")
     r = address(text.split()[-1] if text.split() else "")
     if not r:
-        die("нужен адрес из строки «Запуск»: scripts/cloud start 'https://…/gate#…' (в одинарных кавычках, целиком)")
+        die("need the address from the “Run” line: scripts/cloud start 'https://…/gate#…' (single quotes, all of it)")
     code, body = ask(r, "run")
     if code == 401:
         die(REVOKED)
     if code != 200:
-        die(f"шлюз не ответил ({code or body[:200]}) — повтори эту же команду через минуту")
+        die(f"the gateway did not answer ({code or body[:200]}): run this same command again in a minute")
     r = {**json.loads(body), **r}
     again = cloud_run().get("token") == r["token"] or (r.get("goes_on") and unsaved())
     RUN.parent.mkdir(parents=True, exist_ok=True)
@@ -115,20 +123,22 @@ def start(text):
     checkout(r.get("branch") or "main", role, again)
     event(r, "start")
     if r.get("goes_on"):  # the lead's own session: the pack is above in this talk, after a compaction its hook gives it again
-        print("Ты по-прежнему лид, пропуск обновлён.\n\n## Новые события\n\n" + "\n\n".join(r["events"]) + "\n\nПакет лида — выше "
-              "в этом разговоре. Доска и main могли измениться: свежая сводка — `scripts/hydrate lead`.\n\n## Облачная сессия\n\n"
+        print("You are still the lead, the pass is renewed.\n\n## New events\n\n" + "\n\n".join(r["events"]) + "\n\n"
+              "The lead pack is above in this conversation. The board and main may have changed: a fresh summary is "
+              "`scripts/hydrate lead`.\n\n## Cloud session\n\n"
               f"{RULES[role]}\n{COMMON}")
         return 0
-    print(f"Роль этой сессии — {NAME[role]}" + (f" задачи {r['task']}, а не лид (строка CLAUDE.md «эта сессия — лид» — "
-                                               "не про тебя)." if role != "lead" else "."))
+    print(f"The role of this session is {NAME[role]}" + (f" of task {r['task']}, not lead (the CLAUDE.md line "
+                                               "“this session is the lead” is not about "
+                                               "you)." if role != "lead" else "."))
     if r.get("events"):
-        print("\n## События, ради которых тебя разбудили\n\n" + "\n\n".join(r["events"]))
+        print("\n## The events you were woken for\n\n" + "\n\n".join(r["events"]))
     if r.get("extra"):
-        print(f"\n## Указание диспетчера\n\n{r['extra']}")
+        print(f"\n## Dispatcher instruction\n\n{r['extra']}")
     print(flush=True)
     rc = subprocess.run([str(ROOT / "scripts" / "hydrate"), PACK[role], *([r["task"]] if role != "lead" else [])],
                         cwd=ROOT).returncode
-    print(f"\n## Облачная сессия\n\n{RULES[role]}\n{COMMON}")
+    print(f"\n## Cloud session\n\n{RULES[role]}\n{COMMON}")
     return rc
 
 
@@ -136,8 +146,8 @@ def unsaved():
     """What would be lost with this VM: uncommitted files, commits no branch of origin has."""
     files = git("status", "--porcelain").splitlines()
     commits = git("rev-list", "HEAD", "--not", "--remotes=origin").splitlines()
-    return ", ".join(x for x in (files and f"незакоммиченных файлов: {len(files)}",
-                                 commits and f"незапушенных коммитов: {len(commits)}") if x)
+    return ", ".join(x for x in (files and f"uncommitted files: {len(files)}",
+                                 commits and f"unpushed commits: {len(commits)}") if x)
 
 
 def hook():
@@ -155,8 +165,10 @@ def hook():
     elif r:
         left = unsaved() if r["role"] == "worker" and not data.get("stop_hook_active") else ""
         if left:
-            print(json.dumps({"decision": "block", "reason": f"Работа не сохранена ({left}), а эта машина исчезнет вместе с "
-                              "сессией. Закоммить нужное, лишнее удали, `git push -q -u origin HEAD`, потом отчёт."},
+            print(json.dumps({"decision": "block", "reason": f"Work is not saved ({left}), and this machine "
+                                                            f"disappears with "
+                              "the session. Commit what is needed, delete the rest, `git push -q -u origin HEAD`, "
+                              "then report."},
                              ensure_ascii=False))
         else:
             event(r, "stop", said)

@@ -63,7 +63,7 @@ test("new order: the email is sent before the reply, input is escaped", { skip }
 
 test("a wrong or oversized order is not saved", { skip }, async (t) => {
   const { post, orders } = await start(t);
-  for (const bad of [{ price: "0" }, { price: "1.5" }, { email: "none" }, { item: " " }, { item: "я".repeat(20_000) }]) {
+  for (const bad of [{ price: "0" }, { price: "1.5" }, { email: "none" }, { item: " " }, { item: "x".repeat(20_000) }]) {
     assert.equal((await post("/orders", { ...ORDER, ...bad })).status, 400);
   }
   assert.equal((await orders()).length, 6);

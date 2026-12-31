@@ -1,31 +1,32 @@
-# ADR-0003: Node 24 без сборки, три зависимости
+# ADR-0003: Node 24 without a build step, three dependencies
 
-- Статус: accepted
-- Дата: 2026-12-25
-- Машина/автор: naezo, решение принято в ТЗ (SPEC §3)
+- Status: accepted
+- Date: 2026-12-25
+- Machine/author: naezo, decided in the spec (SPEC §3)
 
-## Контекст
+## Context
 
-Пять дней до сдачи, код запускается на трёх разных машинах: `work`, `deputy` и у владельца. Шаг сборки и фреймворк
-добавили бы работы, не дав функций.
+Five days to submission, and the code runs on three different machines: `work`, `deputy` and the owner's. A build step
+and a framework would add work and give no features.
 
-## Варианты
+## Options
 
-ТЗ альтернатив не сравнивает.
+The spec compares no alternatives.
 
-## Решение
+## Decision
 
-- TypeScript на Node 24, `.ts` запускается напрямую, без сборки. `tsc` только проверяет типы.
-- Зависимостей три: `@anthropic-ai/claude-agent-sdk` (от 0.3.339 — возобновление после `defer`), `@anthropic-ai/sdk`, `zod`.
-  `@modelcontextprotocol/sdk` Agent SDK требует сам. Версии фиксирует `package-lock.json`.
-- HTTP — `node:http`, база — `node:sqlite`, тесты — `node:test`, страницы — обычный HTML с сервера, без фреймворка.
-- Node стирает типы, а не компилирует, поэтому: в относительном импорте расширение `.ts`; типы — через `import type` или
-  `type` в скобках, иначе запуск падает с `SyntaxError`; `enum`, `namespace` и поля-параметры конструктора не пишем.
-- Значения из базы, HTTP и ответа модели проверяет `zod`, схемы — в `src/contract.ts`.
+- TypeScript on Node 24, `.ts` runs directly, without a build. `tsc` only checks types.
+- Three dependencies: `@anthropic-ai/claude-agent-sdk` (0.3.339 or later: resume after `defer`), `@anthropic-ai/sdk`,
+  `zod`. The Agent SDK itself requires `@modelcontextprotocol/sdk`. `package-lock.json` pins the versions.
+- HTTP is `node:http`, the database `node:sqlite`, tests `node:test`, pages plain HTML from the server, no framework.
+- Node strips types and does not compile, so: a relative import has the `.ts` extension; types come through
+  `import type` or `type` inside the braces, otherwise the run fails with `SyntaxError`; we write no `enum`,
+  `namespace` or constructor parameter properties.
+- Values from the database, HTTP and model responses are checked by `zod`, schemas are in `src/contract.ts`.
 
-## Последствия
+## Consequences
 
-- Зависимости: три строки в `deps.allow`. Любая другая — новый ADR.
-- `verify` читает все `package.json` репозитория, поэтому `demo-app/` и `eval/tasks/` подчиняются тому же списку (A-19).
-- Перенастройка проверок шаблона — ADR-0004.
-- Затронуты все модули.
+- Dependencies: three lines in `deps.allow`. Any other needs a new ADR.
+- `verify` reads every `package.json` of the repository, so `demo-app/` and `eval/tasks/` obey the same list (A-19).
+- Reconfiguring the template checks is ADR-0004.
+- All modules are affected.

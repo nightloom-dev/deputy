@@ -1,76 +1,77 @@
-# INDEX: карта ТЗ
+# INDEX: section map of the spec
 
-`SPEC` = `docs/spec/SPEC.md`. Модули — `OWNERS`. Ссылки внутри ТЗ на `idea.md` и `../hackathon.md` ведут в
-`docs/spec/sources/` (A-32). При расхождении idea и SPEC прав SPEC.
+`SPEC` = `docs/spec/SPEC.md`. Modules are in `OWNERS`. Links inside the spec to `idea.md` and `../hackathon.md` lead to
+`docs/spec/sources/` (A-32). Where idea and SPEC differ, SPEC wins.
 
-## Как писать read
+## How to write read
 
-Разделы SPEC не дробятся на подразделы, поэтому якорь — номер и начало названия. Ссылка всегда с `#`, даже на файл целиком:
-`contracts/runner.md#Контракт`. Без `#` ссылка в середине строки слипнется с соседней, и `hydrate` не найдёт обе.
-Несколько ссылок — через запятую в одной строке. Весь список чтения — до 30 тысяч символов, раздел — до 8 тысяч.
+SPEC sections have no subsections, so the anchor is the section number. A link to a document always has `#`, even for
+a whole file: `contracts/runner.md#Contract`. Without `#`, a link in the middle of a line sticks to the next one and
+`hydrate` finds neither. A heading in another language is cited by a line range: `file.md:10-20`. Several links go
+comma-separated on one line. The whole read list is up to 30 thousand characters, a section up to 8 thousand.
 
-`read: docs/spec/SPEC.md#6. Runner, docs/architecture/contracts/common.md#Контракт, docs/spec/ACCEPTANCE.md#AC-15`
-`read: docs/spec/SPEC.md#8. Решение, docs/architecture/contracts/cards.md#Контракт, docs/spec/ACCEPTANCE.md#Решение`
-`read: docs/spec/SPEC.md#Человек A: машины, docs/spec/sources/hackathon.md#5. Sprites, docs/state/MILESTONES.md#Шаги человека`
+`read: docs/spec/SPEC.md#6. Runner, docs/architecture/contracts/common.md#Contract, docs/spec/ACCEPTANCE.md#AC-15`
+`read: docs/spec/SPEC.md#8, docs/architecture/contracts/cards.md#Contract, docs/spec/ACCEPTANCE.md#Decision`
+`read: docs/spec/SPEC.md:481-497, docs/spec/sources/hackathon.md#5, docs/state/MILESTONES.md#Human steps`
 
-Контракт своего модуля воркер получает сам, чужие нужны в `read:`. Готовая строка для каждого модуля — в
-`docs/modules/<модуль>.md`, «Для карточки».
+A worker gets the contract of its own module automatically, others are needed in `read:`. A ready line for each module
+is in `docs/modules/<module>.md`, “For the card”.
 
 ## SPEC
 
-| Раздел | О чём | Модули |
+| Section | About | Modules |
 | --- | --- | --- |
-| `1. Что сдаём` | F1–F9, P1 по порядку, чего не делаем | лид |
-| `2. Что уточнено` | отличия от idea; что известно и проверять не надо | лид, все |
-| `3. Архитектура` | три Sprite, стек, версии, список файлов | лид, provision |
-| `4. Как проходит` | ночь по шагам, переделка | night, runner, web, demo |
-| `5. Контракт` | типы `src/contract.ts`, заглушки | все; лучше через `contracts/` |
-| `6. Runner` | маршруты, параметры запуска, таблица решений, сверка, ответы хука | runner, watch, drift |
-| `7. Оркестратор` | чекпоинт, форк, повторы, таблица сбоев | sprites, night |
-| `8. Решение` | запрос к модели, веса, семь правил, три ограничения | judge, decide |
-| `9. Карточки` | тип `Card`, семь шагов импорта | cards, db |
-| `10. Хранение` | таблицы, маршруты, `/try`, отчёт | db, web |
-| `11. Сравнение` | режимы, объём, задачи, что считаем | eval, tasks |
-| `12. Безопасность` | границы защиты, коннектор, расходы | provision, judge, лид |
-| `13. Проверки` | семь вопросов первого дня и запасные пути | provision, лид |
-| `14. Разделение` | A1–A11, B1–B11, нагрузка, урезание | лид |
-| `Человек A: машины` | задачи A с «готово, когда» | лид |
-| `Человек B: решения` | задачи B с «готово, когда» | лид |
-| `Нагрузка по дням` | общие точки вечером | лид |
-| `Порядок работы` | заменён процессом Longhaul; ночи с 28.12, урезание | лид |
-| `15. Приёмка` | проверка каждой функции | лид |
-| `16. Открытые` | вопросы и сроки | лид |
+| `1` What we submit | F1–F9, P1 in order, what we do not do | lead |
+| `2` Clarifications | differences from idea; what is known and needs no check | lead, all |
+| `3` Architecture | three Sprites, stack, versions, file list | lead, provision |
+| `4` How a night goes | the night step by step, the redo | night, runner, web, demo |
+| `5` Contract | types of `src/contract.ts`, stubs | all; better through `contracts/` |
+| `6` Runner | routes, run parameters, decision table, drift check, hook answers | runner, watch, drift |
+| `7` Orchestrator | checkpoint, fork, retries, failure table | sprites, night |
+| `8` Decision | request to the model, weights, seven rules, three limits | judge, decide |
+| `9` Cards | the `Card` type, seven import steps | cards, db |
+| `10` Storage | tables, routes, `/try`, report | db, web |
+| `11` Comparison | modes, volume, tasks, what we count | eval, tasks |
+| `12` Security | limits of protection, connector, cost | provision, judge, lead |
+| `13` Probes | seven first-day questions and fallbacks | provision, lead |
+| `14` Work split | A1–A11, B1–B11, load, cuts | lead |
+| `:481-497` Person A: machines | tasks A with “done when” | lead |
+| `:498-514` Person B: decisions | tasks B with “done when” | lead |
+| `:515-525` Load by day | evening checkpoints | lead |
+| `:526-535` Way of working | replaced by the Longhaul process; nights from 28 Dec, cuts | lead |
+| `15` Acceptance | a check for each feature | lead |
+| `16` Open questions | questions and deadlines | lead |
 
 ## idea
 
-Замысел. Числа, форматы и сроки — из SPEC.
+The concept. Numbers, formats and deadlines come from SPEC. Its headings are in the source language: cite line ranges.
 
-| Раздел | Зачем | Модули |
-| --- | --- | --- |
-| `Суть` | фраза для судей | web, README |
-| `Почему не сам` | зачем отдельный агент | README |
-| `Как выглядит ночь` | сценарий целиком | night, demo |
-| `Что отслеживается` | примеры необратимого: письма, платежи | watch |
-| `Почему нужен Sprite` | что показать в демо: база, а не код | demo, README |
-| `Демо` | 20 секунд и минута | demo, видео |
-| `Проверить в первый` | что делать, если карточек мало | лид |
-| `Риски` | запасные пути | лид |
-| `Чем отличается` | похожие проекты | README |
+| Lines | Section | Why | Modules |
+| --- | --- | --- | --- |
+| `:5-12` | Essence | the phrase for the contest judges | web, README |
+| `:35-44` | Why not Claude Code itself | why a separate agent | README |
+| `:45-54` | What a night looks like | the whole scenario | night, demo |
+| `:55-69` | What is tracked | examples of irreversible: emails, payments | watch |
+| `:167-174` | Why a Sprite is needed | what the demo shows: the database, not the code | demo, README |
+| `:184-195` | Demo | 20 seconds and a minute | demo, video |
+| `:255-261` | First-day checks | what to do if there are few cards | lead |
+| `:262-271` | Risks | fallbacks | lead |
+| `:272-282` | Differences from similar | similar projects | README |
 
 ## hackathon
 
-| Раздел | Зачем | Когда |
+| Section | Why | When |
 | --- | --- | --- |
-| `1. Коротко` | даты, дедлайн, результаты | лид |
-| `2. Обязательные` | требования, ограничения по странам | M0, M4 |
-| `3. Призы` | условия призов партнёров | Q-7, P1 |
-| `4. Коннекторы` | Pinecone и Deepgram: что умеют | P1 |
-| `5. Sprites` | сон, таймауты, адрес шлюза, `fly sprites` | provision, sprites, runner, judge |
-| `6. Бюджет` | цены, Free, срок кредитов | H-1, лид |
-| `7. Прошлый` | поля прошлой формы, что оценили | M4 |
-| `10. Проверить` | что перечитать 26 декабря | H-1, H-17 |
+| `1` In short | dates, deadline, results | lead |
+| `2` Requirements | requirements, country restrictions | M0, M4 |
+| `3` Prizes | terms of partner prizes | Q-7, P1 |
+| `4` Connectors | Pinecone and Deepgram: what they can do | P1 |
+| `5` Sprites | sleep, timeouts, gateway address, `fly sprites` | provision, sprites, runner, judge |
+| `6` Budget | prices, Free, credit expiry | H-1, lead |
+| `7` Previous hackathon | fields of the previous form, what was rated | M4 |
+| `10` To check | what to reread on 26 December | H-1, H-17 |
 
-## Архитектурные доки
+## Architecture docs
 
-Модули, потоки и волны — `docs/architecture/ARCHITECTURE.md`; типы — `docs/architecture/contracts/`; решения —
-`docs/architecture/adr/`; шаги человека и что проверяет агент — `docs/state/MILESTONES.md`.
+Modules, flows and waves: `docs/architecture/ARCHITECTURE.md`; types: `docs/architecture/contracts/`; decisions:
+`docs/architecture/adr/`; human steps and what an agent checks: `docs/state/MILESTONES.md`.

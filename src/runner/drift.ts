@@ -1,5 +1,5 @@
-// Вторая проверка после фильтра (SPEC §6, ADR-0009): рабочее дерево против последнего разрешённого состояния.
-// Сравниваются файлы на диске, а не коммиты, поэтому коммит самого Claude ничего не скрывает.
+// The second check after the filter (SPEC §6, ADR-0009): the working tree against the last allowed state.
+// It compares files on disk, not commits, so a commit by Claude itself hides nothing.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
@@ -8,40 +8,40 @@ import type { DriftTracker, Rules } from "../contract.ts";
 
 const COMPOSE = /^(docker-compose.*|compose.*\.ya?ml)$/;
 const DISPOSABLE = /(^|\/)(node_modules|dist)(\/|$)/;
-// Чужие папки зависимостей и сборки: игнорируемый compose или манифест в них кладёт установщик, а не Claude.
+// Third-party dependency and build folders: an ignored compose or manifest there comes from an installer, not Claude.
 const FOREIGN = /(^|\/)(\.?venv|vendor|target|build|\.next|\.output)\//;
 const NPM_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
   "bundleDependencies", "bundledDependencies"];
 const CARGO_SECTION = /(^|\.)(dev-|build-)?dependencies(\.|$)/;
-// То, что запускается само (ADR-0032): этот список общий с watch. Хуки из `.git/` git не перечисляет.
+// What runs by itself (ADR-0032): this list is shared with watch. git does not list hooks from `.git/`.
 const AUTORUN_DIRS = [".githooks", ".husky", ".github/workflows"];
 const GIT_HOOKS = ".git/hooks";
 const AUTORUN_FILE = ".gitlab-ci.yml";
 const literal = (name: string) => name.replaceAll(".", "\\.");
-/** Сама папка автозапуска или файл в ней. */
+/** The autorun folder itself or a file in it. */
 export const AUTORUN = new RegExp(
   `(^|/)(${[...AUTORUN_DIRS, GIT_HOOKS].map(literal).join("|")})(/|$)|(^|/)${literal(AUTORUN_FILE)}$`);
 const CODE_TYPES = ["ts", "js", "mjs", "tsx", "jsx", "py", "rs", "go"];
 export const CODE = new RegExp(`\\.(${CODE_TYPES.join("|")})$`);
-// Игнорируемый код с маршрутами здесь (и в FOREIGN) пишут сборка и установщик: скрытые папки, отчёты.
-// ponytail: спрятанный в такую папку маршрут не виден; понадобится — снимок её содержимого до сборки.
+// Ignored code with routes here (and in FOREIGN) is written by builds and installers: hidden folders, reports.
+// ponytail: a route hidden in such a folder is not seen; if needed, snapshot its contents before the build.
 const GENERATED = /(^|\/)(\.[^/]+|out|coverage|site-packages)\//;
 export const TEST = /(^|\/)(tests?|__tests__|e2e)\/|[._](test|spec)\.\w+$|_test\.(go|py)$|(^|\/)test_[^/]*\.py$/;
-// `import … from "…"` целиком, в том числе на нескольких строках; код после него на той же строке не съедается.
+// A whole `import … from "…"`, also multiline; code after it on the same line is not eaten.
 const IMPORT = /^[ \t]*import\s[^;'"`()=]*?\bfrom[ \t]*(["'])[^"'\n]*\1[ \t]*;?[ \t]*(\r?\n|$)/gm;
 const ROUTE = /["'`\s<(]\/api\//;
 
-/** Текст без строк `import … from …`: их правка в API — не изменение. */
+/** Text without `import … from …` lines: editing them in an API is not a change. */
 export const withoutImports = (text: string): string => text.replace(IMPORT, "");
 
-/** Отсортированный набор строк с маршрутом `/api/`; пустая строка — маршрутов нет. */
+/** Sorted set of lines with an `/api/` route; an empty string means no routes. */
 export const routeLines = (text: string): string =>
   [...new Set(text.split("\n").filter((line) => ROUTE.test(line)).map((line) => line.trim()))].sort().join("\n");
 
-/** `./migrations/` → `migrations`; корень проекта → `.`. */
+/** `./migrations/` → `migrations`; the project root → `.`. */
 const clean = (root: string) => root.replace(/^\.\//, "").replace(/\/+$/, "") || ".";
 
-/** Путь лежит в одной из папок (или сам назван) из списка. */
+/** The path lies in one of the listed folders (or is listed itself). */
 function under(path: string, roots: string[]): boolean {
   return roots.map(clean).some((root) => root === "." || path === root || path.startsWith(`${root}/`));
 }
@@ -52,11 +52,11 @@ function npmDependencies(text: string): string {
     return JSON.stringify(NPM_SECTIONS.map((section) =>
       Object.entries((manifest[section] ?? {}) as object).sort(([a], [b]) => a.localeCompare(b))));
   } catch {
-    return text; // не разобрать — любое изменение считаем изменением зависимостей
+    return text; // cannot parse: treat any change as a dependency change
   }
 }
 
-/** Строки разделов зависимостей без комментариев и пустых строк. */
+/** Lines of the dependency sections without comments and empty lines. */
 function cargoDependencies(text: string): string {
   let section = "";
   const found: string[] = [];
@@ -77,8 +77,8 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
       .split("\0")
       .filter((path) => path !== "" && !DISPOSABLE.test(path));
 
-  // Где git ищет хуки: в worktree, подмодуле и из подпапки это не `.git/hooks` рядом с cwd. Путь от настоящего
-  // cwd: git отдаёт путь без симлинков.
+  // Where git looks for hooks: in a worktree, submodule or subfolder it is not `.git/hooks` next to cwd. The path
+  // is taken from the real cwd: git returns it without symlinks.
   const base = realpathSync(cwd);
   const hooksDir = relative(base, resolve(base, git("rev-parse", "--git-path", "hooks").replace(/\n$/, "")));
 
@@ -87,7 +87,7 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
     AUTORUN.test(path) || path.startsWith(`${hooksDir}/`) ||
     under(path, rules.schemaPaths) || under(path, rules.apiPaths);
 
-  /** Отпечаток того, что в файле важно; null — файла нет. Вне таблицы — маршруты в коде, иначе только, есть ли он. */
+  /** Fingerprint of what matters in a file; null: no file. Outside the table: routes in code, else only existence. */
   const read = (path: string): string | null => {
     const full = join(base, path);
     try {
@@ -95,7 +95,7 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
       if (stat.isDirectory()) return null;
       if (!inTable(path)) {
         if (!stat.isFile() || !CODE.test(path) || TEST.test(path)) return "";
-        return routeLines(readFileSync(full, "latin1")); // latin1 не склеивает разные байты
+        return routeLines(readFileSync(full, "latin1")); // latin1 does not merge different bytes
       }
       if (stat.isSymbolicLink()) return `link:${readlinkSync(full)}`;
       const content = readFileSync(full);
@@ -112,7 +112,7 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
     }
   };
 
-  // Где `.gitignore` не действует: Claude дописывает его сам.
+  // Where `.gitignore` has no effect: Claude appends to it itself.
   const roots = [...rules.schemaPaths, ...rules.apiPaths];
   const unhideable = [
     ...roots.map((root) => `:(literal)${clean(root)}`),
@@ -123,7 +123,7 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
     ":(glob)**/compose*.yaml",
     ...AUTORUN_DIRS.map((dir) => `:(glob)**/${dir}/**`),
     `:(glob)**/${AUTORUN_FILE}`,
-    ...CODE_TYPES.map((type) => `:(glob)**/*.${type}`), // новый код с маршрутом вне apiPaths
+    ...CODE_TYPES.map((type) => `:(glob)**/*.${type}`), // new code with a route outside apiPaths
   ];
   const ignored = () =>
     listed("--others", "--ignored", "--exclude-standard", "--", ...unhideable)
@@ -134,7 +134,7 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
   const hooks = (): string[] => {
     try {
       return readdirSync(join(base, hooksDir), { recursive: true, encoding: "utf8" })
-        .filter((name) => !name.endsWith(".sample")) // образцы git не запускает
+        .filter((name) => !name.endsWith(".sample")) // git does not run the samples
         .map((name) => `${hooksDir}/${name}`);
     } catch (error) {
       const { code } = error as NodeJS.ErrnoException;
@@ -143,7 +143,7 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
     }
   };
 
-  /** Файлы под git (удаление любого — решение), новые файлы из таблицы и новый код с маршрутами. */
+  /** Files under git (deleting any is a decision), new files from the table and new code with routes. */
   const present = () => [
     ...listed("--cached"),
     ...listed("--others", "--exclude-standard").filter((path) => inTable(path) || Boolean(read(path))),
@@ -151,7 +151,7 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
     ...hooks(),
   ];
 
-  /** Разрешённое состояние: только существующие файлы. */
+  /** The allowed state: existing files only. */
   const allowed = new Map<string, string>();
   const allow = (path: string) => {
     const state = read(path);
@@ -164,7 +164,7 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
 
   const known = () => [...new Set([...allowed.keys(), ...present()])];
 
-  /** Новый манифест без зависимостей и новый код без маршрутов ничего не меняют. */
+  /** A new manifest without dependencies and new code without routes change nothing. */
   const blank = (path: string): string | null => {
     if (!inTable(path)) return "";
     if (basename(path) === "package.json") return npmDependencies("{}");
@@ -180,7 +180,7 @@ export function makeDrift(cwd: string, rules: Rules): DriftTracker {
   return {
     changed: () => {
       const all = known();
-      // Вне таблицы появление файла без маршрутов — не изменение, но с этого момента видно его удаление.
+      // Outside the table a new file without routes is not a change, but from now on its deletion is seen.
       all.filter((path) => !inTable(path) && !allowed.has(path) && !read(path)).forEach(allow);
       const paths = all.filter(differs).sort();
       found = new Set(paths);

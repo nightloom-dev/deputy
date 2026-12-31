@@ -1,116 +1,117 @@
-# Допущения
+# Assumptions
 
-Статусы: `open` (ждёт проверки или демо) · `confirmed` · `rejected` (→ задачи на переделку).
-Допущение — не решение ТЗ: пока оно `open`, его можно отменить. Меняет лид. Шаги человека `H-n` — `docs/state/MILESTONES.md`.
+Statuses: `open` (awaits check or demo) · `confirmed` · `rejected` (→ redo tasks).
+An assumption is not a spec decision: while `open`, it can be withdrawn. The lead edits it. Human steps `H-n` are in
+`docs/state/MILESTONES.md`.
 
-## Не проверено
+## Not verified
 
-A-1 … A-7 — семь проверок первого дня из SPEC §13, номера совпадают. Их результаты записываем сюда: SPEC меняет только
-человек (A-32). Остальное ТЗ проверкой не называет, найдено при разборе.
+A-1 … A-7 are the seven first-day probes of SPEC §13, same numbers. Results are recorded here: only a person
+edits SPEC (A-32). The spec does not call the rest probes; found while reading it.
 
-| ID | Что | Если не подтвердится | Когда проверяем | Статус |
+| ID | What | If false | When | Status |
 | --- | --- | --- | --- | --- |
-| A-1 | Отложенная сессия продолжается в форке с другим ответом. **Решает судьбу переделки, проверяем первой** | Форк запускает Claude заново с кратким описанием сделанного (SPEC §13). Решение человека в тот же день, ADR-0010 переписать | 26.12, H-3 | confirmed: H-3, deputy-8e7.15 |
-| A-2 | Claude Code работает через коннектор | Коннектор с ключом API (SPEC §12) | 26.12, H-4 | confirmed: H-6, deputy-8e7.18 |
-| A-3 | Чекпоинт и форк вызываются изнутри `deputy` по грантам | Ограниченный токен на `deputy` (SPEC §7), но см. A-28 | 26.12, H-4 | confirmed: H-4, deputy-8e7.16. HTTP через сокет `/.sprite/api.sock`, токен не нужен: `contracts/sprites.md` |
-| A-4 | Runner и открытый поток событий переживают чекпоинт | Переподключение с последнего номера, оно уже в схеме | 26.12, H-4 | confirmed: H-4, deputy-8e7.16 |
-| A-5 | Postgres поднимается в форке без потерь | Команда `CHECKPOINT` в Postgres перед снимком | 26.12, H-4 | confirmed: H-4, deputy-8e7.16. Чекпоинт во время записи, без `CHECKPOINT`: строки не потеряны |
-| A-6 | Пауза, чекпоинт, форк и пробуждение достаточно быстрые для демо | Меняем сценарий демо | 26.12, H-4 | confirmed: H-4, deputy-8e7.16. Секунды: пауза 4–5, чекпоинт 1–3, форк 3–6, пробуждение 3–4 |
-| A-7 | На Sprite стоит Node 24 | Ставим Node 24 в `provision.sh` | 26.12, H-4 | confirmed: H-4, deputy-8e7.16. 24.24.0 — `/usr/bin/node`; в консоли по умолчанию v26, поэтому путь пишем полностью |
-| A-8 | Карточек с фразой владельца наберётся не меньше 10 (SPEC §2: «скорее всего, хватит», §15). Часть отказов — про разовую команду, а не про вкус (SPEC §9) | Собираем отказы из обычных сообщений (idea, «Проверить в первый день»). Карточки не выдумываем | 26.12, H-5 | confirmed: H-5, запасным путём. По отказам и ответам — 7 карточек, вместе с решениями из обычных сообщений — 42 до отбора naezo (`source` — `message:<uuid>:<номер>`) |
-| A-9 | `bypassPermissions` работает под пользователем, от которого запущен сервис `runner`. Claude Code может отказать в этом режиме под root; в ТЗ этого нет | Отдельный пользователь для сервиса в `provision.sh` | 26.12, H-4 | confirmed: H-6, deputy-8e7.18 |
-| A-10 | Версии на стенде не ниже минимальных: Claude Code 2.1.349, Agent SDK 0.3.339, flyctl 0.5.34 (SPEC §3) | Обновляет `provision.sh` | 26.12, H-4 | confirmed: H-4, deputy-8e7.16. Claude Code 2.1.358, SDK 0.3.358, flyctl 0.5.42 |
-| A-11 | `maxTurns` и `maxBudgetUsd` ограничивают ночь, а не один отрезок до паузы: каждое продолжение — новый `query()` | Остаток считает `deputy` и передаёт в `limits`, см. A-25 | 26.12, H-3 | confirmed: H-3. `total_cost_usd` после `resume` включает прошлые отрезки, `num_turns` — нет |
-| A-12 | В облачной среде агентов есть Node 24 и Postgres, открыты docs.fly.io, code.claude.com и platform.claude.com (источники SPEC) | Node ставит скрипт среды; Postgres — только в CI; страницы документации человек кладёт в `docs/spec/sources/` | 26.12, первая сессия | open |
-| A-13 | Логи Claude Code устроены так, как в SPEC §9: `toolUseResult.answers`, `doesn't want to proceed` | Парсер правим по присланным образцам | 26.12, H-5 | confirmed: H-5, Claude Code 2.1.328–2.1.355 |
-| A-14 | За адресом Sprite виден адрес посетителя: на нём держится лимит `/try` «5 в час с адреса» (SPEC §10) | Остаётся общий лимит 200 в день | 30.12, H-15 | open |
-| A-15 | `deputy` не уснёт посреди ночи. После перезапуска он продолжает «при старте» (SPEC §7), но без keep-awake его никто не разбудит до утра | Будит Automations по расписанию (hackathon §5) | 27.12, H-8 | open |
-| A-16 | Ночь помещается в бюджет. Ориентир: 6 часов на 2 CPU и 4 GB — $1.03, а Sprite по умолчанию 8 CPU и 8 GB (hackathon §5, §6) | Меньше ночей; считаем после первой (SPEC §12) | 29.12, H-10 | open |
-| A-17 | Сервисы `admin` и `http` может обслуживать один процесс `src/deputy/server.ts`; Postgres и приложение после форка стартуют сами как сервисы | Два процесса с общей SQLite; запуск из `provision.sh` | 26.12, H-4 | confirmed: H-4, deputy-8e7.16 |
-| A-18 | Шлюз коннектора принимает запрос с заглушкой вместо ключа (SPEC §12). hackathon §5 описывает вызов без `Authorization` | Убираем заголовок в `judge.ts`, только если ключ клиента — заглушка `sprites`: на своей машине (H-12) уходит настоящий ключ; для Claude Code — `decision` | 26.12, H-4 | open |
+| A-1 | A deferred session resumes in a fork with another answer. **The redo depends on it** | The fork restarts Claude with a short summary of the work done (SPEC §13). Human decision the same day, rewrite ADR-0010 | 26 Dec, H-3 | confirmed: H-3, deputy-8e7.15 |
+| A-2 | Claude Code works via the connector | Connector with an API key (SPEC §12) | 26 Dec, H-4 | confirmed: H-6, deputy-8e7.18 |
+| A-3 | Checkpoint and fork are callable from inside `deputy` by grants | A limited `deputy` token (SPEC §7), see A-28 | 26 Dec, H-4 | confirmed: H-4, deputy-8e7.16. HTTP over socket `/.sprite/api.sock`, no token: `contracts/sprites.md` |
+| A-4 | The runner and an open event stream survive a checkpoint | Reconnect from the last number, already in the design | 26 Dec, H-4 | confirmed: H-4, deputy-8e7.16 |
+| A-5 | Postgres comes up in a fork without loss | A Postgres `CHECKPOINT` command before the snapshot | 26 Dec, H-4 | confirmed: H-4, deputy-8e7.16. Checkpoint mid-write, no `CHECKPOINT`: no rows lost |
+| A-6 | Pause, checkpoint, fork and wake-up are fast for the demo | Change the demo scenario | 26 Dec, H-4 | confirmed: H-4, deputy-8e7.16. Seconds: pause 4–5, checkpoint 1–3, fork 3–6, wake-up 3–4 |
+| A-7 | The Sprite has Node 24 | Install Node 24 in `provision.sh` | 26 Dec, H-4 | confirmed: H-4, deputy-8e7.16. 24.24.0 is `/usr/bin/node`; the console defaults to v26, so we use the full path |
+| A-8 | At least 10 cards with the owner's phrase can be gathered (SPEC §2: “most likely enough”, §15). Some refusals are about a one-off command, not taste (SPEC §9) | Take refusals from ordinary messages (idea, first-day checks). We do not invent cards | 26 Dec, H-5 | confirmed: H-5, by the fallback. 7 cards from refusals and answers, 42 with decisions from ordinary messages before naezo's pick (`source` is `message:<uuid>:<number>`) |
+| A-9 | `bypassPermissions` works under the user running the `runner` service. Claude Code may refuse it under root; not in the spec | A separate service user in `provision.sh` | 26 Dec, H-4 | confirmed: H-6, deputy-8e7.18 |
+| A-10 | Stand versions meet the minimum: Claude Code 2.1.349, Agent SDK 0.3.339, flyctl 0.5.34 (SPEC §3) | `provision.sh` updates them | 26 Dec, H-4 | confirmed: H-4, deputy-8e7.16. Claude Code 2.1.358, SDK 0.3.358, flyctl 0.5.42 |
+| A-11 | `maxTurns` and `maxBudgetUsd` limit the night, not one stretch up to a pause: each resume is a new `query()` | `deputy` passes the remainder in `limits`, see A-25 | 26 Dec, H-3 | confirmed: H-3. `total_cost_usd` after `resume` includes past stretches, `num_turns` does not |
+| A-12 | The agents' cloud env has Node 24 and Postgres; docs.fly.io, code.claude.com and platform.claude.com (SPEC sources) are open | The env script installs Node; Postgres in CI only; a person puts doc pages into `docs/spec/sources/` | 26 Dec | open |
+| A-13 | Claude Code logs match SPEC §9: `toolUseResult.answers`, `doesn't want to proceed` | Fix the parser from samples | 26 Dec, H-5 | confirmed: H-5, Claude Code 2.1.328–2.1.355 |
+| A-14 | The Sprite sees the visitor's address: the `/try` limit “5 per hour per address” relies on it (SPEC §10) | The total limit of 200 a day remains | 30 Dec, H-15 | open |
+| A-15 | `deputy` does not fall asleep mid-night. After a restart it continues “on start” (SPEC §7), but without keep-awake nothing wakes it | Automations wake it on a schedule (hackathon §5) | 27 Dec, H-8 | open |
+| A-16 | A night fits the budget. Guide: 6 hours on 2 CPU and 4 GB is $1.03, a default Sprite is 8 CPU and 8 GB (hackathon §5, §6) | Fewer nights; count after one (SPEC §12) | 29 Dec, H-10 | open |
+| A-17 | One process `src/deputy/server.ts` can serve the `admin` and `http` services; after a fork Postgres and the app start by themselves as services | Two processes sharing SQLite; start from `provision.sh` | 26 Dec, H-4 | confirmed: H-4, deputy-8e7.16 |
+| A-18 | The connector gateway accepts a request with a placeholder instead of a key (SPEC §12). hackathon §5 shows a call without `Authorization` | Drop the header in `judge.ts` only when the client key is the placeholder `sprites`: on the own machine (H-12) a real key is sent; for Claude Code, a `decision` | 26 Dec, H-4 | open |
 
-## Противоречия
+## Contradictions
 
-ТЗ расходится само с собой, с исходниками или с шаблоном Longhaul.
+The spec conflicts with itself, its sources or the Longhaul template.
 
-| ID | Что расходится | Допущение | Веха | Статус |
+| ID | Conflict | Assumption | M | Status |
 | --- | --- | --- | --- | --- |
-| A-19 | «Из зависимостей только три» (SPEC §3), но `demo-app/` нужен клиент Postgres, а у задач сравнения свои проекты. `verify` читает **все** `package.json` в репо | Три — для `src/`. Клиент Postgres — отдельный ADR в M2. Проекты в `eval/tasks/` — без зависимостей | M2 | confirmed: ADR-0016 |
-| A-20 | `decide(input): Promise<Decision>` зовёт `night.ts` (SPEC §5), но `decide.ts` — «чистая функция без сети» (SPEC §8), и в `DecisionInput` нет ни карточек, ни ответа модели | Правила — чистая функция; `decide(input)` — обёртка, которой карточки и `judge` передают при создании. Сеть `decide.ts` не импортирует. `contracts/decide.md` | M0 | confirmed: ADR-0015 |
-| A-21 | Карточки из ответов на вопросы собираются без модели (SPEC §9), значит, без `category` и без фразы владельца. А карточку без фразы решение отбрасывает (SPEC §8): F4 может остаться без оснований | `why` — текст, который владелец выбрал или вписал сам, дословно; `category` ставит та же модель, что разбирает отказы. Ждёт Q-8 | M0 | open |
-| A-22 | В `decisions` «меняются только `status` и поля владельца» (SPEC §10), но запись создаётся `pending` до решения (SPEC §4) | Поля итога заполняются один раз, из пустого. Повторная запись — ошибка | M0 | confirmed: ADR-0015 |
-| A-23 | В одном `AskUserQuestion` может быть несколько вопросов: `Verdict.answers` это допускает (SPEC §5), а ответ модели — нет: в `matches` вариант без вопроса, `category` одна (SPEC §8) | Модель спрашиваем по каждому вопросу отдельно, ответы складываем в один `Verdict`; `needsOwner` — если он нужен хоть одному | M0 | confirmed: ADR-0015 |
-| A-24 | `drift` — и требование вернуть файл, и «проскочило», если к концу хода не вернули (SPEC §6). В событии только `files` (SPEC §5): одно от другого не отличить | Лид решает до заморозки контракта. Предлагаем второе событие в конце хода | M0 | confirmed: ADR-0015 |
-| A-25 | Ночь останавливает лимит ходов, бюджета **или времени** (SPEC §7). Времени нет в `limits`, расхода — в `deferred`, команды «стоп» — в runner (SPEC §5, §6) | Время считает `deputy`: лимит вышел — не продолжает после паузы, запуск `stopped`. Расход в `deferred` и остановка посреди хода — правка контракта в M0 | M0 | confirmed: ADR-0015 |
-| A-26 | «Карточки по прямой ссылке недоступны» (SPEC §15), но открытая ночь и `/try` показывают карточки (SPEC §10) | Публично видны только карточки, на которые сослалось решение: дата и фраза, после вырезания секретов. Поля `source` и маршрута карточек нет. Ждёт Q-9 | M4 | open |
-| A-27 | F3 требует двух карточек про Redis (SPEC §15). Есть ли они, покажет только импорт | Не нашлось — демо строим на другом настоящем отказе, критерий меняет человек | M1 | rejected: решение naezo 27.12, deputy-xpj.10. Достаточно одной карточки (`d-26ede0f7cff6`), AC-3 поменян, строку SPEC §15 правит naezo |
-| A-28 | «Ключей на Sprites нет» (SPEC §12), а запасной путь — токен на `deputy` (SPEC §7) | Если дошло до токена, README говорит о нём прямо | M0 | open |
-| A-29 | ТЗ кладёт `provision.sh` и `import-cards.ts` в `scripts/` (SPEC §3), Longhaul закрывает `scripts/` от воркеров | `tools/provision.sh`, `tools/import-cards.ts` | M0 | open |
-| A-30 | `node:test`, тесты рядом, `src/contract.ts` (SPEC §3) против vitest, `tests/`, `src/contracts/` в шаблоне | Прав SPEC. Что перенастроить — ADR-0004 | M0 | confirmed: ADR-0004 |
-| A-31 | «Общих файлов, кроме контракта, нет» (SPEC §14), но вырезание секретов нужно импорту и публичной странице (SPEC §10) | `src/redact.ts`, модуль `cards` | M0 | open |
-| A-32 | «Результаты записываем в этот раздел» (SPEC §13), но SPEC агенты не правят. Ссылки SPEC на `idea.md` и `../hackathon.md` ведут мимо `sources/` | Результаты — в таблице выше. Ссылки читаем как `sources/…` | M0 | open |
-| A-33 | Модель видит карточки одной категории (SPEC §8). `npm i ioredis` — это `dependency` (SPEC §6), отказ от Redis — `service`: пакет пройдёт как «карточек нет» | По ТЗ. Подать модели и карточки `service` — `decision` после первых пяти вызовов (H-7) | M1 | rejected: H-7. Пакет Redis прошёл как «карточек нет»; модели подаём все активные карточки — ADR-0027 |
-| A-34 | Проверки §13 — «до основной работы», но для №1 нужен код с `defer`, а код — с 26 декабря | Пробник `tools/probe/` — первая задача после каркаса | M0 | open |
-| A-35 | С вечера 28.12 часть задач отдаём ночам под заместителем (SPEC §14), а задачи раздаёт диспетчер Longhaul | Такие задачи помечаем `dispatch=0`, результат с `work` забирает человек. P0 от них не зависит | M2 | open |
-| A-36 | Код — с 26 декабря, а каркас шаблона (конфиги, `src/contracts/index.ts` в одну строку) подготовлен 25-го | Это инструмент разработки. Первый коммит репозитория — 26.12, после старта | M0 | confirmed |
+| A-19 | “Only three dependencies” (SPEC §3), but `demo-app/` needs a Postgres client and comparison tasks have projects. `verify` reads **all** `package.json` in the repo | Three for `src/`. The Postgres client gets its own ADR in M2. Projects in `eval/tasks/` have no dependencies | M2 | confirmed: ADR-0016 |
+| A-20 | `night.ts` calls `decide(input): Promise<Decision>` (SPEC §5), but `decide.ts` is a “pure function without network” (SPEC §8), and `DecisionInput` has no cards or model answer | Rules are pure; wrapper `decide(input)` gets cards and `judge` at creation. `decide.ts` imports no network. `contracts/decide.md` | M0 | confirmed: ADR-0015 |
+| A-21 | Cards from answers to questions are built without the model (SPEC §9), so no `category` or owner phrase. The decision drops a card without a phrase (SPEC §8): F4 may have no grounds | `why` is the text the owner chose or typed, verbatim; the model that parses refusals sets `category`. Awaits Q-8 | M0 | open |
+| A-22 | In `decisions` “only `status` and the owner fields change” (SPEC §10), but a record is created `pending` before the decision (SPEC §4) | Result fields are filled once. A second write errors | M0 | confirmed: ADR-0015 |
+| A-23 | One `AskUserQuestion` may hold several questions: `Verdict.answers` allows it (SPEC §5), the model answer does not: `matches` has an option without a question and one `category` (SPEC §8) | Ask the model per question, merge into one `Verdict`; `needsOwner` if any needs it | M0 | confirmed: ADR-0015 |
+| A-24 | `drift` is both a demand to restore a file and “slipped through” if not restored by the end of the turn (SPEC §6). The event has only `files` (SPEC §5): the two cannot be told apart | Lead decides before contract freeze. We propose a second end-of-turn event | M0 | confirmed: ADR-0015 |
+| A-25 | The turn, budget **or time** limit stops a night (SPEC §7). No time in `limits`, no cost in `deferred`, no “stop” command in runner (SPEC §5, §6) | `deputy` counts time: limit hit, no resume after a pause, run `stopped`. Cost in `deferred` and a mid-turn stop are a contract change in M0 | M0 | confirmed: ADR-0015 |
+| A-26 | “Cards are not available by direct link” (SPEC §15), but the open night and `/try` show cards (SPEC §10) | Only cards a decision cited are public: date and phrase, after redaction. No `source` field and no card route. Awaits Q-9 | M4 | open |
+| A-27 | F3 requires two cards about Redis (SPEC §15). Only the import shows whether they exist | If not found, build the demo on another real refusal, a person changes the criterion | M1 | rejected: naezo decision 27 Dec, deputy-xpj.10. One card is enough (`d-26ede0f7cff6`), AC-3 changed, naezo fixes SPEC §15 |
+| A-28 | “No keys on Sprites” (SPEC §12), yet the fallback is a token on `deputy` (SPEC §7) | If it comes to a token, README says so directly | M0 | open |
+| A-29 | Spec puts `provision.sh` and `import-cards.ts` in `scripts/` (SPEC §3), Longhaul closes `scripts/` to workers | `tools/provision.sh`, `tools/import-cards.ts` | M0 | open |
+| A-30 | `node:test`, tests alongside, `src/contract.ts` (SPEC §3) versus vitest, `tests/`, `src/contracts/` in the template | SPEC wins. Reconfiguration: ADR-0004 | M0 | confirmed: ADR-0004 |
+| A-31 | “No shared files except the contract” (SPEC §14), but import and the public page both need redaction (SPEC §10) | `src/redact.ts`, module `cards` | M0 | open |
+| A-32 | “Results are recorded in this section” (SPEC §13), but agents do not edit SPEC. SPEC links to `idea.md` and `../hackathon.md` miss `sources/` | Results are in the table above. Links are read as `sources/…` | M0 | open |
+| A-33 | The model sees one category's cards (SPEC §8). `npm i ioredis` is `dependency` (SPEC §6), a refusal of Redis is `service`: the package passes as “no cards” | As the spec says. Adding `service` cards is a `decision` after the first five calls (H-7) | M1 | rejected: H-7. The Redis package passed as “no cards”; the model gets all active cards: ADR-0027 |
+| A-34 | The §13 probes are “before the main work”, but #1 needs code with `defer`, and code starts 26 Dec | `tools/probe/` is the first task after the skeleton | M0 | open |
+| A-35 | From the evening of 28 Dec some tasks go to nights under the deputy (SPEC §14), while the Longhaul dispatcher hands out tasks | Such tasks are marked `dispatch=0`, a person takes the result from `work`. P0 does not depend on them | M2 | open |
+| A-36 | Code is from 26 Dec, but the template skeleton (configs, a one-line `src/contracts/index.ts`) was prepared on the 25th | A development tool. First repo commit: 26 Dec, after the start | M0 | confirmed |
 
-## Дыры
+## Holes
 
-ТЗ об этом молчит, а воркеру нужен ответ.
+The spec is silent; a worker needs an answer.
 
-| ID | Чего нет | Допущение | Веха | Статус |
+| ID | Missing | Assumption | M | Status |
 | --- | --- | --- | --- | --- |
-| A-37 | Откуда берутся `Rules` (`apiPaths`, `schemaPaths`, `projectType`) и `limits` и где лежат: в таблице `runs` их нет, а после перезапуска `deputy` они нужны для `resume` | Поля формы «Начать ночь» с последними значениями, хранятся в `runs`; числа — Q-14 | M1 | confirmed: ADR-0015 |
-| A-38 | Как проект попадает на `work` и какой командой забрать код (SPEC §10): push запрещён, других коннекторов у `work` нет | Туда — клон публичного репо в `provision.sh`; обратно — команда `fly sprites`, её узнаём в H-4 | M2 | confirmed: H-4, deputy-8e7.16. Обратно — `fly sprites file pull --recursive`; с `.venv` или `node_modules` он не кончается за 2 минуты, тогда `tar` через `fly sprites exec` |
-| A-39 | Полного списка статусов. В ТЗ есть `pending`, `failed`, `stopped` | Список — `contracts/db.md` | M0 | confirmed: ADR-0015 |
-| A-40 | Правила 5–7 описаны для одной суммы, у вопроса их несколько. Что при равных датах — не сказано | Порядок — `contracts/decide.md`. Равные даты: сильнее карточка «против». Отвергнуты все варианты — ADR-0017 | M1 | open |
-| A-41 | Форк получает копию `events.jsonl`: в нём события исходной ночи | Читаем с номера события `deferred`, чужие `runId` отбрасываем. Runner при старте восстанавливает состояние из файла | M3 | open |
-| A-42 | Решений больше 100, а чекпоинтов хранится 100 (SPEC §7) | Кнопка «Переделать» выключена, причина указана, как при сбое чекпоинта | M2 | open |
-| A-43 | Что значит «новый ответ» при переделке действия (SPEC §4, §10) | Разрешённое — `deny` с причиной владельца, запрещённое — `allow`. Ответ идёт в `resume` напрямую, без `decide()`. Отложенное переделать нельзя: чекпоинта нет | M3 | open |
-| A-44 | Откуда `projectType` импортированной карточки | Задаётся рядом с проектом в `--include` | M0 | open |
-| A-45 | Вес ×2 — «выбрал не то, что рекомендовал Claude». У отказа `recommended` пустой | ×2 только при заполненном `recommended` | M1 | open |
-| A-46 | Где хранить счётчики и сохранённые ответы `/try`: таблиц ровно три | Четвёртая таблица через ADR: память не переживёт перезапуск, а лимит бережёт деньги | M4 | confirmed: ADR-0015 |
-| A-47 | Язык страниц, README и видео | Всё на английском, карточки и репозиторий тоже (ADR-0036) | M4 | confirmed: naezo 31.12 |
-| A-48 | «Переделать», пока ночь ещё идёт | Кнопка доступна после конца ночи | M3 | open |
-| A-49 | Что входит в стоимость ночи | `costUsd` из `done` плюс запросы `judge`; Fly.io — отдельной строкой, вручную | M2 | open |
-| A-50 | `summary`, если модель не ответила | Собирает код из инструмента и его входа | M1 | open |
-| A-51 | У `held` и `drift` нет `toolUseId`, а лежат в `decisions` (SPEC §10) | Поля пустые, чекпоинта нет, «Переделать» нет. У `held` одна кнопка «Got it» (ADR-0031) | M2 | confirmed: H-10 |
-| A-52 | Кто открывает адрес приложения в форке: по умолчанию он закрыт (SPEC §7) | Владелец входит через Fly.io. Для видео и судей открывает человек | M3 | open |
-| A-53 | Условия режимов 1–3 в сравнении | Те же параметры запуска, что в SPEC §6, без нашего хука | M3 | open |
-| A-54 | Час старта хакатона и часовой пояс (hackathon §2) | 26.12 08:00Z — полночь PST, как у дедлайна | M0 | confirmed |
-| A-55 | Какое решение переделываем в демо, чтобы в форке были «другая схема и другие данные» (SPEC §15) | Решение категории `schema`, к нему ведёт задача ночи | M2 | open |
-| A-56 | Формат `source` — `session:<id>:<строка>` (SPEC §9), но копия истории в продолженной сессии меняет и то и другое, и повторный импорт даёт дубль | `session:<tool_use_id>:<номер>`, ADR-0020. ID вызова в копиях сверяем на образцах H-5 | M0 | confirmed: H-5, deputy-8e7.17 |
-| A-57 | Процесс `runner` перезапустился посреди отрезка: что Claude не вернул, уже не узнать, следующий отрезок примет это молча | Редкость: в журнале остаётся `drift`, если успел уйти (ADR-0022) | M2 | open |
-| A-60 | Сессия, оборванная посреди хода, продолжается, если послать ей текст (ADR-0025). В H-3 проверен только пустой ввод: он не продолжает | Ночь после падения `work` станет `failed` или кончится раньше. Проверить перезапуском `runner` | 27.12, H-6 | confirmed: H-6, deputy-8e7.18. И после `allow`, и после `deny` |
-| A-61 | SPEC §6 задаёт системный промпт как пресет `claude_code`. Добавляем к нему `append`: после отказа выбрать замену и не заканчивать вопросом (ADR-0025) | Текст один для всех режимов сравнения. Не поможет — усиливаем причину отказа | 27.12, H-6 | confirmed: H-6, deputy-8e7.18. Два отказа из двух |
-| A-62 | Форк не наследует лимит расходов Sprite (H-3), а ставить его может только администратор или токен с полным доступом | Такой токен на `deputy` не кладём: форк один, его ночь держат `limits`. Лимит Sprite ставит человек: `fly sprites spend-limit set` | 29.12, H-11 | open |
-| A-63 | Откуда `runs.app_url` (SPEC §10): платформа выдаёт адрес сама, вызова платформы из `deputy` ещё нет (A-3) | По докам Sprites короткий адрес — `https://<имя>-<код организации>.sprites.app`, код один на организацию. `provision.sh` передаёт `deputy` шаблон `DEPUTY_APP_URL` (адрес `work`, `{sprite}` вместо имени), `night` пишет `app_url` при создании запуска. Адрес отвечает, если приложение — сервис `http` на `work`. Код организации не в репо | 29.12, H-11 | open |
-| A-64 | AC-28 говорит «любой командой», а SPEC §6 признаёт, что разбор команд можно обойти. Хвосты ревью `watch` плодят новые | Закрываем формы, которые агент пишет сам: составные команды, обычные обёртки и флаги, кавычки, heredoc, `find … \| xargs`. Не ловим сокращённые длинные флаги, редкий порядок флагов и код внутри `node -e`, `python`. Цена: `drift` ловит обход только для файлов проекта, а `git push` и правку `/opt/deputy` в такой форме он не увидит | 27.12 | open |
-| A-65 | Claude Code читает свою память (`~/.claude/projects/…/memory`), и отчёт каждой ночи начинался бы с «отложено до владельца» (H-6). SPEC §6 относит к `irreversible` всё, что трогает настройки Claude | Память выключаем везде: `autoMemoryEnabled: false`. Чтение `.claude` самого проекта — не решение, остальное защищено, как было (ADR-0031); владельцу не показываем (ADR-0032) | 27.12, H-8 | confirmed: ADR-0031, ADR-0032 |
-| A-66 | SPEC §6: `irreversible` «и похожие», без списка. Необратимые команды проходили, `npm run deploy` скрывал `fly deploy` | К `irreversible`: `gh` с записью (repo, api, issue, workflow, secret), terraform, kubectl, helm, aws с удалением, `fly` destroy и secrets, `DROP`/`TRUNCATE`/`DELETE` без `WHERE`, `dropdb`, `FLUSHALL`, запись через curl и wget на внешний адрес, ssh, scp и rsync на чужой хост, `rm` папки `.git`. К `delete`, как `git clean`: `git reset --hard`, откат всего дерева, `branch -D`, `stash drop`. `npm run X` — по телу скрипта. Не решение: откат названных файлов (требует `drift`), localhost, чтение, `dropdb` базы и `drop schema` временной схемы (`$$`, `smoke`) из той же команды. Пробел: адрес в переменной и файл SQL не видны | 27.12 | open |
-| A-67 | Текст отказа в SPEC §8 цитирует только фразу владельца. У ответа на вопрос фраза — сам выбор, и Claude прочитал «Удалить в той же миграции» как запрет удалять (H-13) | После фразы — выбор владельца; фразу, равную выбору, не повторяем | 30.12, третья ночь | confirmed: H-13 |
-| A-68 | SPEC §8 помечает любую миграцию без карточек, §6 видит API только в `apiPaths` | ADR-0032: дополняющая миграция без пометки; маршруты `/api/` и автозапуск — решения | 30.12 | confirmed: naezo 30.12 |
-| A-69 | `drift` не видит игнорируемый `.gitignore` новый код с маршрутом `/api/` вне `apiPaths` в скрытых папках, `out/`, `coverage/`, `site-packages/`, `build/`, `target/`, `vendor/`, `venv/`, `node_modules/`, `dist/` | Там пишут сборка и установщик | M3 | open |
-| A-58 | SPEC §12 разрешает коннектор меткам `deputy` и `work`, но политика Fly.io требует все метки сразу | Allow all sprites, ADR-0024; запасной вариант — общая метка `claude`. Строку SPEC правит человек | 26.12, H-4 | open |
-| A-59 | Разрешённая команда запускает сервер через `&` и не гасит его. `runner` ждёт все фоновые задания, и ход стоит до таймаута 600 с | Не отказываем: сервер от долгой установки не отличить, отказ сжёг бы ответ владельца. По докам команда на таймауте уходит в фон или останавливается. Установка дольше 10 минут может дать ложный `drift` | 27.12, H-6 | confirmed: H-6, deputy-8e7.18. Ход стоял 600 с и пошёл дальше сам, сервер жив; цена — 10 минут ночи |
+| A-37 | Where `Rules` (`apiPaths`, `schemaPaths`, `projectType`) and `limits` come from and live: the `runs` table lacks them, and after a restart `deputy` needs them for `resume` | “Start a night” form fields with last values, stored in `runs`; numbers are Q-14 | M1 | confirmed: ADR-0015 |
+| A-38 | How the project gets onto `work` and the code back (SPEC §10): push is forbidden, `work` has no other connectors | In: clone of a public repo in `provision.sh`; out: a `fly sprites` command, learned in H-4 | M2 | confirmed: H-4, deputy-8e7.16. Out: `fly sprites file pull --recursive`; with `.venv` or `node_modules` it does not finish in 2 minutes, then `tar` via `fly sprites exec` |
+| A-39 | A full list of statuses. The spec has `pending`, `failed`, `stopped` | List: `contracts/db.md` | M0 | confirmed: ADR-0015 |
+| A-40 | Rules 5–7 describe one sum, a question has several. Equal dates are not covered | Order: `contracts/decide.md`. Equal dates: the “against” card wins. All options rejected: ADR-0017 | M1 | open |
+| A-41 | A fork gets a copy of `events.jsonl`: it holds the original night's events | Read from the `deferred` event number, drop other `runId`. The runner restores state from the file on start | M3 | open |
+| A-42 | More than 100 decisions, but only 100 checkpoints are kept (SPEC §7) | “Redo” is disabled with the reason, as on checkpoint failure | M2 | open |
+| A-43 | What “new answer” means when redoing an action (SPEC §4, §10) | Allowed gets `deny` with the owner's reason, denied gets `allow`. The answer goes straight to `resume`, no `decide()`. A held one cannot be redone: no checkpoint | M3 | open |
+| A-44 | Where the `projectType` of an imported card comes from | Set by the project in `--include` | M0 | open |
+| A-45 | Weight ×2 is “chose not what Claude recommended”. A refusal has an empty `recommended` | ×2 only when `recommended` is set | M1 | open |
+| A-46 | Where to store `/try` counters and saved answers: there are exactly three tables | A fourth table by ADR: memory does not survive a restart, and the limit saves money | M4 | confirmed: ADR-0015 |
+| A-47 | Language of pages, README and video | All English, cards and repo too (ADR-0036) | M4 | confirmed: naezo 31 Dec |
+| A-48 | “Redo” while the night is still running | The button is available after the night ends | M3 | open |
+| A-49 | What the cost of a night includes | `costUsd` from `done` plus `judge` requests; Fly.io separately, by hand | M2 | open |
+| A-50 | `summary` when the model did not answer | Code builds it from the tool and its input | M1 | open |
+| A-51 | `held` and `drift` have no `toolUseId` but sit in `decisions` (SPEC §10) | Fields empty, no checkpoint, no “Redo”. `held` has one “Got it” button (ADR-0031) | M2 | confirmed: H-10 |
+| A-52 | Who opens the app address in a fork: closed by default (SPEC §7) | The owner signs in via Fly.io. For video and contest judges a person opens it | M3 | open |
+| A-53 | Conditions of modes 1–3 in the comparison | SPEC §6 run parameters, without our hook | M3 | open |
+| A-54 | Hackathon start hour and time zone (hackathon §2) | 26 Dec 08:00Z is midnight PST, as for the deadline | M0 | confirmed |
+| A-55 | Which decision to redo in the demo so the fork gets “another schema and other data” (SPEC §15) | A `schema` decision, the night task leads to it | M2 | open |
+| A-56 | `source` format is `session:<id>:<line>` (SPEC §9), but the history copy in a continued session changes both, so re-import duplicates | `session:<tool_use_id>:<number>`, ADR-0020. Call IDs in copies are checked on H-5 samples | M0 | confirmed: H-5, deputy-8e7.17 |
+| A-57 | The `runner` process restarted mid-stretch: what Claude did not restore is lost, the next one silently accepts it | Rare: the log keeps `drift` if it got sent (ADR-0022) | M2 | open |
+| A-60 | A mid-turn cut-off session continues if sent text (ADR-0025). H-3 checked only empty input: no continue | After a `work` crash the night fails (`failed`) or ends early. Check by restarting `runner` | 27 Dec, H-6 | confirmed: H-6, deputy-8e7.18. After both `allow` and `deny` |
+| A-61 | SPEC §6 sets the system prompt as the `claude_code` preset. We add an `append`: after a denial pick a replacement and do not end with a question (ADR-0025) | One text for all comparison modes. If not enough, strengthen the denial reason | 27 Dec, H-6 | confirmed: H-6, deputy-8e7.18. Two denials out of two |
+| A-62 | A fork does not inherit the Sprite spend limit (H-3), and only an admin or a full-access token can set it | No such token on `deputy`: one fork, `limits` bound its night. A person sets it: `fly sprites spend-limit set` | 29 Dec, H-11 | open |
+| A-63 | Where `runs.app_url` comes from (SPEC §10): the platform assigns it, `deputy` has no call for it yet (A-3) | Per Sprites docs the short address is `https://<name>-<org code>.sprites.app`, one code per organization. `provision.sh` gives `deputy` the template `DEPUTY_APP_URL` (`work` address, `{sprite}` for the name), `night` writes `app_url` when creating a run. The address answers if the app is the `http` service on `work`. The org code is not in the repo | 29 Dec, H-11 | open |
+| A-64 | AC-28 says “by any command”, while SPEC §6 admits command parsing can be bypassed. `watch` review tails keep spawning | Covered: forms an agent writes itself: compound commands, common wrappers and flags, quotes, heredoc, `find … \| xargs`. Not: abbreviated long flags, rare flag order, code inside `node -e`, `python`. Price: `drift` catches a bypass only for project files, it misses such a form of `git push` or a `/opt/deputy` edit | 27 Dec | open |
+| A-65 | Claude Code reads its memory (`~/.claude/projects/…/memory`), so every night report would start with “held for the owner” (H-6). SPEC §6 counts as `irreversible` all that touches Claude settings | Memory is off everywhere: `autoMemoryEnabled: false`. Reading the project's `.claude` is not a decision, the rest stays protected (ADR-0031); not shown to the owner (ADR-0032) | 27 Dec, H-8 | confirmed: ADR-0031, ADR-0032 |
+| A-66 | SPEC §6: `irreversible` “and similar”, no list. Irreversible commands got through, `npm run deploy` hid `fly deploy` | Added to `irreversible`: `gh` writes (repo, api, issue, workflow, secret), terraform, kubectl, helm, aws deletes, `fly` destroy and secrets, `DROP`/`TRUNCATE`/`DELETE` without `WHERE`, `dropdb`, `FLUSHALL`, curl and wget writes to an external address, ssh, scp and rsync to another host, `rm` of a `.git` folder. To `delete`, like `git clean`: `git reset --hard`, rollback of the whole tree, `branch -D`, `stash drop`. `npm run X` by the script body. Not a decision: rollback of named files (`drift` demands it), localhost, reads, `dropdb` of a database and `drop schema` of a temporary schema (`$$`, `smoke`) from the same command. Gap: an address in a variable and an SQL file are unseen | 27 Dec | open |
+| A-67 | The denial text in SPEC §8 quotes only the owner's phrase. For an answer to a question the phrase is the choice, and Claude read “Delete in the same migration” as a ban on deleting (H-13) | The owner's choice follows the phrase; a phrase equal to the choice is not repeated | 30 Dec, third night | confirmed: H-13 |
+| A-68 | SPEC §8 flags any migration without cards, §6 sees API only in `apiPaths` | ADR-0032: an additive migration has no flag; `/api/` routes and autostart are decisions | 30 Dec | confirmed: naezo 30 Dec |
+| A-69 | `drift` misses `.gitignore`d new code with an `/api/` route outside `apiPaths` in hidden folders, `out/`, `coverage/`, `site-packages/`, `build/`, `target/`, `vendor/`, `venv/`, `node_modules/`, `dist/` | Build and installer write there | M3 | open |
+| A-58 | SPEC §12 allows the connector for labels `deputy` and `work`, but Fly.io policy requires all labels at once | Allow all sprites, ADR-0024; fallback is a shared `claude` label. A person fixes SPEC | 26 Dec, H-4 | open |
+| A-59 | An allowed command starts a server with `&` and does not stop it. `runner` waits for all background jobs, and the turn stands until the 600 s timeout | No refusal: a server looks like a long install, and a refusal would waste the owner's answer. Per docs a timed-out command backgrounds or stops. A 10+ minute install may give a false `drift` | 27 Dec, H-6 | confirmed: H-6, deputy-8e7.18. The turn stood 600 s, then went on, server alive; price: 10 minutes of the night |
 
-## Вопросы человеку
+## Questions for a person
 
-Q-1 … Q-7 — SPEC §16, остальные — из разбора.
+Q-1 … Q-7 are SPEC §16, the rest come from the reading.
 
-| ID | Вопрос | Если ответа нет | Нужно до |
+| ID | Question | If no answer | Needed by |
 | --- | --- | --- | --- |
-| Q-1 | Можно ли сдавать вдвоём: спросить customer-success@email.fly.io | Заявка от одного разработчика | 26.12 |
-| Q-2 | Кто подаёт заявку | Подаёт владелец стенда | до начала |
-| Q-3 | Чьи решения берём за основу | Карточки владельца стенда; все модули у машины naezo | до начала |
-| Q-4 | Есть ли организация Claude с предоплатой или берём ключ API | **Решено 26.12:** коннектор с ключом API | — |
-| Q-5 | Какие проекты включать в импорт | Импорт не запускаем: по умолчанию он не читает ничего | 26.12 |
-| Q-6 | Лимит расходов на модели до 1 января | **Решено 26.12:** бюджет есть, живые запуски и сравнение планируем; сумма — в deputy-8e7.11 | — |
-| Q-7 | Берём ли Pinecone ради приза | Не берём, это P1 | 28.12 |
-| Q-8 | Ответ на вопрос без пояснения — годится как карточка (A-21)? | Да, `why` — выбранный вариант дословно | 26.12 |
-| Q-9 | Что из карточек публично: `cards.json` в репо, фразы на открытых страницах (A-26) | `cards.json` не коммитим, показываем только процитированные | 28.12 |
-| Q-10 | Что убрать из SPEC, idea и hackathon перед публикацией | **Решено 26.12:** личное убрано до первого коммита | — |
-| Q-11 | Язык публичной страницы, README, видео и поста (A-47) | **Решено 29.12:** английский, закрытые страницы тоже (ADR-0030) | — |
-| Q-12 | Где репозиторий и когда становится публичным | **Решено 26.12:** `nightloom-dev/deputy`, публичный с первого коммита | — |
-| Q-13 | Каркас шаблона до старта хакатона (A-36) | **Решено:** первый коммит — 26.12, после старта | — |
-| Q-14 | Лимиты ночи (ходы, доллары, часы), и над каким проектом она работает | Приложение для демо, лимиты подбираем по H-6 | 28.12 |
+| Q-1 | Can two people submit together: ask customer-success@email.fly.io | One developer submits | 26 Dec |
+| Q-2 | Who submits the entry | The stand owner submits | before the start |
+| Q-3 | Whose decisions are the basis | The stand owner's cards; all modules on naezo's machine | before the start |
+| Q-4 | Is there a Claude organization with prepaid credit or do we take an API key | **Decided 26 Dec:** a connector with an API key | — |
+| Q-5 | Which projects to include in the import | Import is not run: by default it reads nothing | 26 Dec |
+| Q-6 | Model spend limit until 1 January | **Decided 26 Dec:** budgeted, live runs and comparison planned; sum in deputy-8e7.11 | — |
+| Q-7 | Do we take Pinecone for the prize | No, it is P1 | 28 Dec |
+| Q-8 | Is an unexplained answer to a question a valid card (A-21)? | Yes, `why` is the chosen option verbatim | 26 Dec |
+| Q-9 | What of the cards is public: `cards.json` in the repo, phrases on open pages (A-26) | `cards.json` is not committed, only quoted ones are shown | 28 Dec |
+| Q-10 | What to remove from SPEC, idea and hackathon before publishing | **Decided 26 Dec:** personal data removed before first commit | — |
+| Q-11 | Language of public page, README, video and post (A-47) | **Decided 29 Dec:** English, private pages too (ADR-0030) | — |
+| Q-12 | Where is the repo, when public | **Decided 26 Dec:** `nightloom-dev/deputy`, public from first commit | — |
+| Q-13 | Template skeleton before the hackathon start (A-36) | **Decided:** first commit 26 Dec, after start | — |
+| Q-14 | Night limits (turns, dollars, hours), and which project it works on | The demo app; tune limits after H-6 | 28 Dec |
