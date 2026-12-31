@@ -107,8 +107,14 @@ export function makeJudge(client: Anthropic = new Anthropic(), pause: (ms: numbe
     const judged = await ask(SYSTEM, { decision, cards: known }, JudgementSchema);
     if (judged === null || input.category === "question") return judged;
     const matched = (relation: "for" | "against") =>
-      // decide ignores a card without the owner's phrase, so such a card must not remove another one here.
-      known.filter((c) => c.why.trim() && judged.matches.some((m) => m.cardId === c.id && m.relation === relation));
+      // decide ignores a card without the owner's phrase and a match of another option: neither may remove a card here.
+      known.filter(
+        (c) =>
+          c.why.trim() &&
+          judged.matches.some(
+            (m) => m.cardId === c.id && m.relation === relation && unmarked(m.option).trim() === ACTION_OPTION,
+          ),
+      );
     const [yes, no] = [matched("for"), matched("against")];
     if (!yes.length || !no.length) return judged;
     // Cards about different parts of one action must not outvote each other (ADR-0037).

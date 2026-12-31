@@ -226,6 +226,16 @@ test("ADR-0037, INV-15: a card without the owner's phrase does not remove anothe
   assert.equal(sent.length, 1);
 });
 
+test("ADR-0037, INV-15: a match of an option that is not the action's does not remove another card", async () => {
+  const foreign: Judgement = {
+    ...mixed,
+    matches: [{ cardId: "d-0001", option: "skip it", relation: "against" }, mixed.matches[1]!],
+  };
+  const { judge, sent } = fake(() => reply(JSON.stringify(foreign)));
+  assert.deepEqual(await judge(action, cards), foreign);
+  assert.equal(sent.length, 1);
+});
+
 test("ADR-0037: options of one question are not a clash, one request", async () => {
   const { judge, sent } = clashing(null);
   await judge(question, cards);
