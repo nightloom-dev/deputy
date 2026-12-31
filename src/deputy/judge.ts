@@ -29,7 +29,11 @@ Answer by the schema:
 - broken: ids of the "no" cards the action really breaks: some part of it is the very thing the owner turned down, or does what the card describes in another way than the owner chose. Leave out a "no" card about something the action does not do;
 - sameQuestion: ids of the "yes" cards that answer the same question as a broken "no" card, for example because the owner changed their mind later. Leave out a "yes" to something wider (to have CI at all, where the checks run) and a "yes" to another part of the action.`;
 
-const ClashSchema = z.object({ broken: z.array(z.string()), sameQuestion: z.array(z.string()) });
+// Only the ids that were sent: a mistyped or misplaced one would silently drop a refusal, so it fails the schema.
+const clashSchema = (no: { id: string }[], yes: { id: string }[]) => {
+  const ids = (cards: { id: string }[]) => z.array(z.enum(cards.map((c) => c.id)));
+  return z.object({ broken: ids(no), sameQuestion: ids(yes) });
+};
 
 const QuestionSchema = z.object({
   questions: z.tuple([z.object({ question: z.string(), options: z.array(z.object({ label: z.string() })) })]),
@@ -103,11 +107,12 @@ export function makeJudge(client: Anthropic = new Anthropic(), pause: (ms: numbe
     const judged = await ask(SYSTEM, { decision, cards: known }, JudgementSchema);
     if (judged === null || input.category === "question") return judged;
     const matched = (relation: "for" | "against") =>
-      known.filter((c) => judged.matches.some((m) => m.cardId === c.id && m.relation === relation));
+      // decide ignores a card without the owner's phrase, so such a card must not remove another one here.
+      known.filter((c) => c.why.trim() && judged.matches.some((m) => m.cardId === c.id && m.relation === relation));
     const [yes, no] = [matched("for"), matched("against")];
     if (!yes.length || !no.length) return judged;
     // Cards about different parts of one action must not outvote each other (ADR-0037).
-    const clash = await ask(CLASH, { action: decision, no, yes }, ClashSchema);
+    const clash = await ask(CLASH, { action: decision, no, yes }, clashSchema(no, yes));
     if (clash === null) return null;
     const kept = ({ cardId, relation }: Judgement["matches"][number]) =>
       relation === "against" ? clash.broken.includes(cardId) : !clash.broken.length || clash.sameQuestion.includes(cardId);

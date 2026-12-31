@@ -208,6 +208,24 @@ test("ADR-0037: no answer about the clash: null, so the action is held", async (
   assert.equal(sent.length, 4);
 });
 
+for (const [name, clash] of [
+  ["a foreign id in broken", { broken: ["d-OOO1"], sameQuestion: [] }],
+  ["a yes id in broken", { broken: ["d-0002"], sameQuestion: [] }],
+] as const) {
+  test(`ADR-0037, INV-15, INV-16: ${name} is not an answer: null`, async () => {
+    const { judge, sent } = clashing(clash);
+    assert.equal(await judge(action, cards), null);
+    assert.equal(sent.length, 4);
+  });
+}
+
+test("ADR-0037, INV-15: a card without the owner's phrase does not remove another card", async () => {
+  const { judge, sent } = clashing({ broken: ["d-0001"], sameQuestion: [] });
+  const judged = await judge(action, [card("d-0001", { why: " " }), card("d-0002")]);
+  assert.deepEqual(judged, mixed);
+  assert.equal(sent.length, 1);
+});
+
 test("ADR-0037: options of one question are not a clash, one request", async () => {
   const { judge, sent } = clashing(null);
   await judge(question, cards);
