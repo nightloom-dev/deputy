@@ -71,7 +71,7 @@ test('password= and token= pairs', () => {
 
 test('email', () => {
   assert.equal(redact('write to ivan.petrov+bd@mail.example.co.uk.'), 'write to [email].');
-  assert.equal(redact('<jörg@müller.de>'), '<[email]>');
+  assert.equal(redact('<\u0438\u0432\u0430\u043d@\u043f\u043e\u0447\u0442\u0430.\u0440\u0444>'), '<[email]>'); // Cyrillic address and domain
 });
 
 test('the home path is replaced with ~', () => {
@@ -88,7 +88,7 @@ test('plain text and code do not change', () => {
     'const token = req.headers.authorization;',
     'token = userToken',
     'token=await refresh()',
-    'password=$DB_PASSWORD token="${TOKEN}" token=<your token>',
+    'password=$DB_PASSWORD token="${TOKEN}" token=<\u0432\u0430\u0448 \u0442\u043e\u043a\u0435\u043d>', // Cyrillic placeholder
     'function f(password: string, token?: Token) {}',
     'if (password === undefined) return;',
     'max_tokens=1000, maxTokens: 4096, tokenCount = 5',

@@ -11,7 +11,8 @@ const failed = (patch) => Object.keys(validate({ ...valid, ...patch }));
 test('boundary values pass', () => {
   for (const age of ['18', '120']) assert.deepEqual(failed({ age }), [], age);
   for (const phone of ['1234567890', '123456789012345']) assert.deepEqual(failed({ phone }), [], phone);
-  assert.deepEqual(failed({ password: 'größe123', confirm: 'größe123' }), []);
+  const cyrillic = '\u043f\u0430\u0440\u043e\u043b\u044c12'; // no Latin letters at all
+  assert.deepEqual(failed({ password: cyrillic, confirm: cyrillic }), []);
 });
 
 test('values out of bounds are rejected', () => {
