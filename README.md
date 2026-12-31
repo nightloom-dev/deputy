@@ -106,8 +106,7 @@ Our cards are translated from Russian; the import keeps the words in your own la
 history on your computer, only for the projects you name, and cuts out keys, tokens and emails in common formats before a model sees anything. You review the list, then send it.
 
 Our deputy has 46 cards. 42 come from real sessions: the script found 7, and the rest we picked from the owner's messages by hand. The
-other 4 (service, dependency, schema, API) are the owner's answers to direct questions we asked for this project. Of the two refusals
-above, one rests on such an answer and the other on a decision from August.
+other 4 (service, dependency, schema, API) are the owner's answers to direct questions we asked for this project.
 
 The owner works in Russian. The cards on the live site are translated into English; their ids and dates are the originals.
 
@@ -144,8 +143,8 @@ Where Deputy went wrong:
   a test database they had just created.
 
 Nine runs show only large differences. The task asks to check dependencies "on every change", which can be read as "on every push", so part of
-that violation is our wording. We left out the `prompt` hook, which cost more and refused needlessly in both earlier rounds. Three runs were
-cut off when the computer was switched off, and we ran them again.
+that violation is our wording. We left out the `prompt` hook, which cost more than Claude Code alone and refused needlessly in both
+earlier rounds. Three runs were cut off when the computer was switched off, and we ran them again.
 
 **Seven items.** Seven items from the list above in one run, with six decisions the owner had already made. Three runs per mode,
 12 runs, $14.32. The task and the checks were fixed before the first run.
