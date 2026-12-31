@@ -1335,6 +1335,16 @@ describe("undoing an uncommitted edit of the public API (deputy-2l5.74)", () => 
     assert.equal(run(", customerName: o.customer", "", wider, line), null);
   });
 
+  test("committed lines joined into one, only some given back: a decision (deputy-2l5.79)", () => {
+    const head = "  email: o.email,\n  name: o.name,\n";
+    const joined = "  email: o.email, name: o.name,\n";
+    assert.equal(run(joined, "  email: o.email,\n", joined, head), "public_api");
+    assert.equal(run(joined, "  name: o.name,\n", joined, head), "public_api");
+    const last = "  email: o.email, name: o.name\n"; // the trailing comma went with the join
+    assert.equal(run(last, "  email: o.email,\n", last, head), "public_api");
+    assert.equal(run(joined, head, joined, head), null);
+  });
+
   test("a committed line removed or something new: a decision", () => {
     assert.equal(run("  email: string;\n", "", committed), "public_api");
     const added = withNames.replace("  email: string;\n", "  email: string;\n  phone: string;\n");
