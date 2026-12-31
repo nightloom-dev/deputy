@@ -26,6 +26,9 @@ X, up to 280 characters including the link; attach the 20-second video as a file
 >
 > [demo link]
 
+TODO before posting: compare the quote with the English text of card d-b0de61bb802d, and check in the night's log that Claude
+then wrote its own `phone.ts`. Neither is in this repository. If the final video shows no prepared fork, drop the line about it.
+
 LinkedIn, Bluesky or Reddit if X does not fit (Bluesky limits to 300 characters: take the text above). For the
 one-minute video:
 
@@ -33,7 +36,7 @@ one-minute video:
 >
 > So we built Deputy for Hack-mas by @flydotio. It runs on its own Sprite, next to the one Claude works on. When Claude
 > tries to add a service, change the schema or delete code, Deputy pauses it and checks our past decisions. If we've refused
-> that before, Claude gets a no with our own words attached. Anything irreversible waits for us.
+> that before, Claude gets a no with our own words attached. Commands it knows can't be undone, like `git push`, wait for us.
 >
 > In the morning we read one page. If we disagree, we press Redo: the Sprite is forked from the checkpoint taken at that
 > decision, and both versions run side by side, each with its own database.
@@ -53,21 +56,23 @@ The fields of the previous hackathon (hackathon §7). Check the new form before 
 | Name, email, Fly.io account email | your own, do not record in the repository |
 | Agent name | Deputy |
 | What it does | the description above |
-| Connectors | Claude: the model matches an action to past decisions, and Claude Code runs on it too. No keys on Sprites |
+| Connectors | Claude: the model matches an action to past decisions, and Claude Code runs on it too. No model key on either Sprite |
 | Code | [repository link] |
 | Demo | [public page address] |
 | Post | [link] |
 | Comment to the contest judges | the text below |
 
-> Start with the public page: it has the log of a real night, and you can run one of five prepared calls without signing in.
-> The model only matches an action to past decisions; plain code picks the verdict, and a failure never turns into a yes.
+> Start with the public page: you can run one of five prepared calls there without signing in.
+> The model matches an action to past decisions; plain code picks the verdict, and a failed check never turns into a yes.
 > Deputy guards against choices we wouldn't make, not against a malicious agent.
+> The README compares four modes, including the results that don't favor Deputy.
+
+TODO: once a night is published, add "and read the log of a real night" to the first sentence.
 
 ## Before sending
 
 1. Is every statement true on the day of submission. If `/try` did not make it, remove the phrase about five prepared
-   calls. If there is a comparison table, add “The README compares four modes, including the results that don't favor
-   Deputy.” If no night is published, drop the phrase about its log. If the redo failed on the stand (H-11), remove it
+   calls. If no night is published, drop the phrase about its log. If the redo failed on the stand (H-11), remove it
    from the description, post and video.
 2. Rules reread: deadline, country restrictions (hackathon §2). There may be several entries, one per project.
 3. The repository, demo, video and post open in incognito.
