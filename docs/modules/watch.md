@@ -12,8 +12,8 @@ Decides whether a tool call counts as a decision and of what category. SPEC §14
 
 ## Public API
 
-A pure function: tool, its input, `Rules`, current file content and the list of files under git → category or “not a
-decision”.
+A pure function: tool, its input, `Rules`, current file content, the version from the last commit and the list of files
+under git → category or “not a decision”.
 
 ## Depends on
 

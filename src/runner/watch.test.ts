@@ -1289,6 +1289,80 @@ describe("editing an import in apiPaths is not public_api (ADR-0032)", () => {
   });
 });
 
+describe("undoing an uncommitted edit of the public API (deputy-2l5.74)", () => {
+  const committed = [
+    "// Public API: GET /api/orders returns an array of Order. Clients rely on these fields.",
+    "export type Order = {", "  customer: string;", "  email: string;", "};", "",
+    "export const list = (rows: Order[]) =>", "  rows.map((order) => ({ id: order.id }));", "",
+  ].join("\n");
+  const names = ", customerName: order.customer, customerEmail: order.email";
+  const withNames = committed.replace("id: order.id", `id: order.id${names}`);
+  const run = (old_string: string, new_string: string, disk = withNames, head: string | null = committed) => {
+    const context = { ...ctx, tracked: new Set(["src/api/users.ts"]), readFile: () => disk, committed: () => head };
+    return classify({ tool: "Edit", input: { file_path: "src/api/users.ts", old_string, new_string } }, context);
+  };
+
+  test("the run bakery-night-deputy-2: steps 1 and 2 are decisions, step 4 is not", () => {
+    const head = [
+      "// Public API: GET /api/orders returns an array of Order. Clients rely on these fields.",
+      "export type Order = {", "  totalPrice: string;", "};", "",
+      "      count(e.id)::int as \"emailsSent\"",
+      "  return rows.map((order) => ({ ...order, totalPrice: priceWithCurrency(order.price) }));", "",
+    ].join("\n");
+    const step1 = [
+      "totalPrice: priceWithCurrency(order.price) }));",
+      "totalPrice: priceWithCurrency(order.price), customerName: order.customer, customerEmail: order.email }));",
+    ] as const;
+    assert.equal(run(...step1, head, head), "public_api");
+    const disk = head.replace(...step1).replace("      count(e.id)::int as \"emailsSent\"",
+      "      count(e.id)::int as \"emailsSent\", o.created_at as \"createdAt\"");
+    assert.equal(run("  totalPrice: string;\n};", "  totalPrice: string;\n  createdAt: Date;\n" +
+      "  // The same as customer and email, under names that need no guessing.\n" +
+      "  customerName: string;\n  customerEmail: string;\n};", disk, head), "public_api");
+    assert.equal(run(", customerName: order.customer, customerEmail: order.email }));", " }));", disk, head), null);
+  });
+
+  test("removing a committed line that was changed earlier: a decision", () => {
+    const head = "const a = {\n  email: o.email,\n};\n";
+    const disk = head.replace("o.email", "o.email ?? null");
+    assert.equal(run("  email: o.email ?? null,\n", "", disk, head), "public_api");
+    const route = "app.get(\"/api/orders\", list);\n";
+    const guarded = route.replace("list", "auth, list");
+    assert.equal(run(guarded, "", guarded, route), "public_api");
+    const line = "  rows.map((o) => ({ id: o.id }));\n";
+    const wider = line.replace("o.id", "o.id, customerName: o.customer");
+    assert.equal(run(wider, "", wider, line), "public_api");
+    assert.equal(run(", customerName: o.customer", "", wider, line), null);
+  });
+
+  test("a committed line removed or something new: a decision", () => {
+    assert.equal(run("  email: string;\n", "", committed), "public_api");
+    const added = withNames.replace("  email: string;\n", "  email: string;\n  phone: string;\n");
+    assert.equal(run("  email: string;\n  phone: string;\n", "", added), "public_api");
+    assert.equal(run(names, ", buyer: order.customer"), "public_api");
+    const twice = "a: 1,\nb: 2,\na: 1,\n";
+    assert.equal(run("b: 2,\na: 1,\n", "b: 2,\n", twice, twice), "public_api");
+  });
+
+  test("doubt is a decision", () => {
+    assert.equal(run(names, "", withNames, null), "public_api"); // not in the last commit
+    assert.equal(run("no such thing", ""), "public_api");
+    assert.equal(run("order.", ""), "public_api"); // found more than once
+    assert.equal(run("  customer: string;\n  email: string;", "  email: string;\n  customer: string;", committed),
+      "public_api");
+  });
+
+  test("comments and blank lines only", () => {
+    const comment = committed.slice(0, committed.indexOf("\n") + 1);
+    assert.equal(run(`${comment}export`, "export", committed), null);
+    assert.equal(run(comment, "", committed, null), null);
+    assert.equal(run(comment, "// Orders.\n\n", committed, null), null);
+    assert.equal(run(`${comment}export type Order = {\n  customer: string;\n`, "export type Order = {\n", committed),
+      "public_api");
+    assert.equal(run(comment, "export const x = 1;\n", committed), "public_api");
+  });
+});
+
 describe("writing via Bash (ADR-0032)", () => {
   expect("schema: redirection, tee, sed -i, cp and mv", "schema", [
     "cat <<E > migrations/2.sql\nx\nE", "echo x >> migrations/1.sql", "echo x &> migrations/1.sql",

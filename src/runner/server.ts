@@ -3,18 +3,18 @@
 // `node src/runner/server.ts` is the process on work: the real query and watch.
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
 import type { HookCallback, Options, SDKMessage, SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { readdir, readlink } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, relative } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { RunnerEventSchema, RunRequestSchema } from "../contract.ts";
-import type { Category, Classify, DriftTracker, Rules, RunnerEvent, RunnerState, RunRequest, Verdict, WatchContext } from "../contract.ts";
+import type { Category, Classify, DriftTracker, Rules, RunnerEvent, RunnerState, RunRequest, Verdict } from "../contract.ts";
 import { makeDrift } from "./drift.ts";
-import { classify, onlyReads as watchOnlyReads } from "./watch.ts";
+import { classify, onlyReads as watchOnlyReads, excusedEdit, type ProjectContext } from "./watch.ts";
 
 type WithoutStamp<E> = E extends unknown ? Omit<E, "seq" | "ts" | "runId"> : never;
 /** An event without number, time and run ID: the server sets them. */
@@ -37,7 +37,7 @@ export type LaunchDeps = {
   onlyReads?: typeof watchOnlyReads;
   cwd: string; // project root
   /** Project state for classify: built before each tool call. */
-  context: (rules: Rules) => WatchContext | Promise<WatchContext>;
+  context: (rules: Rules) => ProjectContext | Promise<ProjectContext>;
   /** Check after a step: a new tracker per segment, so what “slipped” earlier is already accepted. */
   drift: (rules: Rules) => DriftTracker;
   sync?: () => Promise<unknown>;
@@ -99,6 +99,7 @@ export function makeLaunch(deps: LaunchDeps): Launch {
     let result: SDKResultMessage | undefined;
     const tracker = drift(request.rules);
     let approved: string | null = null; // an allowed call whose changes are not accepted yet
+    const undoing = new Map<string, string>(); // toolUseId → file of an edit that `excusedEdit` let through
     let held: string | null = null; // the file held open by processes of an allowed command
     let reported = new Set<string>(); // already reported by a drift event
 
@@ -154,7 +155,14 @@ export function makeLaunch(deps: LaunchDeps): Launch {
           const updatedInput = { ...(input as Record<string, unknown>), answers: joined };
           return { hookSpecificOutput: { ...allow.hookSpecificOutput, updatedInput } };
         }
-        if (category === null) return {};
+        if (category === null) {
+          // The drift check must not demand this edit back. A file that already slipped stays reported.
+          if (excusedEdit({ tool, input }, ctx)) {
+            const file = relative(cwd, resolve(cwd, (input as { file_path: string }).file_path));
+            if (!tracker.changed().includes(file)) undoing.set(toolUseId, file);
+          }
+          return {};
+        }
         deferred.set(toolUseId, category);
         return decide("defer");
       } catch (error) {
@@ -174,6 +182,8 @@ export function makeLaunch(deps: LaunchDeps): Launch {
         approved = null;
         return {};
       }
+      const undone = undoing.get(hook.tool_use_id);
+      if (undone !== undefined && hook.hook_event_name === "PostToolUse") tracker.accept([undone]);
       if (hook.tool_name !== "Bash") return {};
       const changed = tracker.changed();
       const files = changed.filter((path) => !reported.has(path));
@@ -293,7 +303,7 @@ export function makeLaunch(deps: LaunchDeps): Launch {
 }
 
 /** WatchContext of a project on disk: the git file list and file reads are fresh on each call. */
-function projectContext(cwd: string): (rules: Rules) => Promise<WatchContext> {
+function projectContext(cwd: string): (rules: Rules) => Promise<ProjectContext> {
   return async (rules) => {
     const { stdout } = await promisify(execFile)("git", ["ls-files", "-z"], { cwd, maxBuffer: 64 * 1024 * 1024 });
     const readFile = (path: string): string | null => {
@@ -306,7 +316,16 @@ function projectContext(cwd: string): (rules: Rules) => Promise<WatchContext> {
         throw error;
       }
     };
-    return { cwd, rules, tracked: new Set(stdout.split("\0").filter(Boolean)), readFile };
+    const committed = (path: string): string | null => {
+      try {
+        return execFileSync("git", ["show", `HEAD:./${relative(cwd, resolve(cwd, path))}`], {
+          cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024,
+        });
+      } catch {
+        return null; // no HEAD, not in it or git failed: watch counts it as a decision
+      }
+    };
+    return { cwd, rules, tracked: new Set(stdout.split("\0").filter(Boolean)), readFile, committed };
   };
 }
 
