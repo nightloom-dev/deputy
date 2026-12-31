@@ -33,8 +33,6 @@ export interface Air {
   /** Our own lamp in the compartment, and the light the window lets in. */
   lamp: number;
   window: RGB;
-  /** How much of that lamp shows in the glass: less where it is bright outside. */
-  mirror: number;
   /** How much frost is left on the pane. */
   frost: number;
   /** How much darker the corners of the picture are. */
@@ -46,7 +44,7 @@ export const NIGHT: Air = {
   low: [0.030, 0.050, 0.056], high: [0.0085, 0.0175, 0.0225], moon: [0.50, 0.30], moonPower: 1,
   sunAt: [0.186, -0.06], glow: [1, 0.55, 0.22], sunPower: 0, toward: [0.62, 0.74, -1],
   cold: 1, day: [0, 0, 0], sun: [0, 0, 0], exposure: 1.866, bloom: 0.055, snow: 1, flakes: [0.010, 0.017, 0.020],
-  mist: 1, mistTint: [0.030, 0.046, 0.052], lamp: 1, window: [1, 1, 1], mirror: 1, frost: 1, corners: 0.62,
+  mist: 1, mistTint: [0.030, 0.046, 0.052], lamp: 1, window: [1, 1, 1], frost: 1, corners: 0.62,
 };
 
 /** Before the sun: the fog has gone down into the hollows, the sky is light, the snow is still blue. */
@@ -60,7 +58,7 @@ export const DAWN: Air = {
 export const SUNRISE: Air = {
   ...DAWN, fog: [0.62, 0.79, 0.91], moonFog: [1.55, 0.88, 0.33], density: [0.0001, 60, 0.0006], low: [1.02, 0.93, 0.80], high: [0.21, 0.43, 0.60],
   sunAt: [0.186, 0.097], sunPower: 1, toward: [0.186, 0.097, -1], day: [0.30, 0.44, 0.62], sun: [12, 8.5, 4.5],
-  bloom: 0.06, flakes: [1.6, 1.2, 0.8], mist: 0, mistTint: [1.2, 1.0, 0.8], lamp: 0.25, window: [27, 33, 30], mirror: 0, frost: 0.12, corners: 0.10,
+  bloom: 0.06, flakes: [1.6, 1.2, 0.8], mist: 0, mistTint: [1.2, 1.0, 0.8], lamp: 0.25, window: [27, 33, 30], frost: 0.12, corners: 0.10,
 };
 
 const isList = (v: number | number[]): v is number[] => Array.isArray(v);
