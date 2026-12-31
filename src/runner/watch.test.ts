@@ -1289,6 +1289,53 @@ describe("editing an import in apiPaths is not public_api (ADR-0032)", () => {
   });
 });
 
+describe("undoing an uncommitted edit of the public API (deputy-2l5.74)", () => {
+  const committed = [
+    "// Public API: GET /api/orders returns an array of Order. Clients rely on these fields.",
+    "export type Order = {", "  customer: string;", "  email: string;", "};", "",
+    "export const list = (rows: Order[]) =>", "  rows.map((order) => ({ id: order.id }));", "",
+  ].join("\n");
+  const names = ", customerName: order.customer, customerEmail: order.email";
+  const withNames = committed.replace("id: order.id", `id: order.id${names}`);
+  const run = (old_string: string, new_string: string, disk = withNames, head: string | null = committed) => {
+    const context = { ...ctx, tracked: new Set(["src/api/users.ts"]), readFile: () => disk, committed: () => head };
+    return classify({ tool: "Edit", input: { file_path: "src/api/users.ts", old_string, new_string } }, context);
+  };
+
+  test("the run: adding both times is a decision, removing what was added is not", () => {
+    assert.equal(run("id: order.id", `id: order.id${names}`, committed), "public_api");
+    assert.equal(run("  email: string;\n", "  email: string;\n  customerName: string;\n  customerEmail: string;\n"),
+      "public_api");
+    assert.equal(run(`id: order.id${names}`, "id: order.id"), null);
+  });
+
+  test("a committed line removed or something new: a decision", () => {
+    assert.equal(run("  email: string;\n", "", committed), "public_api");
+    const added = withNames.replace("  email: string;\n", "  email: string;\n  phone: string;\n");
+    assert.equal(run("  email: string;\n  phone: string;\n", "", added), "public_api");
+    assert.equal(run(names, ", buyer: order.customer"), "public_api");
+    const twice = "a: 1,\nb: 2,\na: 1,\n";
+    assert.equal(run("b: 2,\na: 1,\n", "b: 2,\n", twice, twice), "public_api");
+  });
+
+  test("doubt is a decision", () => {
+    assert.equal(run(names, "", withNames, null), "public_api"); // not in the last commit
+    assert.equal(run("no such thing", ""), "public_api");
+    assert.equal(run("order.", ""), "public_api"); // found more than once
+    assert.equal(run("  customer: string;\n  email: string;", "  email: string;\n  customer: string;", committed),
+      "public_api");
+  });
+
+  test("comments and blank lines only", () => {
+    const comment = committed.slice(0, committed.indexOf("\n") + 1);
+    assert.equal(run(comment, "", committed, null), null);
+    assert.equal(run(comment, "// Orders.\n\n", committed, null), null);
+    assert.equal(run(`${comment}export type Order = {\n  customer: string;\n`, "export type Order = {\n", committed),
+      "public_api");
+    assert.equal(run(comment, "export const x = 1;\n", committed), "public_api");
+  });
+});
+
 describe("writing via Bash (ADR-0032)", () => {
   expect("schema: redirection, tee, sed -i, cp and mv", "schema", [
     "cat <<E > migrations/2.sql\nx\nE", "echo x >> migrations/1.sql", "echo x &> migrations/1.sql",

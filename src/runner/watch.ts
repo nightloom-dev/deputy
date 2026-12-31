@@ -1922,6 +1922,46 @@ function changesRoutes(tool: string, input: Record<string, unknown>, path: strin
   return routeLines(before) !== routeLines(after);
 }
 
+/** `WatchContext` plus the file in the last commit; null: not there or git failed. */
+export type ProjectContext = WatchContext & { committed?: (path: string) => string | null };
+
+function countLines(text: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const line of text.split("\n")) counts.set(line, (counts.get(line) ?? 0) + 1);
+  return counts;
+}
+
+const codeLines = (text: string) => text.split("\n").filter((line) => !/^\s*(\/\/|$)/.test(line)).join("\n");
+
+/**
+ * An `Edit` that decides nothing about the public API: it changes only blank and `//` lines, or it only removes
+ * what was added since the last commit. Any doubt: false.
+ */
+export function harmlessEdit(call: Parameters<Classify>[0], ctx: ProjectContext): boolean {
+  const input = Object(call.input) as Record<string, unknown>;
+  if (call.tool !== "Edit" || typeof input.file_path !== "string") return false;
+  const path = posix.resolve(ctx.cwd, input.file_path);
+  const text = ctx.readFile(path);
+  if (text === null) return false;
+  const before = text.replace(/\r\n/g, "\n");
+  const from = String(input.old_string ?? "").replace(/\r\n/g, "\n");
+  const found = from ? before.split(from).length - 1 : 0;
+  if (found === 0 || (found > 1 && input.replace_all !== true)) return false;
+  const after = edited(call.tool, input, before);
+  if (before === after) return false;
+  if (codeLines(before) === codeLines(after)) return true;
+
+  if (!ctx.tracked.has(posix.relative(ctx.cwd, path))) return false;
+  const last = ctx.committed?.(path);
+  if (last === null || last === undefined) return false;
+  const disk = countLines(before);
+  const next = countLines(after);
+  const head = countLines(last.replace(/\r\n/g, "\n"));
+  const added = [...next].some(([line, count]) => count > Math.max(disk.get(line) ?? 0, head.get(line) ?? 0));
+  const removed = [...disk].filter(([line, count]) => count > (next.get(line) ?? 0)).map(([line]) => line);
+  return !added && removed.length > 0 && removed.every((line) => !head.has(line));
+}
+
 /** `Write`, `Edit`, `NotebookEdit`: category by path, routes and dependency changes. */
 function classifyEdit(tool: string, input: Record<string, unknown>, ctx: WatchContext): Category | null {
   const target = tool === "NotebookEdit" ? input.notebook_path : input.file_path;
@@ -1933,7 +1973,8 @@ function classifyEdit(tool: string, input: Record<string, unknown>, ctx: WatchCo
   return strictest([
     place === "public_api" ? null : place,
     /^(docker-compose|compose\.y.*ml$)/.test(posix.basename(path)) ? "service" : null,
-    (api ? !changesOnlyImports(tool, input, path, ctx) : changesRoutes(tool, input, path, ctx)) ? "public_api" : null,
+    (api ? !changesOnlyImports(tool, input, path, ctx) : changesRoutes(tool, input, path, ctx)) &&
+    !harmlessEdit({ tool, input }, ctx) ? "public_api" : null,
     changesDependencies(tool, input, path, ctx) ? "dependency" : null,
   ]);
 }

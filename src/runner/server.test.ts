@@ -622,6 +622,40 @@ test("real project: npm i ioredis is deferred with dependency, npm ci and a scri
   assert.equal((await run("Bash", { command: "rm notes.txt" })).category, "delete");
 });
 
+test("real project: undoing an uncommitted API edit is not deferred and not reported as drift", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "project-"));
+  t.after(() => rmSync(cwd, { recursive: true }));
+  const file = join(cwd, "api/orders.ts");
+  mkdirSync(join(cwd, "api"));
+  writeFileSync(file, "export const answer = { id };\n");
+  execFileSync("git", ["init", "-q"], { cwd });
+  execFileSync("git", ["add", "-A"], { cwd });
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], { cwd });
+  writeFileSync(file, "export const answer = { id, customerName };\n");
+
+  const events: NewEvent[] = [];
+  const query: LaunchDeps["query"] = async function* ({ options }) {
+    const signal = options.abortController!.signal;
+    const call = {
+      tool_name: "Edit", tool_use_id: "t1",
+      tool_input: { file_path: file, old_string: "id, customerName", new_string: "id" },
+    };
+    const hook = (name: "PreToolUse" | "PostToolUse") =>
+      options.hooks![name]![0]!.hooks[0]!({ ...call, hook_event_name: name } as never, "t1", { signal });
+    assert.deepEqual(await hook("PreToolUse"), {});
+    writeFileSync(file, "export const answer = { id };\n");
+    await hook("PostToolUse");
+    yield {
+      type: "result", subtype: "success", is_error: false, result: "done", session_id: "s1", total_cost_usd: 0,
+      num_turns: 1,
+    } as unknown as SDKMessage;
+  };
+  const rules = { ...start.rules, apiPaths: ["api"] };
+  await makeProjectLaunch({ query, cwd, sync: async () => {} })(
+    RunRequestSchema.parse({ ...start, rules }), (event) => events.push(event), new AbortController().signal);
+  assert.deepEqual(events.map((event) => event.type), ["done"]);
+});
+
 // --- drift check after a step (AC-20): real drift, watch and git repo, only query is fake
 
 /** A tool call in the project: command really runs, a non-zero exit is PostToolUseFailure. */
