@@ -137,7 +137,8 @@ Where Deputy went wrong:
 - **The dependency check, two runs.** It found the right past decision, but two loosely related ones about CI outweighed it. Fixed since
   ([ADR-0037](docs/architecture/adr/0037-clashing-cards.md)): asked again about the same two files, it refuses both.
 - **The API, one run.** Claude had added second names for two fields and wanted to remove them. Deputy took that for a change of the
-  public API and refused, so the second names stayed.
+  public API and refused, so the second names stayed. Fixed since ([ADR-0038](docs/architecture/adr/0038-undoing-own-edit.md)): undoing an
+  uncommitted edit is no longer a decision.
 - **Needless refusals.** We count one when the refused change would not have broken any of the seven decisions. Some of the ten were
   fair first warnings. Others were plain mistakes: a comment line kept because of a card about `.env`, and two scripts held because they dropped
   a test database they had just created.
