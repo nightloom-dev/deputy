@@ -411,7 +411,10 @@ test("run: all SPEC §6 parameters, limits from the request", async () => {
   assert.equal(options.allowDangerouslySkipPermissions, true);
   assert.equal(options.hooks!.PreToolUse![0]!.onFailure, "block");
   assert.deepEqual(options.disallowedTools, ["Agent"]);
-  assert.deepEqual(options.settings, { disableAllHooks: false, autoMemoryEnabled: false, attribution: { commit: "", pr: "" } });
+  assert.deepEqual(options.settings, {
+    disableAllHooks: false, autoMemoryEnabled: false, attribution: { commit: "", pr: "" },
+    env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
+  });
   assert.deepEqual(options.systemPrompt, { type: "preset", preset: "claude_code", append: APPEND });
   assert.equal(options.maxTurns, 10);
   assert.equal(options.maxBudgetUsd, 1);
@@ -519,6 +522,14 @@ test("hook reply: an allowed background call is the same, but not in the backgro
   const { command, ...params } = updatedInput;
   assert.match(command, /^exec 9>>'.+'\nnpm i redis$/);
   assert.deepEqual(params, { run_in_background: false, timeout: 600_000 });
+});
+
+test("hook reply: an allowed command gets the maximum timeout unless it names its own", async () => {
+  for (const [own, expected] of [[{}, 600_000], [{ timeout: 5_000 }, 5_000]] as const) {
+    const call = { id: "t1", name: "Bash", input: { command: "npm i redis", ...own } };
+    const { outputs } = await finished(resume, { calls: [call] });
+    assert.equal((outputs.t1 as { updatedInput: { timeout: number } }).updatedInput.timeout, expected);
+  }
 });
 
 test("hook reply: a multiSelect array of options goes as one comma-separated string", async () => {
