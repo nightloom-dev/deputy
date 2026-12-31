@@ -176,6 +176,44 @@ test("ADR-0027: a package for a rejected service is denied by a service card", a
   assert.deepEqual(cardIds, ["d-0009"]);
 });
 
+/** d-0001 is against the action, d-0002 is for it: they answer different questions unless the clash answer says otherwise. */
+const mixed: Judgement = {
+  ...answer,
+  matches: [...answer.matches, { cardId: "d-0002", option: ACTION_OPTION, relation: "for" }],
+};
+const clashing = (clash: unknown) => {
+  let calls = 0;
+  return fake(() => reply(JSON.stringify(++calls === 1 ? mixed : clash)));
+};
+
+for (const [name, clash, left] of [
+  ["a yes to another part of the action does not outvote the no", { broken: ["d-0001"], sameQuestion: [] }, ["d-0001"]],
+  ["the owner changed their mind: both cards stay", { broken: ["d-0001"], sameQuestion: ["d-0002"] }, ["d-0001", "d-0002"]],
+  ["a no the action does not break is dropped", { broken: [], sameQuestion: [] }, ["d-0002"]],
+] as const) {
+  test(`ADR-0037: ${name}`, async () => {
+    const { judge, sent } = clashing(clash);
+    assert.deepEqual((await judge(action, cards))?.matches.map((m) => m.cardId), left);
+    assert.equal(sent.length, 2);
+    const { action: seen, no, yes } = JSON.parse((sent[1]!.body.messages as { content: string }[])[0]!.content);
+    assert.equal(seen.tool, "Bash");
+    assert.deepEqual([no, yes].map((side) => side.map((c: { id: string }) => c.id)), [["d-0001"], ["d-0002"]]);
+    assert.doesNotMatch(sent[1]!.raw, /best client|recommended/i);
+  });
+}
+
+test("ADR-0037: no answer about the clash: null, so the action is held", async () => {
+  const { judge, sent } = clashing({ broken: "?" });
+  assert.equal(await judge(action, cards), null);
+  assert.equal(sent.length, 4);
+});
+
+test("ADR-0037: options of one question are not a clash, one request", async () => {
+  const { judge, sent } = clashing(null);
+  await judge(question, cards);
+  assert.equal(sent.length, 1);
+});
+
 test("a question of the wrong shape: null without a request", async () => {
   const { judge, sent } = fake();
   assert.equal(await judge({ ...question, input: { questions: [] } }, cards), null);
