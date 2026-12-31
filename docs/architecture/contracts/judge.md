@@ -24,5 +24,7 @@ type Judge = (input: DecisionInput, cards: Card[]) => Promise<Judgement | null>;
 - Before sending we remove `description` of `Bash`, “(Recommended)” on options, any Claude text around the call.
 - The input has exactly one question: `makeDecide` splits several.
 - One request, `messages.parse` and `zodOutputFormat`. Model `claude-opus-5-6`, changed by the `DEPUTY_MODEL` variable.
-- No answer or an answer that fails the schema: two retries (SPEC §7) after 1 and 4 s, then `null`.
+- An action with cards both for and against: a second request, only with these cards. `matches` keeps the refusals the
+  action really breaks and the consents to the same question (ADR-0037).
+- No answer or an answer that fails the schema: two retries (SPEC §7) after 1 and 4 s, then `null`. The same for each request.
 - The model allows and denies nothing: it only matches (ADR-0007).
