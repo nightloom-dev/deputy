@@ -13,7 +13,7 @@ export type Category = z.infer<typeof CategorySchema>;
 export const RulesSchema = z.object({
   apiPaths: z.array(z.string()), // папки публичного API
   schemaPaths: z.array(z.string()), // миграции и схема
-  projectType: z.string(), // например "хакатон"
+  projectType: z.string(), // such as "hackathon"
 });
 export type Rules = z.infer<typeof RulesSchema>;
 
@@ -135,7 +135,7 @@ export type Judgement = z.infer<typeof JudgementSchema>;
 /** Вопрос на входе ровно один: несколько вопросов делит makeDecide. null — нет ответа после повторов. */
 export type Judge = (input: DecisionInput, cards: Card[]) => Promise<Judgement | null>;
 /** Вариант действия в Judgement.matches. */
-export const ACTION_OPTION = "сделать";
+export const ACTION_OPTION = "do it";
 
 // --- sprites и night
 

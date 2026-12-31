@@ -73,11 +73,11 @@ const ownerSaid = (d: DecisionRecord): Html | string => {
 type Shown = { run: Run; cards: Card[]; lastFork?: Run; translations: Translations };
 
 function item(d: DecisionRecord, { run, cards, lastFork, translations }: Shown, large: boolean): Html {
-  // The keys of translations are redacted strings (ADR-0021); the originals stay as they are for the owner.
+  // The keys of translations are redacted strings (ADR-0021); without a translation the owner sees the text unredacted.
   const shown = shownStrings(d, cards);
   const quotes = shown.quotes.map(({ card, why, refused }) =>
-    html`${slip(card.why, { from: `${card.id}, ${card.date.slice(0, 10)}` })}${english(translations, why)}${refusedThen(refused, translations)}`);
-  const reason = d.verdict ? html`<p>Deputy: ${d.verdict.reason}</p>${english(translations, shown.reason!)}` : "";
+    html`${slip(english(translations, why, card.why), { from: `${card.id}, ${card.date.slice(0, 10)}` })}${refusedThen(refused, translations)}`);
+  const reason = d.verdict ? html`<p>Deputy: ${english(translations, shown.reason!, d.verdict.reason)}</p>` : "";
   const title = d.status === "slipped" ? "Files changed without a decision" : d.summary || firstLine(wanted(d.input));
   const command = html`<pre>${wanted(d.input)}</pre>`;
   const held = isHeld(d);

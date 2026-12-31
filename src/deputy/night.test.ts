@@ -1089,7 +1089,7 @@ test("AC-7: переделка — форк с чекпоинта, та же с�
   const [card] = db.activeCards();
   assert.deepEqual(
     [card?.source, card?.why, card?.chosen, card?.rejected, card?.projectType],
-    [`redo:d1:${runId}`, "Redis не берём", null, ["сделать"], "хакатон"],
+    [`redo:d1:${runId}`, "Redis не берём", null, ["do it"], "хакатон"],
   );
 });
 
@@ -1110,7 +1110,7 @@ test("AC-7: запрещённое переделывается в разреш�
 
   const [, request] = onFork()[0]!;
   assert.deepEqual(request.mode === "resume" && request.verdict, { kind: "allow", reason: "Redis можно" });
-  assert.equal(db.activeCards()[0]?.chosen, "сделать");
+  assert.equal(db.activeCards()[0]?.chosen, "do it");
 });
 
 const question = "Где хранить очередь?";

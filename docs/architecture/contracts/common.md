@@ -11,7 +11,7 @@ type Category =
 type Rules = {
   apiPaths: string[];      // папки публичного API
   schemaPaths: string[];   // миграции и схема
-  projectType: string;     // например "хакатон"
+  projectType: string;     // such as "hackathon"
 };
 
 type Verdict = {

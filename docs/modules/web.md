@@ -3,7 +3,7 @@
 - Владелец: naezo (см. OWNERS)
 - Пути: `src/deputy/server.ts`, `src/deputy/server.test.ts`, `src/deputy/pages/`
 - Контракты: `contracts/web.md`, `contracts/db.md`
-- Связанные ADR: ADR-0013, ADR-0018, ADR-0021, ADR-0029, ADR-0034
+- Связанные ADR: ADR-0013, ADR-0018, ADR-0021, ADR-0029, ADR-0034, ADR-0036
 - Для карточки: `read: docs/spec/SPEC.md#10. Хранение, docs/architecture/contracts/db.md#Контракт, docs/architecture/contracts/cards.md#Контракт` и сценарий задачи: AC-6 (отчёт), AC-9 (публичная), AC-32 (доступ), AC-34 (`/try`), AC-35 (переделка)
 
 ## Назначение
@@ -33,4 +33,4 @@
 - `/try`: только пять готовых вызовов по номеру. Лимиты — до обращения к модели. Где счётчики — A-46, адрес посетителя — A-14.
 - Публичная главная — `home.ts` поверх собранного шаблона `landing/index.html`: метки `<!-- @live:имя -->` заменяет сервер. Слова и
   вид правь в `/landing`, затем `npm ci && npm run build` там же; `src/deputy/pages/landing/` руками не трогай.
-- Язык — A-47, перевод рядом с оригиналом — из `translations.json` (ADR-0021). Страницу карточек урезаем второй, `/try` — третьим (SPEC §14).
+- Язык — A-47, перевод вместо оригинала — из `translations.json` (ADR-0036). Страницу карточек урезаем второй, `/try` — третьим (SPEC §14).
