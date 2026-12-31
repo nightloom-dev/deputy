@@ -29,9 +29,9 @@ export function summary({ run, decisions }: Report): string {
 }
 
 function item(d: DecisionRecord, cards: Card[], translations: Translations, large: boolean): Html {
-  const { summary, questions, reason, quotes } = shownStrings(d, cards);
+  const { summary, reason, quotes } = shownStrings(d, cards);
   const said = reason === undefined ? "" : reasonLine(reason, translations);
-  const input = questions.reduce((all, text) => all.replaceAll(text, english(translations, text)), redact(wanted(d.input)));
+  const input = redact(wanted(d.input, translations));
   const title = d.status === "slipped" ? "Files changed without a decision" : d.summary ? english(translations, summary) : firstLine(input);
   const command = html`<pre>${input}</pre>`;
   const tickets = quotes.map((q) => quote(q, translations));

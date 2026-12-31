@@ -243,12 +243,18 @@ test("без summary строка называется первой строко
 
 test("report: the owner's phrase and the reason are shown in English instead of the original (ADR-0036)", async (t) => {
   const { db, admin } = await start(t, undefined, undefined, {
-    translations: { "Владелец против: password=[secret]": "Owner objects", "лишний сервис": "one service too many" },
+    translations: {
+      "Выбор очереди": "Picking a queue",
+      "Какую <очередь> взять?": "Which queue for $$5, $& or $'?",
+      "Владелец против: password=[secret]": "Owner objects",
+      "лишний сервис": "one service too many",
+    },
   });
   nightWithRussian(db);
   const body = await (await fetch(`${admin}/runs/r1`)).text();
-  assert.match(inSight(body), /Deputy: Owner objects.*“one service too many”/);
-  assert.doesNotMatch(body, /Владелец против|лишний сервис/);
+  assert.match(inSight(body), /Picking a queue.*Deputy: Owner objects.*“one service too many”/);
+  assert.ok(body.includes("<pre>Which queue for $$5, $&amp; or $"));
+  assert.doesNotMatch(body, /Выбор очереди|Какую|Владелец против|лишний сервис/);
 });
 
 test("отчёт: длинная задача свёрнута до первой фразы, короткая — без details, разметка экранирована", async (t) => {

@@ -1,5 +1,6 @@
 // The night's report on admin (SPEC §10): the total in one line, "Check first", then the other decisions.
 import type { Card } from "../../contract.ts";
+import { redact } from "../../redact.ts";
 import type { DecisionRecord, Run } from "../db.ts";
 import { adminPage, clock, day, DOWN, facts, head, notice, row, sheet, slip, tone } from "./board.ts";
 import { html, type Html } from "./html.ts";
@@ -21,12 +22,17 @@ export const status = (d: DecisionRecord): string => {
   return d.verdict ? VERDICT[d.verdict.kind] : "no answer";
 };
 
-/** What Claude wanted to do: the command, file, question or files that slipped through; otherwise the raw input. */
-export function wanted(input: unknown): string {
+/** What Claude wanted to do: the command, file, question or files that slipped through; otherwise the raw input. A question with a translation is shown in English (ADR-0036). */
+export function wanted(input: unknown, translations: Translations = {}): string {
   const { command, file_path, questions, files } = (input ?? {}) as Record<string, unknown>;
   if (typeof command === "string") return command;
   if (typeof file_path === "string") return file_path;
-  if (Array.isArray(questions)) return questions.map((q) => (q as { question?: unknown } | null)?.question).join("\n");
+  if (Array.isArray(questions)) {
+    return questions.map((q) => {
+      const text = (q as { question?: unknown } | null)?.question;
+      return typeof text === "string" ? english(translations, redact(text), text) : text;
+    }).join("\n");
+  }
   return Array.isArray(files) ? files.join("\n") : JSON.stringify(input);
 }
 
@@ -78,8 +84,9 @@ function item(d: DecisionRecord, { run, cards, lastFork, translations }: Shown, 
   const quotes = shown.quotes.map(({ card, why, refused }) =>
     html`${slip(english(translations, why, card.why), { from: `${card.id}, ${card.date.slice(0, 10)}` })}${refusedThen(refused, translations)}`);
   const reason = d.verdict ? html`<p>Deputy: ${english(translations, shown.reason!, d.verdict.reason)}</p>` : "";
-  const title = d.status === "slipped" ? "Files changed without a decision" : d.summary || firstLine(wanted(d.input));
-  const command = html`<pre>${wanted(d.input)}</pre>`;
+  const input = wanted(d.input, translations);
+  const title = d.status === "slipped" ? "Files changed without a decision" : d.summary ? english(translations, shown.summary, d.summary) : firstLine(input);
+  const command = html`<pre>${input}</pre>`;
   const held = isHeld(d);
   const left = held ? html`<p>Not done. If you want it, run it yourself: the command is in Details.</p>` : "";
   const agree = d.ownerVerdict === null && d.status !== "pending"
