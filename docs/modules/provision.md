@@ -1,32 +1,38 @@
-# Модуль provision
+# Module provision
 
-- Владелец: naezo (см. OWNERS)
-- Пути: `tools/provision.sh`, `tools/provision.test.ts`, `tools/probe/`
-- Контракты: своего нет
-- Связанные ADR: ADR-0005, ADR-0011, ADR-0024
-- Для карточки: `read: docs/spec/SPEC.md#13. Проверки, docs/spec/SPEC.md#12. Безопасность, docs/spec/SPEC.md#3. Архитектура, docs/spec/sources/hackathon.md#5. Sprites, docs/state/MILESTONES.md#Шаги человека, docs/spec/ACCEPTANCE.md#AC-39`
+- Owner: naezo (see OWNERS)
+- Paths: `tools/provision.sh`, `tools/provision.test.ts`, `tools/probe/`
+- Contracts: none of its own
+- Related ADRs: ADR-0005, ADR-0011, ADR-0024
+- For the card: `read: docs/spec/SPEC.md#13, docs/spec/SPEC.md#12, docs/spec/SPEC.md#3, docs/spec/sources/hackathon.md#5, docs/state/MILESTONES.md#Human steps, docs/spec/ACCEPTANCE.md#AC-39`
 
-## Назначение
+## Purpose
 
-Стенд одной командой и пробники для проверок первого дня. SPEC §14, A1 и A2.
+The stand by one command and the probes for the first-day checks. SPEC §14, A1 and A2.
 
-## Публичный API
+## Public API
 
-`tools/provision.sh` — Sprites, метки, гранты, сервисы, лимит расходов. `tools/probe/` — пробник `defer` для проверки №1.
+`tools/provision.sh`: Sprites, labels, grants, services, spend limit. `tools/probe/`: the `defer` probe for check #1.
 
-## Зависит от
+## Depends on
 
-`fly` на машине человека (flyctl от 0.5.34, команды `fly sprites`: старая `sprite` CLI со Sprites 2 не работает).
+`fly` on a person's machine (flyctl 0.5.34 or newer, `fly sprites` commands: the old `sprite` CLI does not work with
+Sprites 2).
 
-## Заметки для воркера
+## Notes for the worker
 
-- **Пробник `defer` — первая задача проекта после каркаса.** Самый маленький код: запуск, `defer` на первом решении, печать ID сессии и `toolUseId`; второй запуск — продолжение с другим ответом. Человек запускает его на `work` и в форке.
-- Доступа к Fly.io у тебя нет. Тест — на подставной `fly` в `PATH`, которая пишет вызовы в файл: второй запуск ничего не создаёт заново.
-- Команду не нашёл в документации — не угадывай: `decision` и вопрос человеку (A-12).
-- `set -euo pipefail`; каждый шаг сначала проверяет, сделан ли он. Ключей в скрипте и выводе нет.
-- Runner — в `/opt/deputy`, вне проекта. Сервис `runner` без публичного адреса, `admin` закрыт, `http` публичный.
-- Node 24, версия Claude Code, пользователь сервиса — A-7, A-9, A-10: скрипт печатает, что нашёл.
-- `deputy` получает `DEPUTY_APP_URL` — шаблон из `url` Sprite `work` (A-63); адреса нет — предупреждение.
-- Лимит расходов Fly.io ставим сразу. Лимит коннектора и сам коннектор — человек (H-1).
-- Проверки №2–7 — короткие команды. Напиши их в `tools/probe/README.md` готовыми к копированию.
-- На `work` — Postgres (нет — ставит), роль `deputyd` с createdb и её база `demo`: вход через сокет без пароля; существующее не трогаем.
+- **The `defer` probe is the first task of the project after the skeleton.** The smallest code: a run, `defer` on the
+  first decision, print the session ID and `toolUseId`; a second run resumes with another answer. A person runs it on
+  `work` and in the fork.
+- You have no access to Fly.io. The test uses a fake `fly` in `PATH` that writes calls to a file: a second run creates
+  nothing anew.
+- Command not found in the docs: do not guess, file a `decision` and a question to a person (A-12).
+- `set -euo pipefail`; each step first checks whether it is done. No keys in the script or output.
+- The runner is in `/opt/deputy`, outside the project. The `runner` service has no public address, `admin` is private,
+  `http` is public.
+- Node 24, Claude Code version, service user: A-7, A-9, A-10: the script prints what it found.
+- `deputy` gets `DEPUTY_APP_URL`, a template from the `url` of the `work` Sprite (A-63); no address: a warning.
+- Set the Fly.io spend limit right away. The connector limit and the connector itself are a person's job (H-1).
+- Probes #2–7 are short commands. Write them in `tools/probe/README.md` ready to copy.
+- On `work`: Postgres (install if absent), role `deputyd` with createdb and its database `demo`: sign-in through the
+  socket without a password; leave existing things alone.

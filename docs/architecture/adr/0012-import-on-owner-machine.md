@@ -1,30 +1,32 @@
-# ADR-0012: Импорт карточек — на машине владельца
+# ADR-0012: Cards are imported on the owner's machine
 
-- Статус: accepted
-- Дата: 2026-12-25
-- Машина/автор: naezo, решение принято в ТЗ (SPEC §2, §9)
+- Status: accepted
+- Date: 2026-12-25
+- Machine/author: naezo, decided in the spec (SPEC §2, §9)
 
-## Контекст
+## Context
 
-Прошлые решения лежат в логах Claude Code вместе с чужим кодом и секретами.
+Past decisions sit in Claude Code logs together with other people's code and secrets.
 
-## Варианты
+## Options
 
-1. Из логов наружу не уходит ничего — так было в idea. 2. Очищенные фрагменты отказов разбирает Claude Code владельца.
+1. Nothing from the logs goes outside, as in the idea. 2. The owner's Claude Code parses cleaned fragments of
+refusals.
 
-## Решение
+## Decision
 
-Вариант 2: без модели из фразы «не надо, лишнее» не получить вопрос и категорию.
+Option 2: without a model, a phrase like “no, not needed” gives no question and no category.
 
-- Скрипт читает только проекты из `--include`, по умолчанию — ничего.
-- Ответы на `AskUserQuestion` берутся без модели; отказ засчитывается, только если после него есть сообщение владельца.
-- Секреты вырезаются до обращения к модели. Фраза владельца (`why`) остаётся дословной.
-- Модель вправе ответить «это не правило» — такой фрагмент пропускаем.
-- Владелец просматривает `cards.json` и удаляет лишнее, потом `--push`. Повтор не создаёт дублей: ключ `source`.
+- The script reads only projects from `--include`, by default nothing.
+- Answers to `AskUserQuestion` are taken without a model; a refusal counts only if an owner's message follows it.
+- Secrets are redacted before the model is called. The owner's phrase (`why`) stays word for word.
+- The model may answer “this is not a rule”: such a fragment is skipped.
+- The owner looks through `cards.json` and removes what is extra, then `--push`. A repeat creates no duplicates: the
+  key is `source`.
 
-## Последствия
+## Consequences
 
-- Логи целиком машину владельца не покидают; очищенные фрагменты видит Anthropic, на Sprites попадают только карточки.
-- Агенты не видят логов: парсер пишут по образцам от человека (H-5).
-- Инварианты: INV-13. Категория и фраза у карточек из ответов — A-21.
-- Затронуты: `cards`, `db`, `web`.
+- Whole logs never leave the owner's machine; Anthropic sees cleaned fragments, only cards reach the Sprites.
+- Agents do not see the logs: the parser is written from samples given by a person (H-5).
+- Invariants: INV-13. Category and phrase of cards made from answers: A-21.
+- Affected: `cards`, `db`, `web`.

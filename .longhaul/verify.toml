@@ -1,9 +1,9 @@
-# Шаги стека для scripts/verify (профиль ts). Порядок = порядок выполнения.
-# `fast` — шаг входит в `verify --fast` (локальный набор воркера; строка — своя команда для него),
-# остальное идёт в CI. `report` + `format` (jscpd | knip) — красный только за находки в строках этой ветки.
-# `needs_env` — шаг без этой переменной не запускается и попадает в «не прогнано». Env шагов:
-# $LONGHAUL_BASE_SHA, $LONGHAUL_MODULE, $LONGHAUL_PATHS (пути модуля ветки воркера из OWNERS).
-# Пути, которые ветка воркера не меняет (в дополнение к базовым из scripts/lhlib.py).
+# Stack steps for scripts/verify (ts profile). Order = execution order.
+# `fast`: the step is part of `verify --fast` (the worker's local set; a string is its own command for it),
+# the rest runs in CI. `report` + `format` (jscpd | knip): red only for findings in the lines of this branch.
+# `needs_env`: without this variable the step does not run and goes into “not run”. Step env:
+# $LONGHAUL_BASE_SHA, $LONGHAUL_MODULE, $LONGHAUL_PATHS (module paths of the worker branch from OWNERS).
+# Paths a worker branch does not change (in addition to the base ones from scripts/lhlib.py).
 worker_protected = ["src/contract.ts", "src/contract.test.ts", "fixtures/night.jsonl", "package.json", "package-lock.json", ".dependency-cruiser.cjs", "eslint.config.js", "tsconfig.json", "playwright.config.ts", "knip.json", ".gitleaks.toml", ".gitleaksignore"]
 
 [[step]]
@@ -25,24 +25,24 @@ name = "test"
 run = "npm run -s test"
 fast = true
 
-# Дубли кода (L27): новый клон в строках ветки — красный.
+# Code duplicates (L27): a new clone in the branch lines is red.
 [[step]]
 name = "duplicates"
 run = "npx jscpd --silent --absolute --reporters json --output .longhaul/tmp/jscpd --ignore 'eval/tasks/**,src/deputy/pages/landing/**' src tools eval"
 report = ".longhaul/tmp/jscpd/jscpd-report.json"
 format = "jscpd"
 
-# Мёртвый код: неиспользуемые файлы, экспорты, зависимости (knip.json — точки входа модулей).
+# Dead code: unused files, exports, dependencies (knip.json holds the module entry points).
 [[step]]
 name = "deadcode"
 run = "npx knip --reporter json --no-exit-code"
 report = "-"
 format = "knip"
 
-# Секреты в коммитах ветки; без gitleaks локально — «не прогнано», в CI обязателен.
+# Secrets in branch commits; without gitleaks locally it is “not run”, in CI it is required.
 [[step]]
 name = "secrets"
-run = "if command -v gitleaks >/dev/null; then gitleaks git --no-banner --redact --log-opts=\"${LONGHAUL_BASE_SHA:+$LONGHAUL_BASE_SHA..}HEAD\" .; elif [ -n \"$CI\" ]; then echo 'gitleaks не установлен'; exit 1; else echo 'longhaul:skip gitleaks не установлен — проверит CI'; fi"
+run = "if command -v gitleaks >/dev/null; then gitleaks git --no-banner --redact --log-opts=\"${LONGHAUL_BASE_SHA:+$LONGHAUL_BASE_SHA..}HEAD\" .; elif [ -n \"$CI\" ]; then echo 'gitleaks is not installed'; exit 1; else echo 'longhaul:skip gitleaks is not installed: CI will check'; fi"
 fast = true
 
 [[step]]
@@ -53,38 +53,38 @@ when = "e2e/*.spec.ts"
 [test_count]
 run = '''node --test --test-reporter=tap "src/**/*.test.ts" "tools/**/*.test.ts" "eval/*.test.ts" "eval/tasks/*/check.test.ts" "demo-app/test/*.test.ts" | awk '/^# tests /{print $3}' '''
 
-# Известные флаки: шаг повторяется один раз, повтор виден в выводе. <шаг> = "<задача bd: что мигает>"
+# Known flakes: the step is retried once, the retry shows in the output. <step> = "<bd task: what flakes>"
 [flaky]
-# e2e = "demo-x1: ac-29 мигает под нагрузкой"
+# e2e = "demo-x1: ac-29 flakes under load"
 
-# Процесс проекта (scripts/hydrate, scripts/land).
+# Project process (scripts/hydrate, scripts/land).
 [process]
-gates = false         # хакатон: вехи без гейтов людей, демо — сообщением to:human
-state_chars = 4000    # лимит STATE машины в bd
-verify = "ci"         # ci: воркер — verify --fast и push, полный verify — CI на SHA; local: CI не стартует (биллинг)
-neighbor_timeout = 4  # ч: сосед молчит дольше — вопрос уходит людям (to:human)
-contracts = ["src/contract.ts"]  # правка — только с peer_approve соседа (scripts/land)
+gates = false         # hackathon: milestones without human gates, the demo is a to:human message
+state_chars = 4000    # limit of the machine STATE in bd
+verify = "ci"         # ci: worker runs verify --fast and pushes, full verify is CI on the SHA; local: CI does not start (billing)
+neighbor_timeout = 4  # h: if the neighbour is silent longer, the question goes to people (to:human)
+contracts = ["src/contract.ts"]  # edit only with the neighbour's peer_approve (scripts/land)
 
-# Тяжёлое — только в CI (при verify = "ci"): хук guard отказывает Bash-командам Claude вне CI ($CI пуст), если
-# команда или тело npm-скрипта, который она запускает (`npm test`, `npm run e2e`), совпала с шаблоном из `deny`
-# (регэксп Python; текст в кавычках не считается). `scripts/verify --local` Claude запрещён всегда. Человек в
-# своём терминале запускает что угодно.
+# Heavy things run only in CI (with verify = "ci"): the guard hook denies Claude's Bash commands outside CI ($CI is
+# empty) if the command, or the body of the npm script it runs (`npm test`, `npm run e2e`), matches a pattern from
+# `deny` (Python regexp; quoted text does not count). `scripts/verify --local` is always forbidden to Claude. A human
+# in their own terminal runs anything.
 [heavy]
-deny = ['playwright\s+(--\s+)?test\b']  # `npx playwright test`, `npm exec playwright test`, npm-скрипты с ним
-# serial = 'e2e/live'   # живые e2e, пока для них нет CI-workflow (реальный LLM, секреты): только с `--workers=1`
-# hint = "gh workflow run live -f spec=<файл>"   # как запустить тяжёлое в CI руками — в ответе хука
+deny = ['playwright\s+(--\s+)?test\b']  # `npx playwright test`, `npm exec playwright test`, npm scripts with it
+# serial = 'e2e/live'   # live e2e while they have no CI workflow (real LLM, secrets): only with `--workers=1`
+# hint = "gh workflow run live -f spec=<file>"   # how to run heavy things in CI by hand, shown in the hook reply
 
-# Лимиты доков в символах сверх встроенных (AGENTS.md 12000, модули 8000, ADR 4000, ...).
-# Красный — только если ветка раздувает файл сверх лимита.
+# Doc limits in characters on top of the built-in ones (AGENTS.md 12000, modules 8000, ADR 4000, ...).
+# Red only if the branch grows a file past the limit.
 [limits]
 # "docs/spec/ASSUMPTIONS.md" = 20000
-diff_exclude = ["landing/**", "src/deputy/pages/landing/**"]   # перенос лендинга (ADR-0034): не считать в размере диффа ветки (diff-size: >400 ⚠, >800 красный)
+diff_exclude = ["landing/**", "src/deputy/pages/landing/**"]   # landing port (ADR-0034): not counted in the branch diff size (diff-size: >400 ⚠, >800 red)
 
-# Номера, которые две ветки не должны занять одновременно (ADR проверяются всегда).
+# Numbers that two branches must not take at once (ADRs are always checked).
 [unique_numbers]
-dirs = []             # например ["migrations"]
-ids = []              # например [{ file = "docs/spec/ASSUMPTIONS.md", regex = '^## (A-\d+)' }]
+dirs = []             # for example ["migrations"]
+ids = []              # for example [{ file = "docs/spec/ASSUMPTIONS.md", regex = '^## (A-\d+)' }]
 
-# Проектная уборка для `scripts/hydrate gc` (контейнеры, кэши сборки).
+# Project cleanup for `scripts/hydrate gc` (containers, build caches).
 [gc]
 # run = "docker compose -p deputy down --remove-orphans"

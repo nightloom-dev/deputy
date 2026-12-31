@@ -1,33 +1,34 @@
-# ADR-0007: Модель сопоставляет, код решает
+# ADR-0007: The model matches, the code decides
 
-- Статус: accepted; отбор карточек по категории заменён ADR-0027
-- Дата: 2026-12-25
-- Машина/автор: naezo, решение принято в ТЗ (SPEC §2, §8)
+- Status: accepted; card selection by category replaced by ADR-0027
+- Date: 2026-12-25
+- Machine/author: naezo, decided in the spec (SPEC §2, §8)
 
-## Контекст
+## Context
 
-Запрет должен опираться на настоящий прошлый отказ, а не на догадку модели. Карточек десятки, а не тысячи.
+A denial must rest on a real past refusal, not on a model's guess. There are tens of cards, not thousands.
 
-## Варианты
+## Options
 
-1. Поиск похожих через Pinecone — так было в idea. 2. Все карточки нужной категории прямо в запросе.
+1. Similarity search through Pinecone, as in the idea. 2. All cards of the needed category right in the request.
 
-## Решение
+## Decision
 
-Вариант 2; Pinecone — P1.
+Option 2; Pinecone is P1.
 
-- Модель получает правку или вопрос и активные карточки, возвращает по схеме: суть, категорию, совпадения «за» и «против».
-  Доводы Claude убраны до отправки.
-- Итог считает чистая функция: отбросить недействительные совпадения, взвесить карточки, пройти семь правил сверху вниз.
-- Три ограничения закрыты тестами: `deny` без существующей карточки невозможен; карточка не разрешает `irreversible`;
-  несуществующий `cardId` не влияет на итог.
-- Текст для Claude собирает код: ID, дата, дословная фраза владельца.
-- Модель `claude-opus-5-6`, меняется переменной `DEPUTY_MODEL`.
-- `decide(input)` из контракта — обёртка над чистой функцией (A-20).
+- The model gets an edit or a question and the active cards, and returns by schema: the gist, the category, matches
+  “for” and “against”. Claude's arguments are removed before sending.
+- A pure function computes the result: drop invalid matches, weigh the cards, go through seven rules top to bottom.
+- Three limits are covered by tests: `deny` without an existing card is impossible; a card does not allow
+  `irreversible`; a nonexistent `cardId` does not affect the result.
+- The code assembles the text for Claude: ID, date, the owner's phrase word for word.
+- The model is `claude-opus-5-6`, changed by the `DEPUTY_MODEL` variable.
+- `decide(input)` from the contract is a wrapper over the pure function (A-20).
 
-## Последствия
+## Consequences
 
-- Инварианты: INV-10, INV-11, INV-15, INV-17.
-- Зависимости: `@anthropic-ai/sdk`, `zod` (ADR-0003).
-- Модель видела карточки только одной категории, и отказ от сервиса не останавливал пакет для него (A-33). Исправлено: ADR-0027.
-- Затронуты: `judge`, `decide`, `night`, `eval`.
+- Invariants: INV-10, INV-11, INV-15, INV-17.
+- Dependencies: `@anthropic-ai/sdk`, `zod` (ADR-0003).
+- The model saw the cards of one category only, and a refusal of a service did not stop a package for it (A-33).
+  Fixed: ADR-0027.
+- Affected: `judge`, `decide`, `night`, `eval`.

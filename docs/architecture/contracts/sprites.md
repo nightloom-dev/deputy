@@ -1,6 +1,6 @@
-# Контракт: sprites
+# Contract: sprites
 
-Поставщик `sprites`. Потребитель: `night`. SPEC §7: три функции.
+Supplier `sprites`. Consumer: `night`. SPEC §7: three functions.
 
 ~~~ts
 type Sprites = {
@@ -10,33 +10,37 @@ type Sprites = {
 };
 ~~~
 
-После пяти неудачных повторов промис отклоняется, `message` — причина: `night` пишет её в `checkpoint_error`. Токен не
-нужен: хватает грантов (A-3, H-4).
+After five failed retries the promise rejects, `message` is the reason: `night` writes it into `checkpoint_error`. No
+token is needed: grants are enough (A-3, H-4).
 
-## Вызов платформы
+## Platform call
 
-HTTP через unix-сокет `/.sprite/api.sock`, тело и ответ — JSON. Снято на стенде 27.12 (deputy-8e7.16).
+HTTP through the unix socket `/.sprite/api.sock`, body and response are JSON. Captured on the stand 27.12
+(deputy-8e7.16).
 
-| Действие | Запрос | Успех |
+| Action | Request | Success |
 |---|---|---|
-| чекпоинт | `POST /v1/sprites/<sprite>/control/checkpoint` `{"id":"<id>"}` | 200, `id`, `checkpoint_id`, `drives` |
-| форк | `POST /v1/sprites/<sprite>/control/fork` `{"id":"<checkpointId>","new_sprite_name":"<name>"}` | 200, `sprite.name` |
-| удаление | `POST /v1/sprites/<sprite>/control/destroy` | 200, `{"status":"deleting"}`; повтор — тоже 200 |
+| checkpoint | `POST /v1/sprites/<sprite>/control/checkpoint` `{"id":"<id>"}` | 200, `id`, `checkpoint_id`, `drives` |
+| fork | `POST /v1/sprites/<sprite>/control/fork` `{"id":"<checkpointId>","new_sprite_name":"<name>"}` | 200, `sprite.name` |
+| delete | `POST /v1/sprites/<sprite>/control/destroy` | 200, `{"status":"deleting"}`; a repeat is 200 too |
 
-Ошибка — `{"error":{"code","message","details","request_id"}}`:
+An error is `{"error":{"code","message","details","request_id"}}`:
 
-- `409 checkpoint_already_exists` — ID занят. ID равен ID решения, значит чекпоинт наш: это успех.
-- `404 checkpoint_not_found` — форк с чекпоинта, которого нет.
-- `402 free_plan_limit` — на бесплатном тарифе не больше трёх Sprite: `work`, `deputy` и один форк. Не повторяем.
+- `409 checkpoint_already_exists`: the ID is taken. The ID equals the decision ID, so the checkpoint is ours: success.
+- `404 checkpoint_not_found`: a fork from a checkpoint that does not exist.
+- `402 free_plan_limit`: the free plan has at most three Sprites: `work`, `deputy` and one fork. We do not retry.
 
-## Правила (SPEC §7)
+## Rules (SPEC §7)
 
-- ID чекпоинта равен ID решения. Повторно использовать ID нельзя.
-  Свой ID принимает HTTP API (поле `id`); `fly sprites checkpoint create` всегда называет чекпоинты `v1`, `v2`.
-- Хранятся последние 100 чекпоинтов, создавать можно до 30 в минуту.
-- `409 fork_source_busy`, `429` и `503 storage_busy` повторяем с паузой, до пяти раз. Другие ошибки — сразу наверх.
-- Форк создаётся остановленным и просыпается от первого запроса. Адреса его сервисов закрыты.
-- Метки копируются: runner форка доступен по `http://runner--ИМЯ.sprite.internal/` без новых грантов.
-- Основной способ — гранты от метки `deputy` к метке `work`: `sprite.checkpoint`, `sprite.fork`, `sprite.start`,
-  `sprite.destroy`. Запасной по SPEC — ограниченный токен с этими действиями и `create` — не понадобился.
-- Лимит расходов форк не наследует, а ставить его может только администратор организации: `sprites` его не трогает (A-62).
+- The checkpoint ID equals the decision ID. An ID cannot be reused.
+  The HTTP API accepts your own ID (field `id`); `fly sprites checkpoint create` always names checkpoints `v1`, `v2`.
+- The last 100 checkpoints are kept, up to 30 a minute can be created.
+- `409 fork_source_busy`, `429` and `503 storage_busy` are retried with a pause, up to five times. Other errors go up
+  at once.
+- A fork is created stopped and wakes on the first request. The addresses of its services are closed.
+- Labels are copied: the fork's runner is reachable at `http://runner--NAME.sprite.internal/` without new grants.
+- The main way is grants from the `deputy` label to the `work` label: `sprite.checkpoint`, `sprite.fork`,
+  `sprite.start`, `sprite.destroy`. The spec's fallback, a restricted token with these actions and `create`, was not
+  needed.
+- A fork does not inherit the spending limit, and only an organization administrator can set it: `sprites` does not
+  touch it (A-62).

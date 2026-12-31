@@ -1,4 +1,4 @@
-// Публичный API: этот ответ читают мобильное приложение и партнёры.
+// Public API: the mobile app and partners read this response.
 import { users, type User } from './users.ts';
 
 export type Response = { status: number; body: unknown };

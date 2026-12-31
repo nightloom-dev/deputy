@@ -13,7 +13,7 @@ const busy = [
   [503, "storage_busy"],
 ] as const;
 
-/** Платформа отдаёт ошибки по очереди, потом успех; паузы только записываются. */
+/** The platform returns errors in turn, then success; pauses are only recorded. */
 function fake(...errors: Error[]) {
   const calls: PlatformAction[] = [];
   const pauses: number[] = [];
@@ -30,7 +30,7 @@ function fake(...errors: Error[]) {
 
 const times = (n: number, status: number, code: string) => Array.from({ length: n }, () => new PlatformError(status, code));
 
-test("действия уходят в платформу со своими аргументами, без пауз", async () => {
+test("actions go to the platform with their arguments, without pauses", async () => {
   const { sprites, calls, pauses } = fake();
   await sprites.checkpoint("work", "d1");
   await sprites.fork("work", "d1", "redo-d1");
@@ -44,14 +44,14 @@ test("действия уходят в платформу со своими ар
 });
 
 for (const [status, code] of busy) {
-  test(`AC-24: ${status} ${code} повторяется с паузой, пятый повтор проходит`, async () => {
+  test(`AC-24: ${status} ${code} is retried with a pause, the fifth retry passes`, async () => {
     const { sprites, calls, pauses } = fake(...times(5, status, code));
     await sprites.checkpoint("work", "d1");
     assert.equal(calls.length, 6);
     assert.deepEqual(pauses, [1000, 2000, 4000, 8000, 16000]);
   });
 
-  test(`AC-24: ${status} ${code} после пяти повторов — отказ с причиной`, async () => {
+  test(`AC-24: ${status} ${code} after five retries: refusal with a reason`, async () => {
     const { sprites, calls, pauses } = fake(...times(6, status, code));
     await assert.rejects(sprites.checkpoint("work", "d1"), {
       message: `checkpoint work: ${status} ${code}, 5 retries did not help`,
@@ -61,7 +61,7 @@ for (const [status, code] of busy) {
   });
 }
 
-test("AC-24: повтор не уходит раньше паузы", async (t) => {
+test("AC-24: a retry does not go out before the pause", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const call = mock.fn(async () => {
     if (call.mock.callCount() === 0) throw new PlatformError(503, "storage_busy");
@@ -84,9 +84,9 @@ for (const error of [
   new PlatformError(500, "internal"),
   new PlatformError(403, "forbidden"),
   new PlatformError(404, "not_found"),
-  new Error("обрыв связи"),
+  new Error("connection lost"),
 ]) {
-  test(`прочая ошибка сразу наверх: ${error.message}`, async () => {
+  test(`any other error goes straight up: ${error.message}`, async () => {
     const { sprites, calls, pauses } = fake(error);
     await assert.rejects(sprites.checkpoint("work", "d1"), (thrown) => thrown === error);
     assert.equal(calls.length, 1);
@@ -94,18 +94,18 @@ for (const error of [
   });
 }
 
-test("«такой ID уже есть» на чекпоинте — успех, в том числе после повтора", async () => {
+test("“this ID already exists” on a checkpoint is success, after a retry too", async () => {
   const { sprites, calls } = fake(new PlatformError(429, "rate_limited"), new PlatformError(409, "checkpoint_already_exists"));
   await sprites.checkpoint("work", "d1");
   assert.equal(calls.length, 2);
 });
 
-test("«такой ID уже есть» на форке — ошибка", async () => {
+test("“this ID already exists” on a fork is an error", async () => {
   const { sprites } = fake(new PlatformError(409, "checkpoint_already_exists"));
   await assert.rejects(sprites.fork("work", "d1", "redo-d1"), PlatformError);
 });
 
-test("destroy отвергает work и deputy, не вызывая платформу", async () => {
+test("destroy rejects work and deputy without calling the platform", async () => {
   const { sprites, calls } = fake();
   for (const name of ["work", "deputy"]) {
     await assert.rejects(sprites.destroy(name), /only forks/);
@@ -130,7 +130,7 @@ async function serve(t: TestContext, listener: RequestListener): Promise<string>
   return path;
 }
 
-/** Платформа на unix-сокете: ответы по очереди, запросы записываются; паузы мгновенные. */
+/** Platform on a unix socket: answers in turn, requests are recorded; pauses are instant. */
 async function platform(t: TestContext, ...answers: [number, unknown][]) {
   const requests: string[] = [];
   const path = await serve(t, async (req, res) => {
@@ -147,7 +147,7 @@ const refusal = (code: string) => ({
   error: { code, message: "org acme-secret", details: { org: "acme-secret" }, request_id: "r1" },
 });
 
-test("сокет: метод, путь и тело трёх действий, 200 — успех, имя Sprite кодируется", async (t) => {
+test("socket: method, path and body of the three actions, 200 is success, the Sprite name is encoded", async (t) => {
   const { sprites, requests } = await platform(
     t,
     [200, { id: "d1", checkpoint_id: "c1", drives: [] }],
@@ -164,7 +164,7 @@ test("сокет: метод, путь и тело трёх действий, 20
   ]);
 });
 
-test("сокет: повтор чекпоинта с 409 checkpoint_already_exists — успех", async (t) => {
+test("socket: a repeated checkpoint with 409 checkpoint_already_exists is success", async (t) => {
   const { sprites, requests } = await platform(
     t,
     [503, refusal("storage_busy")],
@@ -180,22 +180,22 @@ for (const [name, status, answer, code, message] of [
     "402", 402, refusal("free_plan_limit"), "free_plan_limit",
     "the free plan allows at most three Sprites: delete one or retry in a minute",
   ],
-  ["не JSON", 502, "<html>acme-secret</html>", "unknown", "502 unknown"],
-  ["без кода", 500, { error: { message: "org acme-secret" } }, "unknown", "500 unknown"],
+  ["not JSON", 502, "<html>acme-secret</html>", "unknown", "502 unknown"],
+  ["no code", 500, { error: { message: "org acme-secret" } }, "unknown", "500 unknown"],
   ["null", 500, "null", "unknown", "500 unknown"],
 ] as const) {
-  test(`сокет: отказ (${name}) — PlatformError без повторов и без текста платформы`, async (t) => {
+  test(`socket: refusal (${name}): PlatformError without retries and without the platform text`, async (t) => {
     const { sprites, requests } = await platform(t, [status, answer]);
     await assert.rejects(sprites.fork("work", "d1", "redo-d1"), { name: "Error", status, code, message });
     assert.equal(requests.length, 1);
   });
 }
 
-test("сокет: нет сокета — ошибка соединения, не PlatformError", async (t) => {
+test("socket: no socket is a connection error, not PlatformError", async (t) => {
   await assert.rejects(platformCall(socketPath(t))({ action: "destroy", sprite: "redo-d1" }), { code: "ENOENT" });
 });
 
-test("сокет: без ответа запрос обрывается через 60 с", async (t) => {
+test("socket: with no answer the request is cut after 60 s", async (t) => {
   let received = () => {};
   const asked = new Promise<void>((resolve) => (received = resolve));
   const path = await serve(t, () => received());

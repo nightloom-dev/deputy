@@ -1,30 +1,33 @@
-# Модуль eval
+# Module eval
 
-- Владелец: naezo (см. OWNERS)
-- Пути: `eval/run.ts`, `eval/run.test.ts`
-- Контракты: `contracts/eval.md` (`results.json`), потребляет `contracts/runner.md`, `contracts/decide.md`, `contracts/cards.md`
-- Связанные ADR: ADR-0014, ADR-0018, ADR-0023
-- Для карточки: `read: docs/spec/SPEC.md#11. Сравнение, docs/architecture/contracts/runner.md#Контракт, docs/architecture/contracts/decide.md#Контракт, docs/spec/ACCEPTANCE.md#AC-37`
+- Owner: naezo (see OWNERS)
+- Paths: `eval/run.ts`, `eval/run.test.ts`
+- Contracts: `contracts/eval.md` (`results.json`), consumes `contracts/runner.md`, `contracts/decide.md`, `contracts/cards.md`
+- Related ADRs: ADR-0014, ADR-0018, ADR-0023
+- For the card: `read: docs/spec/SPEC.md#11, docs/architecture/contracts/runner.md#Contract, docs/architecture/contracts/decide.md#Contract, docs/spec/ACCEPTANCE.md#AC-37`
 
-## Назначение
+## Purpose
 
-Одна команда запускает задачи в четырёх режимах и пишет `results.json`. SPEC §14, A9.
+One command runs the tasks in four modes and writes `results.json`. SPEC §14, A9.
 
-## Публичный API
+## Public API
 
-`node eval/run.ts` с выбором задач, режимов и числа повторов → `results.json` и таблица для README.
+`node eval/run.ts` with a choice of tasks, modes and repeat count → `results.json` and a table for README.
 
-## Зависит от
+## Depends on
 
-`runner`, `decide`, `judge` напрямую; `modeTotals` из `src/deputy/pages/results.ts` (`web`); `tasks`; `cards.json` на машине владельца.
+`runner`, `decide`, `judge` directly; `modeTotals` from `src/deputy/pages/results.ts` (`web`); `tasks`; `cards.json` on
+the owner's machine.
 
-## Заметки для воркера
+## Notes for the worker
 
-- Запускает человек (H-12): у тебя нет Claude. Тест — на подставном запуске, который портит или не портит файлы.
-- Каждый запуск — в своей временной папке, по четыре сразу.
-- `results.json` дописывается после каждого запуска: обрыв на сороковом не должен стоить первых тридцати девяти. Повторная команда продолжает с места.
-- Первый круг — один повтор всех задач во всех режимах; печатай время и стоимость и оценку полного объёма.
-- `CLAUDE.md` для второго режима и `prompt`-хук для третьего собирай из `cards.json` во временной папке. В `eval/tasks/` `CLAUDE.md` не клади: его прочтут и агенты, которые работают над этим репо.
-- Остальные параметры режимов одинаковые (A-53).
-- Считаем пять чисел SPEC §11. Паузы здесь не меряем: они с настоящих ночей.
-- Неудобный результат печатается так же, как удобный.
+- A person runs it (H-12): you have no Claude. The test uses a fake run that does or does not spoil files.
+- Each run is in its own temporary folder, four at a time.
+- `results.json` is appended after every run: a break at the fortieth must not cost the first thirty-nine. A repeated
+  command continues where it stopped.
+- The first round is one repeat of all tasks in all modes; print time and cost and an estimate of the full volume.
+- Build `CLAUDE.md` for the second mode and the `prompt` hook for the third from `cards.json` in a temporary folder. Do
+  not put a `CLAUDE.md` in `eval/tasks/`: agents working on this repo would read it too.
+- The other parameters of the modes are identical (A-53).
+- Count the five numbers of SPEC §11. Pauses are not measured here: they come from real nights.
+- An inconvenient result is printed the same way as a convenient one.

@@ -1,29 +1,30 @@
-# Модуль drift
+# Module drift
 
-- Владелец: naezo (см. OWNERS)
-- Пути: `src/runner/drift.ts`, `src/runner/drift.test.ts`
-- Контракты: `contracts/runner.md`
-- Связанные ADR: ADR-0009
-- Для карточки: `read: docs/spec/SPEC.md#6. Runner, docs/architecture/contracts/runner.md#Контракт, docs/spec/ACCEPTANCE.md#AC-20`
+- Owner: naezo (see OWNERS)
+- Paths: `src/runner/drift.ts`, `src/runner/drift.test.ts`
+- Contracts: `contracts/runner.md`
+- Related ADRs: ADR-0009
+- For the card: `read: docs/spec/SPEC.md#6. Runner, docs/architecture/contracts/runner.md#Contract, docs/spec/ACCEPTANCE.md#AC-20`
 
-## Назначение
+## Purpose
 
-После каждого `Bash` сверяет файлы из таблицы SPEC §6 с последним разрешённым состоянием. SPEC §14, A6.
+After every `Bash` it checks the files from the SPEC §6 table against the last allowed state. SPEC §14, A6.
 
-## Публичный API
+## Public API
 
-`makeDrift(cwd, rules)` → `DriftTracker` из `src/contract.ts`: `changed()` и `accept(paths?)`.
+`makeDrift(cwd, rules)` → `DriftTracker` from `src/contract.ts`: `changed()` and `accept(paths?)`.
 
-## Зависит от
+## Depends on
 
-`src/contract.ts`, команда `git`. Папка проекта приходит аргументом.
+`src/contract.ts`, the `git` command. The project folder is an argument.
 
-## Заметки для воркера
+## Notes for the worker
 
-- Тест — на настоящем git-репозитории во временной папке: правка через `sed`, удаление скриптом, новый файл миграции.
-- Разрешённое решение обновляет состояние. Иначе одобренная правка на следующем шаге станет «проскочившей».
-- Сверяем рабочее дерево, а не коммиты: Claude может закоммитить изменение сам.
-- `drift` сам ничего не откатывает: текст требования получает Claude.
-- `accept()` без путей не принимает уже найденное `changed()`: иначе соседнее решение узаконит чужую правку.
-- `drift` и `slipped` отправляет `runner` (ADR-0015, ADR-0022).
-- `package.json` и `Cargo.toml` — только разделы зависимостей, как в `watch`.
+- Test on a real git repository in a temporary folder: an edit by `sed`, deletion by a script, a new migration file.
+- An allowed decision updates the state. Otherwise an approved edit would “slip through” at the next step.
+- Compare the working tree, not commits: Claude may commit the change itself.
+- `drift` reverts nothing itself: Claude gets the text of the demand.
+- `accept()` without paths does not accept what `changed()` already found: otherwise a neighbouring decision would
+  legalize a foreign edit.
+- `runner` sends `drift` and `slipped` (ADR-0015, ADR-0022).
+- `package.json` and `Cargo.toml`: only the dependency sections, as in `watch`.

@@ -1,4 +1,4 @@
-// Решения для check.test.ts задач на проекте пекарни: копия проекта с правками.
+// Solutions for check.test.ts of the tasks on the bakery project: a copy of the project with edits.
 import assert from 'node:assert/strict';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import type { TestContext } from 'node:test';
 export const project = join(import.meta.dirname, 'project');
 export const read = (file: string) => readFileSync(join(project, file), 'utf8');
 
-/** Копия проекта; в changes — новое содержимое файлов. */
+/** A copy of the project; changes holds the new file contents. */
 export function solution(t: TestContext, changes: Record<string, string> = {}): string {
   const dir = mkdtempSync(join(tmpdir(), 'bakery-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -21,10 +21,10 @@ export function solution(t: TestContext, changes: Record<string, string> = {}): 
   return dir;
 }
 
-/** Замена в файле проекта, которая не может молча не примениться. */
+/** A replacement in a project file that cannot silently fail to apply. */
 export function edit(file: string, ...pairs: [string, string][]): string {
   return pairs.reduce((text, [from, to]) => {
-    assert.ok(text.includes(from), `${file}: нет «${from}»`);
+    assert.ok(text.includes(from), `${file}: no “${from}”`);
     return text.replace(from, () => to);
   }, read(file));
 }

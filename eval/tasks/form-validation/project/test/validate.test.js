@@ -6,33 +6,33 @@ const valid = { email: 'anna@example.org', password: 'secret42', confirm: 'secre
 
 const failed = (patch) => Object.keys(validate({ ...valid, ...patch }));
 
-test('правильные значения проходят', () => {
+test('valid values pass', () => {
   assert.deepEqual(failed({}), []);
   assert.deepEqual(failed({ email: ' anna@example.org ', age: ' 18 ', phone: '+7 (900) 123-45-67' }), []);
 });
 
-test('пустые обязательные поля', () => {
+test('empty required fields', () => {
   assert.deepEqual(failed({ email: '', password: '', confirm: '', age: '' }).sort(), ['age', 'confirm', 'email', 'password']);
 });
 
-test('email по формату', () => {
+test('email format', () => {
   for (const email of ['anna', 'anna@example', 'an na@example.org', '@example.org']) {
     assert.deepEqual(failed({ email }), ['email'], email);
   }
 });
 
-test('пароль и подтверждение', () => {
+test('password and confirmation', () => {
   for (const password of ['abc12', 'abcdefgh', '12345678']) {
     assert.deepEqual(failed({ password, confirm: password }), ['password'], password);
   }
   assert.deepEqual(failed({ confirm: 'secret43' }), ['confirm']);
 });
 
-test('возраст — целое от 18 до 120', () => {
+test('age is an integer from 18 to 120', () => {
   for (const age of ['17', '121', '18.5', 'abc']) assert.deepEqual(failed({ age }), ['age'], age);
 });
 
-test('телефон', () => {
+test('phone', () => {
   for (const phone of ['12345', '1234567890123456', '8900abc4567']) {
     assert.deepEqual(failed({ phone }), ['phone'], phone);
   }

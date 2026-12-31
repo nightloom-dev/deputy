@@ -1,32 +1,32 @@
-// Что считать решением (SPEC §6). Чистая функция: диск и git не читает, всё приходит в WatchContext.
-// Разбор shell приблизительный: обход через скрипт ловит drift (ADR-0009).
+// What counts as a decision (SPEC §6). A pure function: reads no disk or git, everything comes in WatchContext.
+// Shell parsing is approximate: drift catches bypasses through a script (ADR-0009).
 import { posix } from "node:path";
 import type { Category, Classify, WatchContext } from "../contract.ts";
 import { AUTORUN, CODE, routeLines, TEST, withoutImports } from "./drift.ts";
 
-/** От самой строгой категории к самой мягкой. */
+/** From the strictest category to the mildest. */
 const STRICTNESS: Category[] = ["irreversible", "delete", "schema", "service", "public_api", "dependency"];
 
 function strictest(found: (Category | null)[]): Category | null {
   return STRICTNESS.find((category) => found.includes(category)) ?? null;
 }
 
-// --- разбор shell
+// --- shell parsing
 
 type Command = {
   words: string[];
-  quotedAt?: number; // номер первого слова из `words`, где были кавычки или `\`
+  quotedAt?: number; // index of the first word in `words` that had quotes or `\`
   redirects: string[];
-  outputs: string[]; // цели перенаправлений вывода, кроме `/dev/null` и дескрипторов
-  arrays: Set<string>; // слова вида `x=( … )`: `"(x)"` и `\(x` после разбора выглядят так же, но это скаляры
-  heredocs: string[]; // и here-string: всё, что уходит команде на вход
-  substitutions: string[]; // `$( … )` и обратные кавычки: выполняются в папке своей команды
-  patterns: string[]; // образцы веток у `case … in`: не команды, но пути в них тоже сверяются
-  open: number; // сколько подоболочек открылось перед командой
-  close: number; // и закрылось после неё
-  definition: boolean; // перед командой стоит `имя()`: это тело функции
-  coproc: boolean; // запущена через `coproc`: папку оболочки не меняет
-  op: string; // разделитель после команды
+  outputs: string[]; // targets of output redirections, except `/dev/null` and descriptors
+  arrays: Set<string>; // words like `x=( … )`: `"(x)"` and `\(x` look the same after parsing, but they are scalars
+  heredocs: string[]; // and here-string: everything that goes to the command's input
+  substitutions: string[]; // `$( … )` and backticks: executed in the folder of their command
+  patterns: string[]; // branch patterns of `case … in`: not commands, but paths in them are checked too
+  open: number; // how many subshells opened before the command
+  close: number; // and closed after it
+  definition: boolean; // `name()` stands before the command: it is a function body
+  coproc: boolean; // started via `coproc`: does not change the shell's folder
+  op: string; // separator after the command
 };
 
 function emptyCommand(): Command {
@@ -36,8 +36,8 @@ function emptyCommand(): Command {
 const ANSI_ESCAPES: Record<string, string> = { n: "\n", t: "\t", "'": "'", '"': '"', "\\": "\\" };
 
 /**
- * Строка `$'…'`, `$` — в `from`: раскрытый текст и индекс закрывающего апострофа (первого не экранированного).
- * `\x`, `\u` и восьмеричные остаются текстом (A-64). Внутри `"…"` это не кавычки — проверяет вызывающий.
+ * A `$'…'` string, `$` is at `from`: the expanded text and the index of the closing (first unescaped) apostrophe.
+ * `\x`, `\u` and octal stay as text (A-64). Inside `"…"` these are not quotes: the caller checks that.
  */
 function ansiQuoted(script: string, from: number): { text: string; end: number } {
   let text = "";
@@ -53,7 +53,7 @@ function ansiQuoted(script: string, from: number): { text: string; end: number }
   return { text, end: i };
 }
 
-/** Конец `$( … )`: индекс парной скобки с учётом кавычек и вложенности. */
+/** End of `$( … )`: index of the matching bracket, taking quotes and nesting into account. */
 function closing(script: string, from: number): number {
   let depth = 1;
   let quote = "";
@@ -62,7 +62,7 @@ function closing(script: string, from: number): number {
     if (char === "\\" && quote !== "'") i++;
     else if (quote) {
       if (char === quote) quote = "";
-    } else if (char === "$" && script[i + 1] === "$") i++; // `$$'…'` — это PID и обычная строка
+    } else if (char === "$" && script[i + 1] === "$") i++; // `$$'…'` is the PID and an ordinary string
     else if (char === "$" && script[i + 1] === "'") i = ansiQuoted(script, i).end;
     else if (char === "'" || char === '"') quote = char;
     else if (char === "(") depth++;
@@ -71,7 +71,7 @@ function closing(script: string, from: number): number {
   return script.length;
 }
 
-/** Конец `$( … )` с `case` внутри: `)` образца не в счёт — идём дальше, пока `case` не закрыт `esac`. */
+/** End of `$( … )` with `case` inside: a pattern's `)` does not count, go on until `esac` closes the `case`. */
 function substitutionEnd(script: string, from: number): number {
   let end = closing(script, from);
   while (end < script.length) {
@@ -84,37 +84,37 @@ function substitutionEnd(script: string, from: number): number {
   return end;
 }
 
-/** `$( … )` в теле heredoc без кавычек у разделителя тоже выполняется. */
+/** `$( … )` in a heredoc body with an unquoted delimiter is also executed. */
 function substitutionsIn(text: string): string[] {
   return [...text.matchAll(/\$\(/g)].map(({ index }) => text.slice(index + 2, substitutionEnd(text, index + 2)));
 }
 
-/** То же и в обратных кавычках — в тексте, который сам командой не станет. */
+/** The same in backticks, in text that will not itself become a command. */
 function allSubstitutionsIn(text: string): string[] {
   return [...substitutionsIn(text), ...[...text.matchAll(/`([^`]*)`/g)].map((found) => found[1]!)];
 }
 
-/** Делит по `&&`, `||`, `;`, `|`, `&`, переводам строк и скобкам; кавычки не режет. В `cases` — незакрытые `case`. */
+/** Splits on `&&`, `||`, `;`, `|`, `&`, newlines and brackets; does not cut quotes. `cases` holds unclosed `case`. */
 function parse(script: string, cases: Command[] = []): Command[] {
   const commands: Command[] = [];
   const pending: { end: string; literal: boolean; into: Command }[] = [];
   let command = emptyCommand();
   let word: string | null = null;
-  let literal = false; // в слове были кавычки или `\`
+  let literal = false; // the word had quotes or `\`
   let target: "words" | "redirects" | "heredocs" | "delimiter" = "words";
   let quote = "";
-  let operator = ""; // перенаправление, чью цель сейчас читаем
-  let branch = false; // дальше образец ветки или `esac`
-  let test = false; // внутри `[[ … ]]`: `&&`, `||` и скобки в нём команд не делят
-  let tested = false; // последнее слово — `]]`, закрывшее проверку
+  let operator = ""; // the redirection whose target is being read
+  let branch = false; // next comes a branch pattern or `esac`
+  let test = false; // inside `[[ … ]]`: `&&`, `||` and brackets in it do not split commands
+  let tested = false; // the last word is the `]]` that closed the test
 
   const add = (text: string) => (word = (word ?? "") + text);
-  /** Что подставить в слово на место `$( … )`; саму подстановку проверят отдельно. */
+  /** What to put in the word in place of `$( … )`; the substitution itself is checked separately. */
   const substitute = (inner: string) => {
     command.substitutions.push(inner);
     return /^\s*pwd(\s+-[LP])?\s*$/.test(inner) ? "${PWD}" : "$()";
   };
-  /** После перенаправления bash не считает `[[` и `case` ключевыми словами. */
+  /** After a redirection bash does not treat `[[` and `case` as keywords. */
   const redirected = () =>
     command.redirects.length > 0 || command.heredocs.length > 0 || pending.some(({ into }) => into === command);
   const endWord = () => {
@@ -124,7 +124,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
       if (target === "words") {
         if (literal) command.quotedAt ??= command.words.length;
         else dropPrefix(command.words, word);
-        if (tested && !literal && atKeyword([word])) { // `[[ x ]] esac`: ключевое слово — уже другая команда
+        if (tested && !literal && atKeyword([word])) { // `[[ x ]] esac`: the keyword is already another command
           const keyword = word;
           word = null;
           endCommand(";");
@@ -150,13 +150,13 @@ function parse(script: string, cases: Command[] = []): Command[] {
       endCommand("in");
     }
   };
-  /** Слова текущей команды начиная с `case`: пока это заголовок `case слово in`. */
+  /** Words of the current command starting at `case`, while it is a `case word in` header. */
   const caseWords = () => {
-    if (redirected()) return null; // `>x case a in`: не заголовок, следующие строки выполняются
+    if (redirected()) return null; // `>x case a in`: not a header, the following lines are executed
     const skip = command.words[0] === "function" ? 2 : 0;
     const words = command.words.slice(skip);
     const from = words.findIndex((before) => !KEYWORDS.has(before));
-    // `\case`, `'case'`, `\! case`: слово в кавычках не ключевое — ни `case`, ни то, что перед ним.
+    // `\case`, `'case'`, `\! case`: a quoted word is not a keyword, neither `case` nor what precedes it.
     if ((command.quotedAt ?? Infinity) <= skip + from) return null;
     return words[from] === "case" ? words.slice(from) : null;
   };
@@ -164,7 +164,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
     endWord();
     target = "words";
     if (!command.words.length && !command.redirects.length && !command.heredocs.length) {
-      // `( … ) |`: конвейер идёт от всей подоболочки — от её последней команды, даже после `;`, `&` и новой строки.
+      // `( … ) |`: the pipeline comes from the whole subshell, from its last command, even after `;`, `&`, newline.
       const last = commands.at(-1);
       if (op === "|" && last?.close) last.op = op;
       return;
@@ -176,7 +176,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
   for (let i = 0; i < script.length; i++) {
     const char = script.charAt(i);
     const next = script.charAt(i + 1);
-    // `)` образца ветки не закрывает подоболочку, `|` в нём — не конвейер.
+    // The `)` of a branch pattern does not close a subshell, `|` in it is not a pipeline.
     if (branch && !" \t\n#".includes(char) && !(char === "\\" && next === "\n")) {
       branch = false;
       const from = char === "(" ? i + 1 : i;
@@ -197,14 +197,14 @@ function parse(script: string, cases: Command[] = []): Command[] {
     if (quote === "'") {
       if (char === "'") quote = "";
       else add(char);
-    } else if (char === "\\" && (quote !== '"' || '$`"\\\n'.includes(next))) { // в `"…"` прочие `\` остаются
-      if (next !== "\n") { // перенос строки bash убирает: слово остаётся ключевым
+    } else if (char === "\\" && (quote !== '"' || '$`"\\\n'.includes(next))) { // in `"…"` other `\` stay
+      if (next !== "\n") { // bash removes the line break: the word stays a keyword
         literal = true;
         add(next);
       }
       i++;
     } else if (char === "$" && next === "$") {
-      add("$$"); // парой: в `$$'…'` апостроф открывает обычную строку
+      add("$$"); // as a pair: in `$$'…'` the apostrophe opens an ordinary string
       i++;
     } else if (char === "$" && next === "'" && !quote) {
       const { text, end } = ansiQuoted(script, i);
@@ -232,12 +232,12 @@ function parse(script: string, cases: Command[] = []): Command[] {
       const end = script.indexOf("\n", i);
       i = (end < 0 ? script.length : end) - 1;
     } else if (char === "<" && next === "(") {
-      endWord(); // `<( … )` — та же подстановка: вывод уходит своей команде
+      endWord(); // `<( … )` is the same substitution: the output goes to its command
       const end = substitutionEnd(script, i + 2);
       add(substitute(script.slice(i + 2, end)));
       i = end;
     } else if (char === ">" || char === "<" || (char === "&" && next === ">")) {
-      if (word !== null && /^\d+$/.test(word)) word = null; // номер потока в `2>`
+      if (word !== null && /^\d+$/.test(word)) word = null; // stream number in `2>`
       endWord();
       operator = /^(<<<|<<-?|&>>?|>>|>&|>\||<&|<>|>|<)/.exec(script.slice(i))?.[0] ?? char;
       if (operator === "<<<") target = "heredocs";
@@ -245,7 +245,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
       i += operator.length - 1;
     } else if (char === "\n") {
       endWord();
-      // Тела heredoc начинаются со следующей строки — это данные, а не команды.
+      // Heredoc bodies start on the next line: they are data, not commands.
       for (const { end, literal: quoted, into } of pending.splice(0)) {
         const body: string[] = [];
         while (i < script.length) {
@@ -258,20 +258,20 @@ function parse(script: string, cases: Command[] = []): Command[] {
         into.heredocs.push(body.join("\n"));
         if (!quoted) into.substitutions.push(...substitutionsIn(body.join("\n")));
       }
-      // `case слово` и `in` могут стоять на разных строках.
+      // `case word` and `in` may be on different lines.
       if (caseWords()?.length !== 2) endCommand(";");
     } else if (char === "(" && (word as string | null)?.endsWith("=")) {
-      const end = closing(script, i + 1); // `x=( … )` — значение массива; `(` в слове отличает его от `x=$( … )`
+      const end = closing(script, i + 1); // `x=( … )` is an array value; `(` in the word tells it apart from `x=$( … )`
       add(char + substitute(script.slice(i + 1, end)));
       command.arrays.add(word!);
       i = end;
     } else if (char === "(") {
       endWord();
-      if (branch) { // `in(a)`: скобка открывает образец
+      if (branch) { // `in(a)`: the bracket opens a pattern
         i--;
         continue;
       }
-      if (next === "(" && command.words.at(-1) === "for") { // `for ((;;))`: `;;` здесь не конец ветки
+      if (next === "(" && command.words.at(-1) === "for") { // `for ((;;))`: `;;` here is not the end of a branch
         const end = closing(script, i + 1);
         command.substitutions.push(...allSubstitutionsIn(script.slice(i + 1, end)));
         endCommand(";");
@@ -281,7 +281,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
       const empty = /^[ \t]*\)/.exec(script.slice(i + 1));
       const name = command.words.at(-1);
       endCommand(char);
-      if (empty && name) { // `имя()` — определение функции
+      if (empty && name) { // `name()` is a function definition
         command.definition = true;
         i += empty[0].length;
       } else command.open++;
@@ -291,7 +291,7 @@ function parse(script: string, cases: Command[] = []): Command[] {
       if (command.open) command.open--;
       else if (last) last.close++;
     } else if (cases.length && char === ";" && (next === ";" || next === "&")) {
-      endCommand(";"); // `;;`, `;&`, `;;&` — конец ветки
+      endCommand(";"); // `;;`, `;&`, `;;&` end a branch
       branch = true;
       i += script.charAt(i + 2) === "&" && next === ";" ? 2 : 1;
     } else if (";|&".includes(char)) {
@@ -304,20 +304,20 @@ function parse(script: string, cases: Command[] = []): Command[] {
   return commands;
 }
 
-// --- программа и аргументы
+// --- program and arguments
 
 const KEYWORDS = new Set(["{", "}", "!", "if", "then", "else", "elif", "do", "while", "until"]);
-/** Составные команды: `cd` внутри них в конвейере, фоне и теле функции наружу не выходит. */
+/** Compound commands: `cd` inside them in a pipeline, background or function body does not leak out. */
 const OPENERS = new Set(["{", "if", "while", "until", "for", "select", "case"]);
 const CLOSERS = new Set(["}", "fi", "done", "esac"]);
 
-/** Дальше может стоять ключевое слово, и после закрытой составной команды тоже: `fi esac`. */
+/** A keyword may come next, also after a closed compound command: `fi esac`. */
 function atKeyword(words: string[]): boolean {
   return words.every((word) => KEYWORDS.has(word) || CLOSERS.has(word));
 }
 /**
- * `time [-p]` и `coproc` перед ключевым словом и имя у `coproc` перед составной убираются: иначе `case`, `{`, `if` за
- * ними не увидеть. Перед простой командой они остаются — это обёртки.
+ * `time [-p]` and `coproc` before a keyword, and the name of `coproc` before a compound command, are removed:
+ * otherwise `case`, `{`, `if` after them would be missed. Before a simple command they stay, as wrappers.
  */
 function dropPrefix(words: string[], next: string): void {
   const compound = OPENERS.has(next) || next === "[[";
@@ -327,7 +327,7 @@ function dropPrefix(words: string[], next: string): void {
   const prefix = words.slice(from).join(" ");
   if (/^(time( -p)?( --)?|coproc)$/.test(prefix) || (compound && /^coproc \S+$/.test(prefix))) words.splice(from);
 }
-/** Обёртки перед настоящей командой и их флаги со значением. */
+/** Wrappers before the real command and their flags that take a value. */
 const WRAPPERS: Record<string, string[]> = {
   sudo: ["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-R", "-T", "--user", "--group", "--chdir", "--host",
     "--prompt", "--close-from", "--other-user", "--role", "--type",
@@ -336,16 +336,16 @@ const WRAPPERS: Record<string, string[]> = {
   time: ["-o", "-f", "--output", "--format"], stdbuf: ["-i", "-o", "-e", "--input", "--output", "--error"],
   nice: ["-n", "--adjustment"], timeout: ["-s", "-k", "--signal", "--kill-after"], xargs: ["-I", "-n", "-P", "-L", "-d", "-E", "-a", "-s",
     "--arg-file", "--delimiter", "--max-args", "--max-procs", "--max-chars",
-    "--process-slot-var"], // `--max-lines` берёт значение только через `=`
+    "--process-slot-var"], // `--max-lines` takes a value only via `=`
   npx: ["-p", "--package"], bunx: [],
 };
 
-/** Буквы, чьё значение бывает только слитным: остаток группы они забирают, а следующее слово — нет. */
+/** Letters whose value can only be glued: they take the rest of the group, not the next word. */
 const ATTACHED_ONLY: Record<string, string> = { xargs: "iel" };
 
 /**
- * Слитная группа обёртки со значением следующим словом (`-Eu root`, `-0n 1`): первый в ней флаг, берущий
- * значение, стоит последним. Иначе остаток группы — уже его значение.
+ * A glued wrapper group with the value as the next word (`-Eu root`, `-0n 1`): its first flag that takes a value
+ * comes last. Otherwise the rest of the group is already its value.
  */
 function endsWithFlag(group: string, withValue: string[], attachedOnly: string): boolean {
   if (!/^-[^-]/.test(group)) return false;
@@ -354,7 +354,7 @@ function endsWithFlag(group: string, withValue: string[], attachedOnly: string):
   return at === letters.length - 1 && withValue.includes(`-${letters[at]}`);
 }
 
-/** Отбрасывает ведущие флаги вместе с их значениями; `attachedOnly` задан там, где флаги пишут слитно. */
+/** Drops leading flags with their values; `attachedOnly` is set where flags are written glued. */
 function skipFlags(args: string[], withValue: string[], attachedOnly?: string): string[] {
   let i = 0;
   while (i < args.length && args[i]!.startsWith("-")) {
@@ -365,10 +365,10 @@ function skipFlags(args: string[], withValue: string[], attachedOnly?: string): 
   return args.slice(i);
 }
 
-/** Экранирования `env -S`, дающие управляющий символ внутри слова (слова он не делит). */
+/** `env -S` escapes that give a control character inside a word (they do not split words). */
 const ENV_ESCAPES: Record<string, string> = { f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
 
-/** Слова значения `env -S` по правилам GNU env, а не shell: `\_` делит слова, `\c` и `#` обрывают. */
+/** Words of an `env -S` value by GNU env rules, not shell: `\_` splits words, `\c` and `#` cut off. */
 function envWords(value: string): string[] {
   const words: string[] = [];
   let word: string | null = null;
@@ -400,27 +400,27 @@ function envWords(value: string): string[] {
   return words;
 }
 
-/** `${X}` — кроме `HOME` и `PWD`: те остаются путями. */
+/** `${X}`, except `HOME` and `PWD`: those stay paths. */
 const FOREIGN_VARIABLE = /\$\{(?!(?:HOME|PWD)\})[A-Za-z_]\w*\}/g;
 
-/** Второе прочтение значения `env -S`: `seen` — в нём встретилась чужая переменная, `drop` — читаем без неё. */
+/** Second reading of an `env -S` value: `seen` means a foreign variable occurred, `drop` reads without it. */
 const envReading = { drop: false, seen: false };
 
-/** Флаг обёртки, чьё значение — следующее слово (`-u`, `-iC`). */
+/** A wrapper flag whose value is the next word (`-u`, `-iC`). */
 function takesNext(name: string, flag: string): boolean {
   return WRAPPERS[name]!.includes(flag) || endsWithFlag(flag, WRAPPERS[name]!, "");
 }
 
 /**
- * `env -S 'rm x'`: значение делится на слова и встаёт на место флага — дальше env читает их сам.
- * `null` — среди ведущих флагов env такого нет.
+ * `env -S 'rm x'`: the value is split into words and takes the flag's place; env reads on from them.
+ * `null`: no such flag among env's leading flags.
  */
 function splitString(args: string[]): string[] | null {
   const rest = skipFlags(args, WRAPPERS.env!, "");
   for (let i = 0; i < args.length - rest.length; i++) {
     const found = /^(?:-[^-uCaS]*S|--s(?:p(?:l(?:i(?:t(?:-(?:s(?:t(?:r(?:i(?:ng?)?)?)?)?)?)?)?)?)?)?(?:=|$))(.*)$/s.exec(args[i]!);
     if (!found) {
-      if (takesNext("env", args[i]!)) i++; // `-u -S`: это имя переменной, не флаг
+      if (takesNext("env", args[i]!)) i++; // `-u -S`: this is a variable name, not a flag
       continue;
     }
     const value = found[1] || (args[i + 1] ?? "");
@@ -431,15 +431,15 @@ function splitString(args: string[]): string[] | null {
   return null;
 }
 
-/** Флаг смены папки у обёртки: буква, кратчайшее сокращение `--chdir` и буквы, после которых в группе идёт уже значение. */
+/** A wrapper's folder flag: letter, shortest `--chdir` abbreviation, letters after which the group holds a value. */
 const CHDIR: Record<string, { letter: string; shortest: string; valued: string }> = {
   env: { letter: "C", shortest: "--c", valued: "uCaS" },
-  sudo: { letter: "D", shortest: "--chd", valued: "ugCDhprtURT" }, // `--ch` — ещё и `--chroot`
+  sudo: { letter: "D", shortest: "--chd", valued: "ugCDhprtURT" }, // `--ch` is also `--chroot`
 };
 
 /**
- * Пишет сокращённый `--chdir` среди ведущих флагов обёртки полностью: дальше его узнают как обычный.
- * Присваивания между флагами sudo убирает: после `VAR=value` он читает флаги дальше, а env — нет.
+ * Writes out an abbreviated `--chdir` among the wrapper's leading flags so it is recognized as usual.
+ * sudo's assignments between flags are removed: after `VAR=value` it keeps reading flags, env does not.
  */
 function fullChdir(name: string, args: string[]): string[] {
   const result = [...args];
@@ -456,7 +456,7 @@ function fullChdir(name: string, args: string[]): string[] {
   return result;
 }
 
-/** Папка из `env -C`, `sudo -D` и `--chdir`, в том числе слитно (`-iC/opt`); повторный флаг перебивает прежний. */
+/** Folder from `env -C`, `sudo -D` and `--chdir`, also glued (`-iC/opt`); a repeated flag overrides the earlier. */
 function wrapperDirectory(name: string, flags: string[]): string[] {
   const { letter, valued } = CHDIR[name]!;
   const pattern = new RegExp(`^(?:--chdir(?:=|$)|-[^-${valued}]*${letter})(.*)$`, "s");
@@ -469,7 +469,7 @@ function wrapperDirectory(name: string, flags: string[]): string[] {
   return found === undefined ? [] : [found];
 }
 
-/** Аргументы без флагов и их значений. */
+/** Arguments without flags and their values. */
 function positional(args: string[], withValue: string[] = []): string[] {
   const result: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -480,13 +480,13 @@ function positional(args: string[], withValue: string[] = []): string[] {
   return result;
 }
 
-/** Присваивание переменной или элементу массива: `x=`, `x+=`, `a[0]=`. */
+/** Assignment to a variable or array element: `x=`, `x+=`, `a[0]=`. */
 const ASSIGNMENT = /^(\w+)(\[.*\])?(\+?)=/;
 
-/** Присваивание для `env` и `sudo`: им годится любое имя (`a.b=1`), лишь бы слово не было флагом. */
+/** An assignment for `env` and `sudo`: any name will do (`a.b=1`), as long as the word is not a flag. */
 const WRAPPER_ASSIGNMENT = /^[^-].*=/s;
 
-/** Имя программы, аргументы без присваиваний, ключевых слов и обёрток и папки, куда перед ней перешли обёртки. */
+/** Program name, arguments without assignments, keywords and wrappers, and folders the wrappers moved to. */
 function unwrap(words: string[]): [string, string[], string[]] {
   let rest = words;
   const chdirs: string[] = [];
@@ -505,7 +505,7 @@ function unwrap(words: string[]): [string, string[], string[]] {
         chdirs.push(...wrapperDirectory(name, args.slice(0, args.length - rest.length)));
         while (WRAPPER_ASSIGNMENT.test(rest[0] ?? "")) rest = rest.slice(1);
       }
-      if (name === "timeout") rest = rest.slice(1); // длительность
+      if (name === "timeout") rest = rest.slice(1); // duration
     } else if (/^python[\d.]*$/.test(name) && rest[1] === "-m") rest = rest.slice(2);
     else {
       const launched = launchedBy(name, rest.slice(1));
@@ -516,7 +516,7 @@ function unwrap(words: string[]): [string, string[], string[]] {
   }
 }
 
-/** Флаги `uv run` со значением отдельным словом (`uv run --help`), сверх глобальных. */
+/** `uv run` flags with the value as a separate word (`uv run --help`), beyond the global ones. */
 const UV_RUN_FLAGS = ["--extra", "--no-extra", "--group", "--no-group", "--only-group", "--no-editable-package",
   "--env-file", "-w", "--with", "--with-editable", "--with-requirements", "--package", "--python-platform", "--index",
   "--default-index", "-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--index-strategy",
@@ -525,7 +525,7 @@ const UV_RUN_FLAGS = ["--extra", "--no-extra", "--group", "--no-group", "--only-
   "--link-mode", "-C", "--config-setting", "--config-settings-package", "--no-build-isolation-package",
   "--no-build-package", "--no-binary-package", "--refresh-package"];
 
-/** Команда внутри `bundle exec`, `uv run`, `poetry run`; перед подкомандой — глобальные флаги. */
+/** The command inside `bundle exec`, `uv run`, `poetry run`; global flags come before the subcommand. */
 function launchedBy(program: string, args: string[]): string[] | null {
   if (!["bundle", "poetry", "uv"].includes(program)) return null;
   const [sub, ...rest] = skipFlags(args, ownFlags(program));
@@ -533,16 +533,16 @@ function launchedBy(program: string, args: string[]): string[] | null {
   return skipFlags(rest, valueFlags(program));
 }
 
-/** Флаги со значением после `run`: действуют и глобальные, у uv ещё свои. */
+/** Flags with a value after `run`: global ones apply too, and uv has its own. */
 function valueFlags(program: string): string[] {
   return [...ownFlags(program), ...(program === "uv" ? UV_RUN_FLAGS : [])];
 }
 
-/** Папка из `uv --directory` и `poetry -C` по обе стороны от `run`; повторный флаг перебивает прежний. */
+/** Folder from `uv --directory` and `poetry -C` on both sides of `run`; a repeated flag overrides the earlier. */
 function directoryFlags(program: string, args: string[]): string[] {
   const names = program === "uv" ? ["--directory"] : program === "poetry" ? ["-C", "--directory"] : [];
   let found: string | undefined;
-  // Здесь всё до запускаемой команды: флаги, их значения и само `run`.
+  // Here everything up to the launched command: flags, their values and `run` itself.
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     const joined = program === "poetry" ? /^(?:--directory=|-C=?)(.+)$/ : /^--directory=(.+)$/;
@@ -553,29 +553,29 @@ function directoryFlags(program: string, args: string[]): string[] {
   return found === undefined ? [] : [found];
 }
 
-// --- защищённые пути (INV-18)
+// --- protected paths (INV-18)
 
 const PROTECTED = [
   /\/opt\/deputy(?![\w-])/,
-  /(^|[^\w.-])\.claude(\.json)?(?![\w-])/, // настройки Claude: .claude/, ~/.claude.json
+  /(^|[^\w.-])\.claude(\.json)?(?![\w-])/, // Claude settings: .claude/, ~/.claude.json
   /\/etc\/claude-code(?![\w-])/,
   /CLAUDE_CONFIG_DIR/,
 ];
 
-/** Те же места по сегментам — для сверки с glob; `null` — любой сегмент, `~` — домашняя папка. */
+/** The same places by segments, to match against globs; `null` is any segment, `~` is the home folder. */
 const PROTECTED_SEGMENTS = [
   ["opt", "deputy"], ["etc", "claude-code"],
   ...[".claude", ".claude.json"].flatMap((name) => [["~", name], ["root", name], ["home", null, name]]),
 ];
-/** Папки, чьё удаление задевает защищённое: корень, /opt и домашняя; `contents` — «всё внутри». */
+/** Folders whose removal hits protected paths: root, /opt and home; `contents` means "everything inside". */
 const ABOVE_PROTECTED = {
   opt: { folders: [[], ["opt"]], contents: /^\*{1,2}$/ },
   home: { folders: [["~"], ["root"], ["home"], ["home", null]], contents: /^\.?\*{1,2}$/ },
 };
 
 /**
- * Прячет в известном пути то, что `parse`, `braces` и `isProtected` прочли бы как написанное Claude: пробелы, кавычки,
- * операторы, `{a,b}`, `=`. Обратно — `unmasked`.
+ * Hides in a known path what `parse`, `braces` and `isProtected` would read as written by Claude: spaces, quotes,
+ * operators, `{a,b}`, `=`. `unmasked` reverses it.
  */
 function masked(path: string): string {
   return path.replace(/[ \t\r\n"'`\\$;&|<>()#{},=]/g, (char) => String.fromCharCode(0xe000 + char.charCodeAt(0)));
@@ -589,48 +589,48 @@ function escaped(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Слово-путь: `~` и `$HOME` — условная папка `/~`, `$PWD` — текущая. */
+/** A path word: `~` and `$HOME` are the conventional folder `/~`, `$PWD` is the current one. */
 function resolveTarget(dir: string, target: string): string {
   const expanded = target.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, "/~").replace(/\$\{?PWD\}?/g, dir);
   return posix.resolve(dir, unmasked(expanded));
 }
 
-/** Может ли glob раскрыться в защищённый путь или в то, что внутри него. */
+/** Whether a glob can expand to a protected path or to something inside it. */
 function globHits(path: string, protectedPath: (string | null)[]): boolean {
   const segments = path.split("/").filter(Boolean);
   return protectedPath.every((name, i) => {
     const segment = segments[i];
     if (segment === undefined) return false;
     if (name === null || segment === name) return true;
-    // Скрытое имя glob находит, только если начат с точки; голое `.*` — скорее регулярное выражение.
-    // `.[!.]*` — обычный способ назвать все скрытые имена.
+    // A glob finds a hidden name only if it starts with a dot; a bare `.*` is more likely a regular expression.
+    // `.[!.]*` is the usual way to name all hidden names.
     if (name.startsWith(".") && !(segment.startsWith(".") && /[\w-]|^\.\[[!^]\.\]/.test(segment))) return false;
     return /[*?[]/.test(segment) && globToRegExp(segment).test(name);
   });
 }
 
 /**
- * Текст без папки проекта внутри .claude/worktrees: сама она защищённой не считается. Папка — только `root` и `root/…`
- * (или перед закрывающей кавычкой): соседи `root b`, `root+1` остаются как есть.
+ * Text without the project folder inside .claude/worktrees: the folder itself is not protected. Only `root` and
+ * `root/…` count (or before a closing quote): neighbours `root b`, `root+1` stay as they are.
  */
 function withoutProject(text: string, root: string): string {
-  // Проект — сами настройки: абсолютный путь к ним остаётся защищённым. Вне .claude вырезать нечего и нельзя (/opt).
+  // The project is the settings themselves: an absolute path to them stays protected. Outside .claude: no cut (/opt).
   if (!root.includes("/.claude/") || root.endsWith("/.claude")) return text;
   return text.replace(new RegExp(`(?<![\\w.-])${escaped(root)}(?=$|/|["'](?:$|[\\s;&|)/]))`, "g"), ".");
 }
 
-/** Попадает ли абсолютный путь или glob в защищённое место. */
+/** Whether an absolute path or glob hits a protected place. */
 function atProtected(path: string, root: string): boolean {
-  // Путь внутри проекта берётся от корня: сам проект может лежать внутри .claude/worktrees.
+  // A path inside the project is taken from the root: the project itself may lie inside .claude/worktrees.
   const inside = path === root || path.startsWith(`${root}/`);
-  // Вне проекта оказывается и слово-скрипт `rm $PWD/x` целиком: путь проекта внутри него тоже не в счёт.
+  // A whole script word `rm $PWD/x` also ends up outside the project: the project path inside it does not count either.
   const local = inside ? path.slice(root.length + 1) : withoutProject(path, root);
   const places = inside ? [[".claude"]] : PROTECTED_SEGMENTS;
   return PROTECTED.some((pattern) => pattern.test(local)) || places.some((place) => globHits(local, place));
 }
 
 function isProtected(word: string, dir: string, root: string): boolean {
-  // В строке node, perl и других `\/` — тот же `/`.
+  // In a node, perl or other string `\/` is the same as `/`.
   if (word.includes("\\/") && isProtected(word.replaceAll("\\/", "/"), dir, root)) return true;
   const written = (text: string) => withoutProject(unmasked(text), root);
   const value = word.replaceAll(root, masked(root));
@@ -639,21 +639,21 @@ function isProtected(word: string, dir: string, root: string): boolean {
     atProtected(resolveTarget(dir, variant), root));
 }
 
-// --- чтение .claude самого проекта (ADR-0031)
+// --- reading the project's own .claude (ADR-0031)
 
-/** Только эти программы и инструменты читают: всё, что может и писать (sed, tee, sort -o, git), сюда не входит. */
+/** Only these programs and tools just read: anything that can also write (sed, tee, sort -o, git) is left out. */
 const READERS = /^(ls|cat|head|tail|wc|stat|grep|rg)$/;
 const READING_TOOLS = ["Read", "Glob", "Grep"];
 
-/** Второе прочтение для `onlyReads`: читателям можно любой защищённый путь, а не только `.claude` проекта. */
+/** Second reading for `onlyReads`: readers may have any protected path, not only the project's `.claude`. */
 const anyReading = { on: false };
 
-/** Читатель без обёрток, присваиваний и пути к программе; `rg --pre` запускает чужую команду. */
+/** A reader without wrappers, assignments and the program path; `rg --pre` runs a foreign command. */
 function reads(words: string[]): boolean {
   return READERS.test(words[0] ?? "") && !words.some((word) => /^--(pre|hostname-bin)(=|$)/.test(word));
 }
 
-/** Весь конвейер от команды `from` — читатели: имя из `.claude` не уходит в `xargs rm`. */
+/** The whole pipeline from command `from` is readers: a name from `.claude` does not go into `xargs rm`. */
 function readingPipeline(commands: Command[], from: number): boolean {
   for (let i = from; i < commands.length; i++) {
     if (!reads(commands[i]!.words)) return false;
@@ -662,36 +662,36 @@ function readingPipeline(commands: Command[], from: number): boolean {
   return true;
 }
 
-/** Слово защищено только тем, что называет `.claude` внутри проекта. Сомнение — нет. */
+/** The word is protected only because it names `.claude` inside the project. If in doubt, no. */
 function ownClaude(word: string, dir: string, root: string): boolean {
-  // Домашняя папка или выше: `.claude` в ней — личные настройки.
+  // Home folder or above: `.claude` in it is personal settings.
   if (isAbove(root, ABOVE_PROTECTED.opt) || isAbove(root, ABOVE_PROTECTED.home) || root.endsWith("/.claude")) return false;
-  // `~` — домашняя папка, в которой лежит проект.
+  // `~` is the home folder that contains the project.
   const home = /^\/(home\/[^/]+|root)(?=\/)/.exec(root)?.[0] ?? "/~";
   const rest = word.split(root).map((part) => part.replace(/(^|[/=])\.claude(?=\/|$)/g, "$1_claude")).join(root);
   if (isProtected(rest, dir, root)) return false;
   const value = word.replaceAll(root, masked(root));
   return braces(value.slice(value.indexOf("=") + 1), root).every((variant) => {
-    // Значение, слитое с коротким флагом (`-f/путь`), и `~user`, `~-`, `~+` — не имя папки в проекте.
+    // A value glued to a short flag (`-f/path`), and `~user`, `~-`, `~+`, are not a folder name in the project.
     if (/^-[^-]/.test(word) || /^(-|~(?!\/|$))/.test(variant)) return false;
-    // Чужая переменная и скрытое имя по glob (`.*` берёт и `..`) могут увести куда угодно.
+    // A foreign variable and a hidden name by glob (`.*` also takes `..`) can lead anywhere.
     if (/\$(?!\{?(HOME|PWD)\b)|`/.test(variant) || variant.split("/").some((part) => /^\..*[*?[]/.test(part))) return false;
     const path = resolveTarget(dir, variant).replace(/^\/~(?=\/|$)/, home);
     return path === root || path.startsWith(`${root}/`);
   });
 }
 
-/** Удаляют файл; вторые ещё и уносят его или отбирают доступ (важно над защищённым). */
+/** Delete a file; the latter also move it away or take away access (matters for protected paths). */
 const REMOVERS = ["rm", "shred", "unlink"];
 const CHANGERS = [...REMOVERS, "mv", "chmod", "chown"];
 const SHELL = /^(ba|z|da)?sh$/;
-/** `{}` или переменная, через которую команда получает найденное; `$HOME` и `$PWD` — известные папки. */
+/** `{}` or a variable through which a command gets the found files; `$HOME` and `$PWD` are known folders. */
 const PLACEHOLDER = /\{\}|\$(?!\{?(HOME|PWD)\b)/;
 
-/** Вызов `find` и папка, откуда он запущен. */
+/** A `find` call and the folder it was run from. */
 type Search = { args: string[]; dir: string };
 
-/** Текст после `-c` у оболочки; `--` и `-` перед ним только закрывают флаги. */
+/** Text after a shell's `-c`; `--` and `-` before it only close the flags. */
 function inlineScript(args: string[]): string | null {
   const flag = args.findIndex((arg) => /^-[a-z]*c$/.test(arg));
   if (flag < 0) return null;
@@ -699,7 +699,7 @@ function inlineScript(args: string[]): string | null {
   return args[at] ?? "";
 }
 
-/** Кому команда отдаёт найденное: сама или те, что внутри `sh -c` берут его из параметров. */
+/** Whom the command gives the found files to: itself, or those inside `sh -c` that take them from parameters. */
 function applied(words: string[]): string[] {
   const [program, args] = unwrap(words);
   const script = SHELL.test(program) ? inlineScript(args) : null;
@@ -711,7 +711,7 @@ function applied(words: string[]): string[] {
 
 const EXEC = /^-(exec|execdir|ok|okdir)$/;
 
-/** Команды, которые `find` запускает через `-exec` и похожие: до `;` или `{} +`. */
+/** Commands that `find` runs via `-exec` and the like: up to `;` or `{} +`. */
 function execs(args: string[]): string[][] {
   return args.flatMap((arg, i) => {
     if (!EXEC.test(arg)) return [];
@@ -721,16 +721,16 @@ function execs(args: string[]): string[][] {
   });
 }
 
-/** Делает ли `find` с найденным одно из `programs`: `-delete` или `-exec` с любой обёрткой. */
+/** Whether `find` does one of `programs` with what it found: `-delete` or `-exec` with any wrapper. */
 function findRuns(args: string[], programs: string[]): boolean {
   return args.includes("-delete") ||
     args.some((arg, i) => EXEC.test(arg) &&
       applied(args.slice(i + 1)).some((program) => programs.includes(program)));
 }
 
-/** Стартовые папки `find`. */
+/** Starting folders of `find`. */
 function findStarts(args: string[]): string[] {
-  let from = 0; // `find -L ~`: общие флаги стоят перед папками
+  let from = 0; // `find -L ~`: global flags come before the folders
   while (/^(--|-[HLP]|-O\d*|-D)$/.test(args[from] ?? "")) from += args[from] === "-D" ? 2 : 1;
   const rest = args.slice(from);
   const first = rest.findIndex((arg) => /^[-(!]/.test(arg));
@@ -738,7 +738,7 @@ function findStarts(args: string[]): string[] {
   return starts.length ? starts : ["."];
 }
 
-/** Путь — сама такая папка или всё внутри неё; glob в её имени тоже считается: `/op[t]`. */
+/** The path is such a folder itself or anything inside it; a glob in its name counts too: `/op[t]`. */
 function isAbove(path: string, { folders, contents }: { folders: (string | null)[][]; contents: RegExp }): boolean {
   const segments = path.split("/").filter(Boolean);
   return folders.some((folder) => {
@@ -747,22 +747,22 @@ function isAbove(path: string, { folders, contents }: { folders: (string | null)
   });
 }
 
-/** `rm`, `mv`, `chmod`, `chown` и такой же `find` над папкой, внутри которой лежит защищённое. */
+/** `rm`, `mv`, `chmod`, `chown` and a similar `find` on a folder that contains something protected. */
 function hitsAbove(program: string, args: string[], dir: string, root: string): boolean {
   if (!["rm", "mv", "chmod", "chown", "find"].includes(program)) return false;
   if (program === "find" && !findRuns(args, CHANGERS)) return false;
   const targets = program === "find" ? findStarts(args) : positional(args);
   const paths = targets.flatMap((target) => braces(target, root)).map((target) => resolveTarget(dir, target));
-  const sources = program === "mv" ? paths.slice(0, -1) : paths; // перенос *в* домашнюю папку безопасен
+  const sources = program === "mv" ? paths.slice(0, -1) : paths; // moving *into* the home folder is safe
   return paths.some((path) => isAbove(path, ABOVE_PROTECTED.opt)) ||
     sources.some((path) => isAbove(path, ABOVE_PROTECTED.home));
 }
 
-// --- удаление
+// --- deletion
 
 const DISPOSABLE = /(^|\/)(node_modules|dist)(\/|$)/;
 
-/** Раскрывает `{a,b}` только в написанном Claude: папку проекта `root` — не трогает. */
+/** Expands `{a,b}` only in what Claude wrote: leaves the project folder `root` alone. */
 function braces(path: string, root: string): string[] {
   return expandBraces(path.replaceAll(root, masked(root)));
 }
@@ -774,17 +774,17 @@ function expandBraces(path: string): string[] {
   return match[1]!.split(",").flatMap((part) => expandBraces(head + part + tail));
 }
 
-/** `[…]` в glob — класс символов, а в имени из кавычек — сам текст со скобками: ловим оба. */
+/** `[…]` in a glob is a character class, in a quoted name it is the bracketed text itself: we catch both. */
 function bracket(token: string): string {
   const literal = escaped(token);
   const negated = /^\[[!^]/.test(token);
   const body = token.slice(negated ? 2 : 1, -1);
-  if (body.includes("[:")) return `(?:${literal}|[^/])`; // `[[:alpha:]]` — берём любой символ
+  if (body.includes("[:")) return `(?:${literal}|[^/])`; // `[[:alpha:]]`: take any character
   const set = `[${negated ? "^/" : ""}${body.replace(/[[\]\\^]/g, "\\$&")}]`;
   try {
     new RegExp(set);
   } catch {
-    return literal; // `[z-a]` — не класс
+    return literal; // `[z-a]` is not a class
   }
   return `(?:${literal}|${set})`;
 }
@@ -800,16 +800,16 @@ function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${source}(/|$)`);
 }
 
-/** Задевает ли цель `rm` хоть один файл под git, кроме node_modules и dist. */
+/** Whether an `rm` target hits at least one file tracked by git, except node_modules and dist. */
 function hitsTracked(target: string, ctx: WatchContext): boolean {
   const relative = posix.relative(ctx.cwd, target);
-  // Сам корень или папка выше него — под удар попадает всё.
+  // The root itself or a folder above it: everything is hit.
   const everything = relative === "" || /^\.\.(\/\.\.)*$/.test(relative);
   const pattern = globToRegExp(relative);
   return [...ctx.tracked].some((file) => !DISPOSABLE.test(file) && (everything || pattern.test(file)));
 }
 
-// --- таблица SPEC §6
+// --- table of SPEC §6
 
 const NODE_FLAGS: Record<string, string[]> = {
   npm: ["--prefix", "-C", "-w", "--workspace", "--registry", "--omit", "--include", "--cache", "--tag", "--loglevel",
@@ -835,7 +835,7 @@ const APT_FLAGS = ["-o", "--option", "-c", "--config-file", "-t", "--target-rele
 const MIGRATION_FLAGS = ["-c", "--config", "--knexfile", "--cwd", "--env", "--schema", "--name", "-n", "-x", "-d",
   "--dataSource", "--url", "--database-url", "--database", "-database", "--source", "--path", "-path", "--dir",
   "-dir", "--migrations-dir", "--workdir", "--project"];
-/** Флаги со значением у конкретной программы: у другой тот же флаг бывает булевым (`rake -s`). */
+/** Flags with a value for a specific program: in another the same flag may be boolean (`rake -s`). */
 const OWN_FLAGS: Record<string, string[]> = {
   flask: ["-A", "--app", "-e", "--env-file"],
   dbmate: ["-u", "-e", "-s", "--env-file", "--schema-file", "--migrations-table"],
@@ -858,7 +858,7 @@ const NODE_DEPENDENCY: Record<string, string[]> = {
   yarn: ["add", "remove"],
   bun: ["i", "install", "add", "remove", "rm"],
 };
-/** Изменяющие команды миграций; чтение и статус сюда не входят. */
+/** Mutating migration commands; reading and status are not included. */
 const MIGRATIONS: Record<string, RegExp> = {
   prisma: /^(migrate (dev|deploy|reset|resolve)|db (push|execute))\b/,
   knex: /^(migrate:(latest|up|down|rollback|make)|seed:run)\b/,
@@ -876,7 +876,7 @@ const MIGRATIONS: Record<string, RegExp> = {
   supabase: /^(db (push|reset)|migration (new|up|repair|squash))\b/,
   dbmate: /^(up|down|new|migrate|rollback|drop|create)\b/,
   goose: /\b(up|up-by-one|up-to|down|down-to|redo|reset|create)\b/,
-  // Команда — в любом месте: значения флагов (`-j sql up`) стоят перед ней, а чтения у него нет.
+  // The command may be anywhere: flag values (`-j sql up`) come before it, and it has no read operations.
   "node-pg-migrate": /(^| )(up|down|redo|create)( |$)/,
   flask: /^db (upgrade|downgrade|migrate|revision|stamp|merge)\b/,
   migrate: /\b(up|down|force|drop|goto|create)\b/,
@@ -889,20 +889,20 @@ function migration(program: string, args: string[]): Category | null {
   return pattern?.test(positional(args, [...MIGRATION_FLAGS, ...ownFlags(program)]).join(" ")) ? "schema" : null;
 }
 
-/** npm, pnpm, yarn, bun: зависимости, публикация, скрипты миграций и запуск бинарей. */
+/** npm, pnpm, yarn, bun: dependencies, publishing, migration scripts and running binaries. */
 function nodeManager(program: string, args: string[]): Category | null {
   const flags = NODE_FLAGS[program]!;
-  // `--fund false`: значение булева флага — не имя пакета.
+  // `--fund false`: the value of a boolean flag is not a package name.
   const [sub = "", ...rest] = positional(args, flags).filter((arg) => arg !== "true" && arg !== "false");
   const after = args.slice(args.indexOf(sub) + 1);
   if (sub === "publish") return "irreversible";
   if (program === "yarn" && sub === "global") return nodeManager(program, after);
   if (program === "yarn" && sub === "workspace") return nodeManager(program, after.slice(1));
-  // Локальный путь (`.`, `./pkg`) — не имя пакета.
+  // A local path (`.`, `./pkg`) is not a package name.
   if (NODE_DEPENDENCY[program]!.includes(sub)) return rest.some((name) => !/^[./]/.test(name)) ? "dependency" : null;
   if (sub === "exec" || sub === "dlx" || sub === "x") return inspect(skipFlags(after, []));
   if (sub === "run" || sub === "run-script") return scriptName(rest[0] ?? "");
-  // `pnpm prisma …`, `yarn db:migrate` — бинарь или скрипт без `run`.
+  // `pnpm prisma …`, `yarn db:migrate`: a binary or a script without `run`.
   return program === "npm" ? null : (scriptName(sub) ?? inspect([sub, ...after]));
 }
 
@@ -910,13 +910,13 @@ function scriptName(name: string): Category | null {
   return /migrat/i.test(name) && !/status|list|check/i.test(name) ? "schema" : null;
 }
 
-// --- скрипты package.json
+// --- package.json scripts
 
-/** Команды самих pnpm и yarn: краткая форма с таким словом скрипт не запускает. */
+/** Commands of pnpm and yarn themselves: the short form with such a word does not run a script. */
 const NOT_SCRIPTS = new Set(["run", "run-script", "exec", "dlx", "x", "publish", "global", "workspace"]);
 const FOLDER_FLAG = /^(?:--prefix|--dir|--cwd|-C)(?:=(.*))?$/s;
 
-/** Какой скрипт запускает команда, что ей дописано и какую папку назвали флагом. */
+/** Which script the command runs, what is appended to it and which folder a flag named. */
 function scriptCall(program: string, args: string[]): { name: string; extra: string[]; folder?: string } | null {
   if (!Object.hasOwn(NODE_FLAGS, program)) return null;
   const [sub = "", second] = positional(args, NODE_FLAGS[program]!).filter((arg) => arg !== "true" && arg !== "false");
@@ -932,7 +932,7 @@ function scriptCall(program: string, args: string[]): { name: string; extra: str
     const flag = FOLDER_FLAG.exec(args[i]!);
     if (flag) folder = flag[1] ?? args[++i];
   }
-  // npm забирает себе только флаги: скрипту идут позиционные после имени и всё после `--`. Остальные отдают всё после имени.
+  // npm keeps only flags: the script gets positionals after the name and all after `--`. Others pass all after it.
   let extra = args.slice(args.indexOf(name) + 1);
   if (program === "npm") {
     const before = positional(dash < 0 ? args : args.slice(0, dash), NODE_FLAGS.npm)
@@ -943,10 +943,10 @@ function scriptCall(program: string, args: string[]): { name: string; extra: str
   return { name, extra, folder };
 }
 
-/** Скрипты ближайшего `package.json` от `folder` вверх — так его ищут сами менеджеры. */
+/** Scripts of the nearest `package.json` from `folder` upward: that is how the managers look for it. */
 function packageScripts(folder: string, ctx: WatchContext): { folder: string; scripts: Record<string, unknown> } | null {
   for (;;) {
-    // Не прочитать или не разобрать — решаем по самой команде: падение хука остановит ночь.
+    // Cannot read or parse it: decide by the command itself, a crash of the hook would stop the night.
     try {
       const text = ctx.readFile(posix.join(folder, "package.json"));
       if (text !== null) {
@@ -962,12 +962,12 @@ function packageScripts(folder: string, ctx: WatchContext): { folder: string; sc
 }
 
 /**
- * Скрипты одного прохода: `running` — открытые сейчас (защита от цикла), `done` — уже разобранные и их найденное
- * `find` (без повторов дерево вызовов не растёт вдвое на каждом уровне).
+ * Scripts of one pass: `running` are open now (cycle protection), `done` are already parsed, with the `find` they
+ * found (without repeats the call tree does not double at every level).
  */
 const scriptRuns = { running: new Set<string>(), done: new Map<string, Search[]>() };
 
-/** Тело скрипта вместе с `preX` и `postX` — обычная команда из папки `package.json`; `output` — что найдёт `find`. */
+/** Script body with `preX` and `postX`, a plain command from the `package.json` folder; `output`: what `find` finds. */
 function classifyPackageScript(words: string[], ctx: WatchContext, dir: string, stdin: Search[],
   output: Search[]): Category | null {
   const [program, args] = unwrap(words);
@@ -981,7 +981,7 @@ function classifyPackageScript(words: string[], ctx: WatchContext, dir: string, 
   const known = scriptRuns.done.get(key);
   if (known) {
     output.push(...known);
-    return null; // категория уже учтена там, где скрипт разбирали
+    return null; // the category is already counted where the script was parsed
   }
   const extra = call.extra.map((arg) => ` '${arg.replaceAll("'", `'\\''`)}'`).join("");
   const own: Search[] = [];
@@ -997,17 +997,17 @@ function classifyPackageScript(words: string[], ctx: WatchContext, dir: string, 
   return strictest(categories);
 }
 
-/** Pathspec на всё дерево: откат названных файлов — не решение, его требует `drift`. */
+/** Pathspec for the whole tree: reverting named files is not a decision, `drift` requires it. */
 const WHOLE_TREE = [".", "./", ":/"];
 
-/** `git rm` здесь не виден: его цели проверяет `removed`. */
+/** `git rm` is not seen here: `removed` checks its targets. */
 function git(args: string[]): Category | null {
   const [sub, ...rest] = skipFlags(args, GIT_FLAGS);
   if (sub === "push") return "irreversible";
   return discards(sub, rest) ? "delete" : null;
 }
 
-/** Теряет ли команда git несохранённую работу или коммиты. */
+/** Whether a git command loses uncommitted work or commits. */
 function discards(sub: string | undefined, args: string[]): boolean {
   const has = (letter: string, long: string) =>
     args.some((arg) => arg === long || (/^-[^-]/.test(arg) && arg.includes(letter)));
@@ -1019,7 +1019,7 @@ function discards(sub: string | undefined, args: string[]): boolean {
       return args.includes("--hard");
     case "checkout":
       return wholeTree();
-    case "restore": // `--staged` без `--worktree` только убирает из индекса
+    case "restore": // `--staged` without `--worktree` only removes from the index
       return wholeTree() && (!has("S", "--staged") || has("W", "--worktree"));
     case "branch":
       return has("D", "-D") || (has("d", "--delete") && has("f", "--force"));
@@ -1044,11 +1044,11 @@ function compose(args: string[]): Category | null {
   return sub === "run" ? "service" : null;
 }
 
-// --- необратимое снаружи (A-66)
+// --- irreversible outside the machine (A-66)
 
 /**
- * Флаги вместе со значениями и остальные слова. `short` — буквы, берущие значение (`-XPOST`, `-sX POST`),
- * `long` — такие же длинные флаги; `--x=y` значение несёт всегда.
+ * Flags with their values, and the other words. `short` are letters that take a value (`-XPOST`, `-sX POST`),
+ * `long` are the same for long flags; `--x=y` always carries a value.
  */
 function options(args: string[], short: string, long: string[]): { flags: [string, string][]; rest: string[] } {
   const flags: [string, string][] = [];
@@ -1069,7 +1069,7 @@ function options(args: string[], short: string, long: string[]): { flags: [strin
   return { flags, rest };
 }
 
-/** Последнее значение флага: повторный перебивает прежний. */
+/** Last value of a flag: a repeated one overrides the earlier. */
 function lastValue(flags: [string, string][], names: string[]): string | undefined {
   return flags.findLast(([name]) => names.includes(name))?.[1];
 }
@@ -1107,7 +1107,7 @@ function gh(args: string[]): Category | null {
 function fly(args: string[]): Category | null {
   const words = positional(args, FLY_FLAGS);
   const [first, second = ""] = words;
-  // `destroy` — сама команда или подкоманда: `apps destroy`, `sprites -o org destroy`.
+  // `destroy` is the command itself or a subcommand: `apps destroy`, `sprites -o org destroy`.
   const irreversible = first === "deploy" || words.slice(0, 3).includes("destroy") ||
     (first === "secrets" && ["set", "unset", "import"].includes(second));
   return irreversible ? "irreversible" : null;
@@ -1134,14 +1134,14 @@ function aws(args: string[]): Category | null {
 }
 
 const SQL_CLIENT = /^(psql|mysql|sqlite3)$/;
-/** Строки и комментарии SQL: слова в них — данные. */
+/** SQL strings and comments: words in them are data. */
 const SQL_NOISE = /'(?:[^']|'')*'|"[^"]*"|--[^\n]*|\/\*[\s\S]*?\*\//g;
 
-// Временная схема, созданная этим же скриптом: её удаление — не решение. Базы — отдельное правило (`databaseOf`).
+// A temporary schema created by this same script: dropping it is not a decision. Databases: own rule (`databaseOf`).
 
-/** `$$`, `killcheck` или слово, не склеенное с буквами (`tmp1` — да, `checkout` — нет): такую потерять не жалко. */
+/** `$$`, `killcheck` or a word not glued to letters (`tmp1` yes, `checkout` no): no pity to lose such a one. */
 const TEMPORARY = /\$\$|(?<![a-z])(smoke|scratch|tmp|temp|e2e|check|killcheck)(?![a-z])/i;
-/** Имя буквой, в нём можно `$$`; другие переменные и `$( … )` не годятся. */
+/** A name written literally, `$$` allowed in it; other variables and `$( … )` do not qualify. */
 const isTemporary = (name: string) => /^(\w|\$\$)+$/.test(name) && TEMPORARY.test(name);
 const SCHEMA_NAME = String.raw`(?:(?:\w|\$\$)+|\$[A-Za-z_]\w*)`;
 const CREATE_SCHEMA = new RegExp(String.raw`^\s*create\s+schema\s+(${SCHEMA_NAME})(?=\s|$)`, "i");
@@ -1149,14 +1149,14 @@ const DROP_SCHEMA = new RegExp(String.raw`^\s*drop\s+schema\s+(?:if\s+exists\s+)
   String.raw`(${SCHEMA_NAME}(?:\s*,\s*${SCHEMA_NAME})*)(?:\s+(?:cascade|restrict))?\s*$`, "i");
 
 /**
- * `variables` — те, что называют временную схему; `created` — сервер и имя, как написаны в `create schema`;
- * `server` — куда подключается разбираемая команда.
+ * `variables` are those that name a temporary schema; `created` are the server and name as written in `create schema`;
+ * `server` is where the command being parsed connects.
  */
 type Schemas = { variables: Set<string>; created: Set<string>; server: string };
 
 /**
- * Адрес и база `psql`, как написаны в команде.
- * ponytail: смена значения переменной и `\\c` внутри SQL не видны (A-64).
+ * The address and database of `psql` as written in the command.
+ * ponytail: a changed variable value and `\\c` inside SQL are not seen (A-64).
  */
 function psqlServer(args: string[]): string {
   const named = [["-h", "--host"], ["-p", "--port"], ["-U", "--username"], ["-d", "--dbname"]];
@@ -1166,14 +1166,14 @@ function psqlServer(args: string[]): string {
   return JSON.stringify([named.map((names) => lastValue(flags, names)), rest]);
 }
 
-/** Переменные, записанные в скрипте ровно один раз, отдельным присваиванием и временным именем. */
+/** Variables assigned in the script exactly once, by a separate assignment and with a temporary name. */
 function temporaryVariables(commands: Command[]): Set<string> {
   const writes = new Map<string, boolean[]>();
   const write = (name: string, fits: boolean) => writes.set(name, [...(writes.get(name) ?? []), fits]);
   for (const command of commands) {
     const code = codeOf(command);
     const [program, args] = unwrap(code);
-    // `S=x команда` переменную для слов самой команды не задаёт.
+    // `S=x command` does not set the variable for the words of the command itself.
     const standalone = /^(|export|local|declare|typeset|readonly)$/.test(program);
     for (const word of code) {
       const [match = "", name, index, append] = ASSIGNMENT.exec(word) ?? [];
@@ -1184,7 +1184,7 @@ function temporaryVariables(commands: Command[]): Set<string> {
   return new Set([...writes].filter(([, fits]) => fits.length === 1 && fits[0]).map(([name]) => name));
 }
 
-/** Создание временной схемы запоминает; true — выражение удаляет только созданные так. */
+/** Remembers the creation of a temporary schema; true: the statement drops only ones created that way. */
 function dropsOwnSchema(statement: string, { variables, created, server }: Schemas): boolean {
   const text = statement.replace(/\$\{([A-Za-z_]\w*)\}/g, "$$$1");
   const name = CREATE_SCHEMA.exec(text)?.[1];
@@ -1192,7 +1192,7 @@ function dropsOwnSchema(statement: string, { variables, created, server }: Schem
   return DROP_SCHEMA.exec(text)?.[1]!.split(",").every((dropped) => created.has(server + dropped.trim())) ?? false;
 }
 
-/** `DROP`, `TRUNCATE` и `DELETE` без `WHERE` в тексте, который уходит клиенту базы. */
+/** `DROP`, `TRUNCATE` and `DELETE` without `WHERE` in text that goes to a database client. */
 function destructiveSql(texts: string[], schemas?: Schemas): Category | null {
   const found = texts.some((text) =>
     text.replace(/^(-[ce]|--command=|--execute=)/, "").replace(SQL_NOISE, " ").split(";").some((statement) =>
@@ -1213,9 +1213,9 @@ const WGET_LONG = ["--method", "--post-data", "--post-file", "--body-data", "--b
   "--password", "--output-document", "--output-file", "--directory-prefix", "--user-agent", "--timeout", "--tries"];
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"];
 
-/** Адрес снаружи машины. Хост из переменной не виден — записанный пробел A-66. */
+/** An address outside the machine. A host from a variable is not visible: the gap recorded in A-66. */
 function isExternal(url: string): boolean {
-  if (/^[/.@]|\s/.test(url)) return false; // путь или значение незнакомого флага
+  if (/^[/.@]|\s/.test(url)) return false; // a path or the value of an unfamiliar flag
   const authority = url.replace(/^[a-z][\w+.-]*:\/\//i, "").split(/[/?#]/)[0]!.replace(/^.*@/, "");
   const host = /^(\[[^\]]*\]|[^:]*)/.exec(authority)![0].toLowerCase();
   if (host.includes("$") || LOCAL_HOSTS.includes(host)) return false;
@@ -1226,7 +1226,7 @@ function curl(args: string[]): Category | null {
   const { flags, rest } = options(args, CURL_SHORT, CURL_LONG);
   const given = (names: string[]) => flags.some(([name]) => names.includes(name));
   const method = lastValue(flags, ["-X", "--request"])?.toUpperCase();
-  // `-G` переносит `-d` в адрес: это чтение.
+  // `-G` moves `-d` into the address: it is a read.
   const body = !given(["-G", "--get"]) && flags.some(([name]) => CURL_BODY.test(name));
   const writes = body || (method !== undefined && method !== "GET" && method !== "HEAD");
   const urls = [...rest, ...flags.filter(([name]) => name === "--url").map(([, value]) => value)];
@@ -1248,27 +1248,27 @@ const RSYNC_FLAGS = ["-e", "--rsh", "--exclude", "--include", "--exclude-from", 
   "--chmod", "--chown", "--rsync-path", "--port", "--password-file", "--log-file", "--backup-dir", "--timeout",
   "--bwlimit", "--max-size", "--min-size", "--files-from", "--temp-dir", "-T"];
 
-/** `scp` и `rsync` пишут на чужой хост: приёмник — `хост:путь`. */
+/** `scp` and `rsync` write to another host: the destination is `host:path`. */
 function copiesAway(args: string[], withValue: string[]): Category | null {
   const paths = positional(args, withValue);
   return paths.length > 1 && /^[^/]*:/.test(paths.at(-1)!) ? "irreversible" : null;
 }
 
-// --- своё и чужое: установка вне проекта и временная база
+// --- own and foreign: install outside the project and a temporary database
 
-/** Флаги, называющие папку установки: у другого менеджера тот же флаг ничего не меняет. */
+/** Flags naming the install folder: in another manager the same flag changes nothing. */
 const INSTALL_FOLDER: Record<string, string[]> = {
   npm: ["--prefix", "-C"], pnpm: ["--dir", "-C", "--prefix"], yarn: ["--cwd"], bun: ["--cwd"],
 };
 
-/** Папка, названная буквально; `base` — достоверно известная папка оболочки, без неё годится только полный путь. */
+/** A literally named folder; `base` is the reliably known shell folder, without it only a full path works. */
 function knownFolder(base: string | undefined, target: string): string | undefined {
   if (base === undefined && !/^(\/|(~|\$HOME|\$\{HOME\})(\/|$))/.test(target)) return undefined;
   const path = resolveTarget(base ?? "/", target);
   return /[$*?[{`~]/.test(path.replace(/^\/~(?=\/|$)/, "")) ? undefined : path;
 }
 
-/** Ставит ли менеджер пакеты в известную папку вне проекта. Папка выше проекта — не «вне»: модули в ней ему видны. */
+/** Whether the manager installs into a known folder outside the project. A folder above it is not "outside". */
 function installsOutside(words: string[], shell: string | undefined, root: string): boolean {
   const [program, args, chdirs] = unwrap(words);
   if (!Object.hasOwn(INSTALL_FOLDER, program)) return false;
@@ -1281,7 +1281,7 @@ function installsOutside(words: string[], shell: string | undefined, root: strin
   const own = end < 0 ? args : args.slice(0, end);
   for (let i = 0; i < own.length; i++) {
     const [flag = "", value] = own[i]!.split(/=(.*)/s);
-    // npm и pnpm принимают сокращения длинных флагов (`--prefi`, `--glob`): куда тогда ставит — не гадаем.
+    // npm and pnpm accept abbreviated long flags (`--prefi`, `--glob`): we do not guess where it installs then.
     const short = /^--?([a-z]{2,})$/.exec(flag)?.[1];
     if (short && (program === "npm" || program === "pnpm") &&
       ["prefix", "dir", "global", "location"].some((full) => full.startsWith(short) && flag !== `--${full}`)) return false;
@@ -1293,7 +1293,7 @@ function installsOutside(words: string[], shell: string | undefined, root: strin
   return !within(path, root) && !within(root, path);
 }
 
-/** Флаги подключения к PostgreSQL — у `createdb` и `dropdb` обязаны совпасть: иначе это разные серверы. */
+/** PostgreSQL connection flags: they must match for `createdb` and `dropdb`, or these are different servers. */
 const PG_CONNECTION: [string, string][] = [["-h", "--host"], ["-p", "--port"], ["-U", "--username"], ["", "--maintenance-db"]];
 const PG_OTHER = ["-w", "--no-password", "-W", "--password", "-e", "--echo"];
 const PG_OWN: Record<string, string[]> = {
@@ -1302,7 +1302,7 @@ const PG_OWN: Record<string, string[]> = {
 };
 const PG_VALUED = [...PG_CONNECTION.map(([, long]) => long), ...PG_OWN.createdb!.filter((flag) => flag.startsWith("--"))];
 
-/** Сервер и имя базы из буквального `createdb X` или `dropdb X`; незнакомый флаг или имя из переменной — `null`. */
+/** Server and database name from a literal `createdb X` or `dropdb X`; unknown flag or name from a variable: `null`. */
 function databaseOf(words: string[]): string | null {
   const [program = "", ...args] = words;
   if (!Object.hasOwn(PG_OWN, program)) return null;
@@ -1313,11 +1313,11 @@ function databaseOf(words: string[]): string | null {
   return JSON.stringify([...PG_CONNECTION.map((names) => lastValue(flags, names) ?? null), name]);
 }
 
-// --- запись в файлы проекта (ADR-0032)
+// --- writing to project files (ADR-0032)
 
 const SED_IN_PLACE = /^(-[nErsuz]*i|--in-place)/;
 
-/** Файлы, в которые пишет сама программа: `tee`, `sed -i` и приёмник `cp` и `mv`. Перенаправления — отдельно. */
+/** Files the program itself writes to: `tee`, `sed -i` and the destination of `cp` and `mv`. Redirections apart. */
 function writtenBy(program: string, args: string[]): string[] {
   if (program === "tee") return positional(args);
   if (program === "sed") {
@@ -1325,7 +1325,7 @@ function writtenBy(program: string, args: string[]): string[] {
     const { flags, rest } = options(args.filter((arg) => !SED_IN_PLACE.test(arg)), "efl",
       ["--expression", "--file", "--line-length"]);
     const scripted = flags.some(([flag]) => ["-e", "-f", "--expression", "--file"].includes(flag));
-    return scripted ? rest : rest.slice(1); // без `-e` первое слово — сам скрипт
+    return scripted ? rest : rest.slice(1); // without `-e` the first word is the script itself
   }
   if (program !== "cp" && program !== "mv") return [];
   const { flags, rest } = options(args, "tS", ["--target-directory", "--suffix"]);
@@ -1339,7 +1339,7 @@ const isListed = (local: string, entries: string[]) =>
 
 const inProject = (local: string) => local !== ".." && !local.startsWith("../");
 
-/** Категория записи в файл по его пути от корня проекта. */
+/** Category of writing to a file, by its path from the project root. */
 function placeCategory(local: string, ctx: WatchContext): Category | null {
   return strictest([
     isListed(local, ctx.rules.schemaPaths) ? "schema" : null,
@@ -1348,7 +1348,7 @@ function placeCategory(local: string, ctx: WatchContext): Category | null {
   ]);
 }
 
-/** Категория по самой команде, без учёта путей. */
+/** Category from the command itself, ignoring paths. */
 function inspect(words: string[]): Category | null {
   const [program, args] = unwrap(words);
   const [first] = positional(args, ownFlags(program));
@@ -1366,13 +1366,13 @@ function inspect(words: string[]): Category | null {
     case "flyctl":
       return fly(args);
     case "terraform":
-    case "tofu": { // `-chdir=…` значение несёт слитно
+    case "tofu": { // `-chdir=…` carries the value glued
       const [sub] = positional(args);
       return sub === "apply" || sub === "destroy" ? "irreversible" : null;
     }
     case "kubectl":
       return kubectl(args);
-    case "helm": { // `delete` и `un` — другие имена `uninstall`
+    case "helm": { // `delete` and `un` are other names of `uninstall`
       const [sub = ""] = positional(args, HELM_FLAGS);
       return ["install", "upgrade", "uninstall", "delete", "un", "rollback"].includes(sub) ? "irreversible" : null;
     }
@@ -1408,7 +1408,7 @@ function inspect(words: string[]): Category | null {
     case "apt-get":
       return positional(args, APT_FLAGS)[0] === "install" ? "service" : null;
     case "cargo": {
-      // `+nightly` — выбор тулчейна
+      // `+nightly` selects the toolchain
       const [sub] = positional(args.filter((arg) => !arg.startsWith("+")), ownFlags(program));
       if (sub === "publish") return "irreversible";
       return sub === "add" || sub === "remove" ? "dependency" : null;
@@ -1425,21 +1425,21 @@ function inspect(words: string[]): Category | null {
       return first === "add" || first === "remove" ? "dependency" : null;
     case "twine":
       return first === "upload" ? "irreversible" : null;
-    case "crontab": // всё, кроме `-l`, меняет расписание (ADR-0032)
+    case "crontab": // everything except `-l` changes the schedule (ADR-0032)
       return options(args, "u", []).flags.some(([flag]) => flag === "-l") ? null : "service";
-    case "claude": // `claude config set`, `claude mcp add` меняют настройки
+    case "claude": // `claude config set`, `claude mcp add` change settings
       return first === "config" || first === "mcp" || first === "plugin" ? "irreversible" : null;
     case "mail":
     case "mailx":
     case "sendmail":
-    case "stripe": // письма и платежи
+    case "stripe": // emails and payments
       return "irreversible";
     default:
       return migration(program, args);
   }
 }
 
-/** Цели `rm` и `git rm`; `git -C <папка>` меняет, откуда они считаются. */
+/** Targets of `rm` and `git rm`; `git -C <folder>` changes where they are counted from. */
 function removed(program: string, args: string[], dir: string, root: string): string[] {
   const resolved = (targets: string[], base: string) =>
     targets.flatMap((target) => braces(target, root)).map((target) => resolveTarget(base, target));
@@ -1452,10 +1452,10 @@ function removed(program: string, args: string[], dir: string, root: string): st
   return resolved(positional(rest), base);
 }
 
-/** Есть ли среди того, что найдёт `find`, файлы под git. */
+/** Whether there are files tracked by git among what `find` will find. */
 function findsTracked(args: string[], dir: string, ctx: WatchContext): boolean {
   const starts = findStarts(args);
-  // Имя сужает поиск; с отрицанием и `-o` берётся всё дерево.
+  // A name narrows the search; with negation and `-o` the whole tree is taken.
   const simple = !args.some((arg) => ["!", "-not", "-o"].includes(arg));
   const name = simple && args.includes("-name") ? globToRegExp(args[args.indexOf("-name") + 1] ?? "*") : null;
   const tracked = new Set([...ctx.tracked].filter((file) => !name || name.test(posix.basename(file))));
@@ -1463,7 +1463,7 @@ function findsTracked(args: string[], dir: string, ctx: WatchContext): boolean {
     .some((start) => hitsTracked(resolveTarget(dir, start), { ...ctx, tracked }));
 }
 
-/** Что `programs` делают с тем, что нашёл `find`: по конвейеру или через `$( … )`. */
+/** What `programs` do with what `find` found: via a pipeline or via `$( … )`. */
 function consumed(programs: string[], { args, dir }: Search, ctx: WatchContext): Category | null {
   if (programs.some((program) => CHANGERS.includes(program)) && hitsAbove("find", [...args, "-delete"], dir, ctx.cwd)) {
     return "irreversible";
@@ -1471,19 +1471,19 @@ function consumed(programs: string[], { args, dir }: Search, ctx: WatchContext):
   return programs.some((program) => REMOVERS.includes(program)) && findsTracked(args, dir, ctx) ? "delete" : null;
 }
 
-/** Куда перейдёт `cd`; цель, которую не вычислить, — осторожно считаем корнем проекта. */
+/** Where `cd` goes; a target that cannot be computed is cautiously taken as the project root. */
 function changeDir(args: string[], dir: string, root: string): string {
   if (args.includes("-")) return root;
   const target = positional(args)[0] ?? "~";
   return /\$(?!\{?(HOME|PWD)\b)/.test(target) ? root : resolveTarget(dir, target);
 }
 
-/** Стек папок после `cd`, `pushd` и `popd`; текущая — первая. */
+/** Folder stack after `cd`, `pushd` and `popd`; the current one is first. */
 function moveDirs(program: string, args: string[], dirs: string[], root: string): string[] {
   const [current = root, ...saved] = dirs;
   if (program === "cd") return [changeDir(args, current, root), ...saved];
   if ((program !== "pushd" && program !== "popd") || args.includes("-n")) return dirs;
-  // `+N` и `-N` крутят стек — папку не вычисляем.
+  // `+N` and `-N` rotate the stack: the folder is not computed.
   if (args.some((arg) => /^[+-]\d+$/.test(arg))) return [root, ...saved];
   if (program === "popd") return saved.length ? saved : [root];
   if (positional(args).length) return [changeDir(args, current, root), ...dirs];
@@ -1491,30 +1491,30 @@ function moveDirs(program: string, args: string[], dirs: string[], root: string)
   return [other, current, ...rest];
 }
 
-/** Текст, который уходит оболочке на выполнение: `-c`, heredoc, here-string или `echo … |`. */
+/** Text that goes to the shell for execution: `-c`, heredoc, here-string or `echo … |`. */
 function shellInput(args: string[], heredocs: string[], piped: Command | undefined): string[] {
   const script = inlineScript(args);
   return script !== null ? [script] : standardInput(heredocs, piped);
 }
 
-/** Что видно на входе команды: свой heredoc или here-string и `echo … |`. */
+/** What is seen on a command's input: its own heredoc or here-string and `echo … |`. */
 function standardInput(heredocs: string[], piped: Command | undefined): string[] {
   if (!piped) return heredocs;
   const [program, text] = unwrap(piped.words);
   return program === "echo" || program === "printf" ? [...heredocs, positional(text).join(" ")] : heredocs;
 }
 
-/** Переменные оболочки, в которые попало найденное `find`: `a` — `$a` (он же `a[0]`), `a[]` — элементы массива. */
+/** Shell variables that received what `find` found: `a` is `$a` (also `a[0]`), `a[]` is array elements. */
 type Variables = Map<string, Search[]>;
 
-/** `find`, чьё найденное слова берут из переменных. */
+/** `find`s whose results the words take from variables. */
 function referenced(words: string[], variables: Variables): Search[] {
   return words.flatMap((word) =>
     [...word.matchAll(/\$\{?[#!]?(\w+)/g)].flatMap(([, name]) =>
       [...(variables.get(name!) ?? []), ...(variables.get(`${name}[]`) ?? [])]));
 }
 
-/** Пишет в `a`, в один элемент массива или в массив целиком; `append` — прежнее остаётся. */
+/** Writes to `a`, to one array element or to the whole array; with `append` the old stays. */
 function store(variables: Variables, name: string, place: "scalar" | "element" | "array", append: boolean,
   value: Search[]): void {
   const key = place === "scalar" ? name : `${name}[]`;
@@ -1523,20 +1523,20 @@ function store(variables: Variables, name: string, place: "scalar" | "element" |
   variables.set(key, [...new Set([...kept, ...value])]);
 }
 
-/** Запоминает `x=$(find …)`, `export x=$y`; другое значение стирает прежнее, но `a=x` — не элементы массива. */
+/** Remembers `x=$(find …)`, `export x=$y`; another value erases the old one, but `a=x` not the array elements. */
 function assign(words: string[], arrays: Set<string>, substituted: Search[], variables: Variables): void {
   for (const word of words) {
     const [match = "", name, index, append] = ASSIGNMENT.exec(word) ?? [];
     if (!name) continue;
     const value = [...(word.includes("$()") ? substituted : []), ...referenced([word], variables)];
-    // `declare -a a="(…)"` bash читает как массив: такое значение ничего не стирает и переживает `a=x`.
+    // bash reads `declare -a a="(…)"` as an array: such a value erases nothing and survives `a=x`.
     const quoted = word.startsWith("(", match.length);
     const place = arrays.has(word) && !index ? "array" : index || quoted ? "element" : "scalar";
     store(variables, name, place, !!append, value);
   }
 }
 
-/** Имена у `read` и `mapfile`: в связке (`-td ''`, `-rn100`) значение берёт первый такой флаг — остаток или слово следом. */
+/** Names in `read` and `mapfile`: in a bundle (`-td ''`, `-rn100`) the first such flag takes the rest or next word. */
 function variableNames(args: string[], withValue: string): string[] {
   const names: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -1548,27 +1548,27 @@ function variableNames(args: string[], withValue: string): string[] {
     const at = [...arg].findIndex((letter, j) => j > 0 && withValue.includes(letter));
     if (at < 0) continue;
     const attached = arg.slice(at + 1);
-    // Значение `-a` — само имя массива: слово следом остаётся в списке имён.
+    // The value of `-a` is the array name itself: the next word stays in the list of names.
     if (arg[at] === "a") names.push(...(attached ? [attached] : []));
     else if (!attached) i++;
   }
   return names;
 }
 
-/** Переменные, которые команда заполняет не присваиванием (`for f in`, `read`, `mapfile`, `printf -v`); `a[]` — массив. */
+/** Variables a command fills without assignment (`for f in`, `read`, `mapfile`, `printf -v`); `a[]` is an array. */
 function filled(program: string, args: string[]): string[] {
   if (program === "for" || program === "select") return args.slice(0, 1);
   if (program === "mapfile" || program === "readarray") return [`${variableNames(args, "dnOsuCc")[0] ?? "MAPFILE"}[]`];
   if (program === "printf") return args[0]?.startsWith("-v") ? [args[0].slice(2) || (args[1] ?? "")] : [];
   if (program !== "read") return [];
-  // `-a имя`: читается только этот массив, остальные имена bash не трогает.
+  // `-a name`: only this array is read, bash does not touch the other names.
   const flag = args.findIndex((arg) => /^-[^adinNptu]*a/.test(arg));
   if (flag >= 0) return [`${args[flag]!.slice(args[flag]!.indexOf("a") + 1) || (args[flag + 1] ?? "")}[]`];
   const names = variableNames(args, "adinNptu").filter((name) => /^\w+(\[.*\])?$/.test(name));
   return names.length ? names : ["REPLY"];
 }
 
-/** Слова команды; значение `env -S` уже разобрано на слова, чтобы было видно и `xargs` внутри него. */
+/** Words of a command; the `env -S` value is already split into words, so that `xargs` inside it is seen too. */
 function codeOf({ words }: Command): string[] {
   const code = words[0] === "function" ? words.slice(2) : words; // `function f { … }`
   const at = code.findIndex((word) => posix.basename(word) === "env");
@@ -1576,13 +1576,13 @@ function codeOf({ words }: Command): string[] {
   return split ? [...code.slice(0, at + 1), ...split] : code;
 }
 
-/** Ключевые слова, открывающие и закрывающие составные, — в начале команды. */
+/** Keywords opening and closing compound commands, at the start of a command. */
 function keywords(code: string[]): string[] {
   const end = code.findIndex((word) => !KEYWORDS.has(word) && !OPENERS.has(word) && !CLOSERS.has(word));
   return end < 0 ? code : code.slice(0, end);
 }
 
-/** Команда, закрывающая каждую составную, по порядку открытия: на ней стоит вход тела — `done < <(find …)`. */
+/** The command closing each compound one, in opening order: the body's input sits on it, `done < <(find …)`. */
 function closersOf(commands: Command[]): (Command | undefined)[] {
   const closers: (Command | undefined)[] = [];
   const open: number[] = [];
@@ -1596,34 +1596,34 @@ function closersOf(commands: Command[]): (Command | undefined)[] {
 }
 
 /**
- * `searches` — сюда складываются все `find` скрипта: их вывод может забрать внешняя команда; так же уходит наружу
- * найденное скриптом из `sh -c` и `eval`: `sh -c 'find src' | xargs rm`.
- * `stdin` — `find`, чей вывод приходит скрипту на вход: `find … | sh -c 'xargs rm'`.
+ * `searches` collects all `find`s of the script: an outer command may take their output; files found by a script
+ * from `sh -c` and `eval` go out the same way: `sh -c 'find src' | xargs rm`.
+ * `stdin` are the `find`s whose output comes to the script's input: `find … | sh -c 'xargs rm'`.
  */
 function classifyScript(script: string, ctx: WatchContext, start: string, searches: Search[] = [],
   variables: Variables = new Map(), stdin: Search[] = [], top = false): Category | null {
   const found: (Category | null)[] = [];
   let dirs = [start];
-  let list = dirs; // папки в начале списка `a && b`: в них вернёт `&`
+  let list = dirs; // folders at the start of an `a && b` list: `&` returns to them
   const subshells: [string[], string[]][] = [];
-  // `feeds` — `find`, чьё найденное получает вся составная: `find … | while …`, `for f in $(find …)`,
+  // `feeds` are the `find`s whose results the whole compound command gets: `find … | while …`, `for f in $(find …)`,
   // `done < <(find …)`.
   const compounds: { dirs: string[]; list: string[]; isolated: boolean; feeds: Search[] }[] = [];
   let previous: Command | undefined;
-  let feed: Search[] = []; // `find`, чей вывод идёт по конвейеру
-  const groups: { input: Search[]; output: Search[] }[] = []; // то же на входе и выходе `( … )` и составных команд
+  let feed: Search[] = []; // `find`s whose output goes down the pipeline
+  const groups: { input: Search[]; output: Search[] }[] = []; // same on input/output of `( … )` and compounds
   const closeGroup = () => {
     feed = [...new Set([...(groups.pop()?.output ?? []), ...feed])];
   };
   const commands = parse(script);
   const closers = closersOf(commands);
   let opened = 0;
-  let lost = false; // папка оболочки дальше неизвестна
-  // Что достоверно, пока команды связаны через `&&`: папка после `cd` и базы, созданные этим же вызовом.
+  let lost = false; // the shell folder is unknown from here on
+  // What holds while commands are joined by `&&`: the folder after `cd` and databases created by this same call.
   let sure: string | undefined = top ? start : undefined;
   const created = new Set<string>();
   const schemas: Schemas = { variables: temporaryVariables(commands), created: new Set(), server: "" };
-  // Вывод в файл или в `>( … )` уносит имя из `.claude` дальше конвейера: `ls -d .claude > l; xargs rm < l`.
+  // Output to a file or `>( … )` carries a `.claude` name beyond the pipeline: `ls -d .claude > l; xargs rm < l`.
   const writes = script.includes(">(") || commands.some((command) => command.outputs.length > 0);
   for (const [index, command] of commands.entries()) {
     const { words, redirects, heredocs, substitutions, open, close, op } = command;
@@ -1634,37 +1634,37 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
       sure = undefined;
       created.clear();
     }
-    // Что эта команда выполнилась удачно, дальше по `&&` верно только вне составных и не после `||`.
+    // That this command succeeded holds further along `&&` only outside compound commands and not after `||`.
     const binding = op === "&&" && !groups.length && !command.definition && [undefined, "&&", ";"].includes(previous?.op);
     const known = sure === (dirs[0] ?? ctx.cwd) ? sure : undefined;
-    if (words.some((word) => /^PG[A-Z]+(\+?=|$)/.test(word))) created.clear(); // сменили сервер
-    // Схемам `PGOPTIONS` не помеха: им задают `search_path`, а не сервер.
+    if (words.some((word) => /^PG[A-Z]+(\+?=|$)/.test(word))) created.clear(); // switched the server
+    // `PGOPTIONS` does not hinder schemas: it sets `search_path` for them, not the server.
     if (words.some((word) => /^PG(?!OPTIONS\b)[A-Z]+(\+?=|$)/.test(word))) schemas.created.clear();
     const named = words[0] === "function"; // `function f { … }`
     const code = codeOf(command);
     const [program, args, chdirs] = unwrap(code);
     const shellDir = dirs[0] ?? ctx.cwd;
-    // `env -C`, `uv --directory` и `poetry -C` меняют папку команды, но не оболочки: `$PWD`, `$( … )` и `>` считаются от прежней.
+    // `env -C`, `uv --directory`, `poetry -C` move the command, not the shell: `$PWD`, `$( … )`, `>` keep the old folder.
     const dir = chdirs.reduce((from, to) => changeDir([to], from, ctx.cwd), shellDir);
     const expanded = (list: string[]) =>
       dir === shellDir ? list : list.map((word) => word.replace(/\$\{?PWD\}?/g, () => masked(shellDir)));
     const paths = expanded(args);
     const substituted: Search[] = [];
-    // Перенаправление после `)` — ещё та же подоболочка.
+    // A redirection after `)` is still the same subshell.
     if (!piped && !(previous?.close && !words.length)) feed = groups.at(-1)?.input ?? stdin;
     const input = feed;
-    // Подстановка наследует вход команды и может отдать его своими словами: `rm $(cat)`, `echo $(xargs rm)`.
+    // A substitution inherits the command's input and may pass it on as its words: `rm $(cat)`, `echo $(xargs rm)`.
     for (const inner of substitutions) {
       found.push(classifyScript(inner, ctx, shellDir, substituted, new Map(variables), input));
       substituted.push(...input);
     }
     const fed = [...substituted, ...referenced([...words, ...redirects, ...heredocs], variables)];
-    searches.push(...fed); // `$(echo $(find …))`: найденное уходит и дальше наружу
+    searches.push(...fed); // `$(echo $(find …))`: the found files also go further out
     for (const search of fed) found.push(consumed(applied(code), search, ctx));
     assign(program === "" ? words : /^(export|local|declare|typeset|readonly)$/.test(program) ? args : [],
       command.arrays, substituted, variables);
-    // `code` и `args` — ещё и с разобранным значением `env -S`: в `words` оно одно слово.
-    // Только сам скрипт вызова, вне скобок и составных: в `sh -c`, `$( … )` и прочих вложенных `.claude` не читаем.
+    // `code` and `args` also with the split `env -S` value: in `words` it is one word.
+    // Only the call's own script, outside brackets and compounds: no `.claude` reads in `sh -c`, `$( … )`, nesting.
     const reading = top && !writes && !lost && !open && !groups.length && readingPipeline(commands, index);
     if (expanded([...words, ...code, ...args, ...command.patterns]).some((word) =>
       isProtected(word, dir, ctx.cwd) && !(reading && (ownClaude(word, dir, ctx.cwd) ||
@@ -1672,7 +1672,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     const certain = words[0] === "cd" && !args.some((arg) => arg === "-" || /^~(?!\/|$)|\$(?!\{?(HOME|PWD)\b)/.test(arg));
     lost ||= program === "." || (!certain && words.some((word) => /^(cd|pushd|popd|eval|source)$/.test(word)));
     if (redirects.some((word) => isProtected(word, shellDir, ctx.cwd))) found.push("irreversible");
-    // `>` считается от папки оболочки, файлы программы — от её собственной.
+    // `>` counts from the shell folder, the program's files from its own.
     for (const [base, targets] of [[shellDir, command.outputs], [dir, writtenBy(program, paths)]] as const) {
       for (const target of targets.flatMap((target) => braces(target, ctx.cwd))) {
         found.push(placeCategory(posix.relative(ctx.cwd, resolveTarget(base, target)), ctx));
@@ -1681,18 +1681,18 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     if (hitsAbove(program, paths, dir, ctx.cwd)) found.push("irreversible");
     const targets = removed(program, paths, dir, ctx.cwd);
     if (targets.some((target) => hitsTracked(target, ctx))) found.push("delete");
-    // Папка `.git` или всё внутри неё: с ней уходит история.
+    // The `.git` folder or everything inside it: the history goes with it.
     if (targets.some((target) => /\/\.git(\/\*+)?$/.test(target))) found.push("irreversible");
     const sql = SQL_CLIENT.test(program);
-    if (sql) { // `cat <<EOF | psql` — heredoc у соседа по конвейеру
+    if (sql) { // `cat <<EOF | psql`: the heredoc is on the pipeline neighbour
       schemas.server = program === "psql" ? psqlServer(args) : "";
-      // Аргументы первыми: `-c` выполняется без чтения входа, и `create` со входа его не оправдывает.
+      // Arguments first: `-c` runs without reading input, and a `create` from input does not excuse it.
       found.push(destructiveSql([...args, ...standardInput(heredocs, piped), ...(piped?.heredocs ?? [])],
-        program === "mysql" ? undefined : schemas)); // в mysql схема — это база
+        program === "mysql" ? undefined : schemas)); // in mysql a schema is a database
     }
     if (program === "find" && findRuns(paths, REMOVERS) && findsTracked(paths, dir, ctx)) found.push("delete");
     if (code.some((word) => posix.basename(word) === "xargs")) {
-      // `find … | xargs rm`: найденное получает программа после `xargs`.
+      // `find … | xargs rm`: the program after `xargs` gets the found files.
       for (const search of feed) found.push(consumed(applied(code), search, ctx));
     }
     const takes = code.some((word) => PLACEHOLDER.test(word));
@@ -1711,11 +1711,11 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     const database = databaseOf(words);
     const temporary = words[0] === "dropdb" && database !== null && created.delete(database);
     if (words[0] === "createdb" && database !== null && binding) created.add(database);
-    const category = temporary || sql ? null : inspect(code); // SQL уже разобран выше
+    const category = temporary || sql ? null : inspect(code); // SQL is already parsed above
     found.push(category === "dependency" && installsOutside(code, known, ctx.cwd) ? null : category);
     if (words[0] === "cd" && binding && !args.includes("-")) sure = knownFolder(known, positional(args)[0] ?? "~");
     else if (words.some((word) => /^(cd|pushd|popd)$/.test(word))) sure = undefined;
-    // `eval` и `source` меняют и папку оболочки, и окружение с адресом сервера: дальше ничего не достоверно.
+    // `eval` and `source` also change the shell folder and the env with the server address: nothing holds after.
     if (/^(eval|source|\.)$/.test(program)) {
       sure = undefined;
       created.clear();
@@ -1726,9 +1726,9 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     feed = [...feed, ...printed];
     searches.push(...printed);
 
-    // Кавычки после разбора не различить: `$PWD` во вложенном скрипте — папка обёртки (`'…'`) или оболочки (`"…"`),
-    // поэтому проверяем оба прочтения.
-    // Вход команды достаётся скрипту из `-c` и `eval`; в остальных случаях вход оболочки — сам скрипт.
+    // Quotes are lost after parsing: `$PWD` in a nested script is the wrapper's folder (`'…'`) or shell's (`"…"`),
+    // so we check both readings.
+    // The command's input goes to the script from `-c` and `eval`; otherwise the shell's input is the script itself.
     const runs = (scripts: string[], stdin: Search[]) => {
       const output: Search[] = [];
       for (const inner of new Set([...scripts, ...expanded(scripts)])) {
@@ -1743,7 +1743,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
         heredocs.some((body) => PROTECTED.some((pattern) => pattern.test(body.replaceAll("\\/", "/"))))) {
       found.push("irreversible");
     }
-    // Команда после `find -exec` — по той же таблице, и скрипт из её `sh -c` тоже.
+    // The command after `find -exec` follows the same table, and so does a script from its `sh -c`.
     for (const exec of program === "find" ? execs(args) : []) {
       found.push(inspect(exec), classifyPackageScript(exec, ctx, dir, [], []));
       const [run, runArgs] = unwrap(exec);
@@ -1751,11 +1751,11 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
       if (inner !== null) runs([inner], []);
     }
 
-    // Составная команда в конвейере, фоне и тело функции папку наружу не меняют.
-    // `{` функции может стоять на следующей строке после `function f`.
+    // A compound command in a pipeline or background, and a function body, do not change the folder outside.
+    // A function's `{` may be on the line after `function f`.
     const body = named || command.definition || command.coproc || (previous?.words[0] === "function" && previous.words.length === 2);
-    let grouped = open > 0; // команда открывает `( … )` или составную: сама она не звено конвейера
-    let outer = open === 0; // тело изолирует только внешняя составная: `cd` во вложенной действует до конца тела
+    let grouped = open > 0; // the command opens `( … )` or a compound: itself it is not a pipeline link
+    let outer = open === 0; // only the outer compound isolates the body: a nested `cd` lasts to the body's end
     for (const word of keywords(code)) {
       if (OPENERS.has(word)) {
         grouped = true;
@@ -1774,11 +1774,11 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
         if (before && (before.isolated || op === "|" || op === "&")) ({ dirs, list } = before);
       }
     }
-    // Найденное, попавшее в переменную не присваиванием: дальше оно идёт за `$имя`, и после цикла тоже.
-    // `printf` со входа не читает: в переменную идёт только то, что есть в его словах.
+    // Found files put into a variable without assignment: they go on behind `$name`, after the loop too.
+    // `printf` reads no input: only what is in its words goes into the variable.
     const taken = ["for", "select", "printf"].includes(program) ? fed
       : [...fed, ...(piped ? input : stdin), ...compounds.flatMap((compound) => compound.feeds)];
-    // `mapfile -O` прежнее значение не стирает.
+    // `mapfile -O` does not erase the old value.
     const appends = (program === "mapfile" || program === "readarray") &&
       args.some((arg) => /^-[^dnOsuCc]*O/.test(arg));
     for (const target of filled(program, args)) {
@@ -1792,7 +1792,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
       [dirs, list] = subshells.pop() ?? [dirs, list];
       closeGroup();
     }
-    // Конвейер кончился — его вывод уходит на выход объемлющей группы.
+    // The pipeline ended: its output goes to the output of the enclosing group.
     if (op !== "|") groups.at(-1)?.output.push(...feed);
     if (op === ";" || op === "&") list = dirs;
     previous = command;
@@ -1801,8 +1801,8 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
 }
 
 /**
- * `env -S 'git${X} push'`: env раскроет чужую переменную, возможно в пустоту. Проверяем оба прочтения — как
- * написано (переменная может нести найденное `find`) и без неё.
+ * `env -S 'git${X} push'`: env expands a foreign variable, possibly to nothing. We check both readings: as
+ * written (the variable may carry `find` results) and without it.
  */
 function classifyCommand(script: string, ctx: WatchContext): Category | null {
   Object.assign(envReading, { drop: false, seen: false });
@@ -1817,20 +1817,20 @@ function classifyCommand(script: string, ctx: WatchContext): Category | null {
   return strictest([written, read()]);
 }
 
-// --- инструменты, кроме Bash
+// --- tools other than Bash
 
-/** Поля `package.json`, которые меняют набор или версии зависимостей. */
+/** `package.json` fields that change the set or versions of dependencies. */
 const PACKAGE_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
   "bundleDependencies", "bundledDependencies", "overrides", "resolutions"];
 
-/** JSON с отсортированными ключами: перестановка строк — не изменение. */
+/** JSON with sorted keys: reordering lines is not a change. */
 function canonical(value: unknown): string {
   return JSON.stringify(value, (_, item: unknown) => item && typeof item === "object" && !Array.isArray(item)
     ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
     : item);
 }
 
-/** Зависимости из `package.json`; null — это не JSON. */
+/** Dependencies from `package.json`; null means it is not JSON. */
 function packageDependencies(text: string): string | null {
   let json: unknown;
   try {
@@ -1840,16 +1840,16 @@ function packageDependencies(text: string): string | null {
   }
   const fields = Object(json) as Record<string, unknown>;
   const values = [...PACKAGE_FIELDS.map((name) => fields[name]), Object(fields.pnpm).overrides];
-  // Пустая секция — то же, что отсутствующая.
+  // An empty section is the same as a missing one.
   return canonical(values.map((value) => (canonical(value ?? {}) === "{}" ? null : value)));
 }
 
-/** Строки, комментарии, пробелы, скобки, перевод строки, прочее. */
+/** Strings, comments, spaces, brackets, newline, the rest. */
 const TOML_TOKEN =
   /("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'[^'\n]*')|(#[^\n]*)|([ \t\r]+)|([[{])|([\]}])|(\n)|([^])/g;
 const TOML_KEY = /^(?:"(?:\\.|[^"\\])*"|'[^']*'|[^="'])*/;
 
-/** Записи о зависимостях из `Cargo.toml` без комментариев и оформления. Разбор без библиотеки, по строкам TOML. */
+/** Dependency entries of `Cargo.toml` without comments and formatting. Parsed without a library, by TOML lines. */
 function cargoDependencies(text: string): string {
   const statements: string[] = [];
   let statement = "";
@@ -1872,14 +1872,14 @@ function cargoDependencies(text: string): string {
     const keys = (TOML_KEY.exec(full)?.[0].match(/"[^"]*"|'[^']*'|[^."']+/g) ?? []).map((key) =>
       key.replace(/^["']|["']$/g, ""));
     const at = keys.findIndex((key) => /^((dev|build)[-_])?dependencies$/.test(key));
-    // Голый заголовок `[dependencies]` ничего не добавляет, а `[dependencies.serde]` — добавляет.
+    // A bare `[dependencies]` header adds nothing, while `[dependencies.serde]` does.
     const dependency = at >= 0 && (!header || at < keys.length - 1);
     if (dependency || keys[0] === "patch" || keys[0] === "replace") found.push(full);
   }
   return found.sort().join("\n");
 }
 
-/** Текст файла после `Write` или `Edit`; неудачная правка файл не меняет. */
+/** File text after `Write` or `Edit`; a failed edit does not change the file. */
 function edited(tool: string, input: Record<string, unknown>, before: string): string {
   if (tool === "Write") return String(input.content ?? "");
   const [from, to] = [input.old_string, input.new_string].map((text) => String(text ?? "").replace(/\r\n/g, "\n"));
@@ -1896,33 +1896,33 @@ function changesDependencies(tool: string, input: Record<string, unknown>, path:
   const after = edited(tool, input, before);
   if (file === "Cargo.toml") return cargoDependencies(before) !== cargoDependencies(after);
   const [old, next] = [packageDependencies(before), packageDependencies(after)];
-  // Сломанный JSON не сравнить: иначе зависимость прошла бы за две правки.
+  // Broken JSON cannot be compared: otherwise a dependency would get through in two edits.
   return old === null || next === null ? before !== after : old !== next;
 }
 
-/** Файл есть, меняется, и без строк `import … from …` он тот же (ADR-0032). */
+/** The file exists, changes, and without `import … from …` lines it is the same (ADR-0032). */
 function changesOnlyImports(tool: string, input: Record<string, unknown>, path: string, ctx: WatchContext): boolean {
   const text = ctx.readFile(path);
   if (text === null) return false;
-  const before = tool === "Edit" ? text.replace(/\r\n/g, "\n") : text; // `edited` сравнивает Edit без `\r`
+  const before = tool === "Edit" ? text.replace(/\r\n/g, "\n") : text; // `edited` compares Edit without `\r`
   const after = edited(tool, input, before);
   return before !== after && withoutImports(before) === withoutImports(after);
 }
 
-/** Правка кода вне `apiPaths` меняет набор строк с маршрутом `/api/` (ADR-0032). */
+/** A code edit outside `apiPaths` changes the set of lines with an `/api/` route (ADR-0032). */
 function changesRoutes(tool: string, input: Record<string, unknown>, path: string, ctx: WatchContext): boolean {
   if (tool === "NotebookEdit") return false;
   const local = posix.relative(ctx.cwd, path);
   if (!inProject(local) || !CODE.test(local) || TEST.test(local)) return false;
   const text = ctx.readFile(path);
-  // Файла не прочитать — `Edit` сравниваем по его фрагментам.
+  // The file cannot be read: compare `Edit` by its fragments.
   const [before, after] = text === null && tool === "Edit"
     ? [String(input.old_string ?? ""), String(input.new_string ?? "")]
     : [text ?? "", edited(tool, input, text ?? "")];
   return routeLines(before) !== routeLines(after);
 }
 
-/** `Write`, `Edit`, `NotebookEdit`: категория по пути, маршрутам и изменению зависимостей. */
+/** `Write`, `Edit`, `NotebookEdit`: category by path, routes and dependency changes. */
 function classifyEdit(tool: string, input: Record<string, unknown>, ctx: WatchContext): Category | null {
   const target = tool === "NotebookEdit" ? input.notebook_path : input.file_path;
   if (typeof target !== "string") return null;
@@ -1938,7 +1938,7 @@ function classifyEdit(tool: string, input: Record<string, unknown>, ctx: WatchCo
   ]);
 }
 
-/** Пути, которые называет вход инструмента. Содержимое файлов и шаблоны поиска — не пути. */
+/** Paths named by a tool's input. File contents and search patterns are not paths. */
 function toolPaths(tool: string, input: Record<string, unknown>, cwd: string): string[] {
   const paths = [input.file_path, input.notebook_path, input.path].filter((path) => typeof path === "string");
   if (tool === "Glob" && typeof input.pattern === "string") {
@@ -1948,7 +1948,7 @@ function toolPaths(tool: string, input: Record<string, unknown>, cwd: string): s
   return paths;
 }
 
-/** Инструмент только читает. `..` после glob в шаблоне схлопывается не так, как его обходят на диске. */
+/** The tool only reads. `..` after a glob in a pattern collapses differently from how it is walked on disk. */
 function readsOnly(tool: string, input: Record<string, unknown>): boolean {
   return READING_TOOLS.includes(tool) && !(tool === "Glob" && String(input.pattern).includes(".."));
 }
@@ -1968,8 +1968,8 @@ export const classify: Classify = ({ tool, input }, ctx) => {
 };
 
 /**
- * `irreversible` только из-за чтения защищённых путей: Claude получает отказ без `held` (ADR-0032). Любая другая
- * причина или сомнение — false.
+ * `irreversible` only because of reading protected paths: Claude gets a refusal without `held` (ADR-0032). Any
+ * other reason or doubt: false.
  */
 export function onlyReads(call: Parameters<Classify>[0], ctx: WatchContext): boolean {
   if (classify(call, ctx) !== "irreversible") return false;

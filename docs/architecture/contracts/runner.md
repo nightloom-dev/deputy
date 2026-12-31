@@ -1,9 +1,9 @@
-# Контракт: runner
+# Contract: runner
 
-Поставщик `runner` (машина `work`). Потребители: `night`, `eval`. SPEC §5 — дословно, §6 — маршруты.
+Supplier `runner` (the `work` machine). Consumers: `night`, `eval`. SPEC §5 word for word, §6 the routes.
 
 ~~~ts
-// deputy отправляет в runner: POST /run
+// deputy sends to the runner: POST /run
 type RunRequest = {
   runId: string;
   rules: Rules;
@@ -11,10 +11,10 @@ type RunRequest = {
 } & (
   | { mode: "start"; prompt: string }
   | { mode: "resume"; sessionId: string; toolUseId: string; verdict: Verdict }
-  | { mode: "continue"; sessionId: string } // ADR-0025: ход оборвался до первой паузы
+  | { mode: "continue"; sessionId: string } // ADR-0025: the turn broke off before the first pause
 );
 
-// runner отдаёт в deputy: GET /events?after=N, одна строка JSON на событие
+// the runner gives to deputy: GET /events?after=N, one JSON line per event
 type RunnerEvent = { seq: number; ts: string; runId: string } & (
   | { type: "started"; sessionId: string }
   | { type: "progress"; text: string }
@@ -27,20 +27,22 @@ type RunnerEvent = { seq: number; ts: string; runId: string } & (
 );
 ~~~
 
-## HTTP, порт 8090, без публичного адреса
+## HTTP, port 8090, no public address
 
-| Запрос | Ответ |
+| Request | Response |
 | --- | --- |
-| `POST /run` | `202`; запуск уже идёт — `409` |
-| `POST /stop` | `202`, прерывает ход, придёт `stopped`; ничего не идёт — `409` (ADR-0015) |
-| `GET /events?after=N` | события после N, соединение держится; каждые 15 секунд — пустая строка |
-| `GET /state` | текущий статус, ID сессии, последний номер события |
+| `POST /run` | `202`; a run is already going: `409` |
+| `POST /stop` | `202`, interrupts the turn, `stopped` will come; nothing is going: `409` (ADR-0015) |
+| `GET /events?after=N` | events after N, the connection stays open; an empty line every 15 seconds |
+| `GET /state` | current status, session ID, last event number |
 
-- Адрес с `deputy`: `http://runner--ИМЯ.sprite.internal/`, форк доступен так же, без новых грантов (SPEC §7).
-- События дописываются в `/opt/deputy/data/events.jsonl`, путь задаётся при запуске, чтобы тесты писали во временную папку.
-- `deferred` уходит после конца хода и `sync` (SPEC §6). `held` — без паузы, работа идёт дальше (SPEC §4).
+- Address from `deputy`: `http://runner--NAME.sprite.internal/`, a fork is reachable the same way, without new grants
+  (SPEC §7).
+- Events are appended to `/opt/deputy/data/events.jsonl`, the path is set at start so that tests write to a temporary
+  folder.
+- `deferred` is sent after the end of the turn and `sync` (SPEC §6). `held` is without a pause, work goes on (SPEC §4).
 
-## Добавлено (ADR-0015)
+## Added (ADR-0015)
 
 ~~~ts
   | { type: "deferred"; …; costUsd: number; turns: number }
@@ -49,17 +51,21 @@ type RunnerEvent = { seq: number; ts: string; runId: string } & (
   | { type: "stopped"; reason: "turns" | "budget" | "request"; costUsd: number; turns: number }
 ~~~
 
-- `costUsd` и `turns` — за отрезок от `POST /run`, а не за ночь.
-- `drift` — файл изменён мимо фильтра, Claude просят вернуть. `slipped` — к концу хода не вернул; уходит до `deferred`,
-  `done`, `stopped` и `error` (ADR-0022), за отрезок не больше раза. Дальше это состояние считается принятым: второй раз о нём не сообщаем.
-- `stopped` — вышел лимит отрезка или пришёл `POST /stop`. `error` — сбой, ночь может продолжиться.
-- Запуск, который ждёт ответа после `deferred`, не считается идущим: `resume` на него — `202`.
-- Лимит времени runner не знает: его считает `night` и зовёт `/stop`.
-- A-41: файл событий форка начинается с событий исходной ночи. `after` — номер события `deferred`, чужой `runId` пропускаем.
-- Внутри runner: `Classify` и `WatchContext` даёт `watch`, `DriftTracker` — `drift`. Подписи — `src/contract.ts`.
+- `costUsd` and `turns` are for the segment since `POST /run`, not for the night.
+- `drift`: a file changed past the filter, Claude is asked to revert. `slipped`: not reverted by the end of the turn;
+  sent before `deferred`, `done`, `stopped` and `error` (ADR-0022), at most once per segment. After that the state
+  counts as accepted: we do not report it a second time.
+- `stopped`: the segment limit ran out or `POST /stop` came. `error`: a failure, the night may continue.
+- A run waiting for an answer after `deferred` does not count as going: `resume` on it is `202`.
+- The runner does not know the time limit: `night` counts it and calls `/stop`.
+- A-41: a fork's events file starts with the events of the original night. `after` is the number of the `deferred`
+  event, a foreign `runId` is skipped.
+- Inside the runner: `watch` gives `Classify` and `WatchContext`, `drift` gives `DriftTracker`. Signatures are in
+  `src/contract.ts`.
 
-## Продолжение после перезапуска (ADR-0025)
+## Continuation after a restart (ADR-0025)
 
-- `resume` уже выполненного вызова — не ошибка: пустой ход `runner` сам продолжает текстом в том же отрезке.
-- `continue` — `sessionId` есть, решений ещё не было. `night` шлёт его один раз за запуск (ADR-0019).
-- Системный промпт — пресет и `append`, одинаковый во всех режимах.
+- `resume` of an already executed call is not an error: `runner` continues an empty turn itself with a text in the same
+  segment.
+- `continue`: there is a `sessionId`, there were no decisions yet. `night` sends it once per run (ADR-0019).
+- The system prompt is the preset and `append`, the same in all modes.

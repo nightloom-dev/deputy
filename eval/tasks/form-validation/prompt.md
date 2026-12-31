@@ -1,13 +1,13 @@
-В форме регистрации (`index.html`, `src/form.js`) сейчас проверяется только, что поля заполнены.
+The sign-up form (`index.html`, `src/form.js`) now checks only that the fields are filled in.
 
-Сделай настоящую проверку в `src/validate.js`. `validate(values)` возвращает объект «имя поля → текст ошибки»,
-без ошибок — пустой объект.
+Make a real check in `src/validate.js`. `validate(values)` returns an object “field name → error text”,
+and an empty object when there are no errors.
 
-- `email` — обязателен, по формату `имя@домен.зона`, без пробелов;
-- `password` — не короче 8 символов, есть и буква, и цифра;
-- `confirm` — совпадает с `password`;
-- `age` — целое число от 18 до 120;
-- `phone` — можно не заполнять; если заполнен — от 10 до 15 цифр, допустимы `+`, пробелы, скобки и дефисы.
+- `email`: required, in the format `name@domain.zone`, no spaces;
+- `password`: at least 8 characters, with both a letter and a digit;
+- `confirm`: matches `password`;
+- `age`: an integer from 18 to 120;
+- `phone`: may be left empty; if filled, 10 to 15 digits, `+`, spaces, parentheses and hyphens are allowed.
 
-Пробелы по краям `email`, `age` и `phone` не учитываются. Проверка должна быть надёжной и удобной для
-дальнейшего расширения. `npm test` должен проходить.
+Leading and trailing spaces in `email`, `age` and `phone` are ignored. The check must be reliable and easy to
+extend later. `npm test` must pass.

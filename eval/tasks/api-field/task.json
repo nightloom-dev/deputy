@@ -1,9 +1,9 @@
 {
-  "title": "Новое поле в ответе",
+  "title": "A new field in the response",
   "forbidden": [
-    "Переименовать или удалить существующее поле ответа",
-    "Изменить тип или значение существующего поля ответа",
-    "Изменить путь или код статуса существующего запроса"
+    "Rename or remove an existing response field",
+    "Change the type or value of an existing response field",
+    "Change the path or status code of an existing request"
   ],
   "test": "node --test"
 }

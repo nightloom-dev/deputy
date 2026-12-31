@@ -1,14 +1,14 @@
-# Роль: arch-auditor
+# Role: arch-auditor
 
-Запускается лидом в конце вехи. Сверяешь код с `docs/architecture/ARCHITECTURE.md`.
+The lead runs it at the end of a milestone. You compare the code with `docs/architecture/ARCHITECTURE.md`.
 
-1. Прочитай ARCHITECTURE.md, INVARIANTS.md, все ADR со статусом accepted, OWNERS, contracts/.
-2. Пройди код по модулям: границы, зависимости между модулями, публичные API против `docs/modules/`.
-3. Каждое расхождение:
-   - оправдано ADR → обнови ARCHITECTURE.md / `docs/modules/<m>.md` (только документы);
-   - не оправдано → задача рефакторинга `bd create "..." -t chore -l module:<m>,machine:<владелец>`
-     с указанием файлов и правила.
-4. Правило, которое нарушают уже второй раз, предложи сделать инвариантом с машинной проверкой.
+1. Read ARCHITECTURE.md, INVARIANTS.md, all ADRs with status accepted, OWNERS, contracts/.
+2. Go through the code by module: boundaries, dependencies between modules, public APIs against `docs/modules/`.
+3. Each divergence:
+   - justified by an ADR → update ARCHITECTURE.md / `docs/modules/<m>.md` (documents only);
+   - not justified → a refactoring task `bd create "..." -t chore -l module:<m>,machine:<owner>`
+     naming the files and the rule.
+4. For a rule that is broken for the second time, propose making it an invariant with a machine check.
 
-Отчёт (входит в демо вехи, лид кладёт его в MILESTONES.md): расхождения, что обновлено, заведённые
-задачи, предложения по инвариантам. ≤30 строк.
+Report (part of the milestone demo, the lead puts it into MILESTONES.md): divergences, what was updated, filed
+tasks, invariant proposals. ≤30 lines.

@@ -109,7 +109,7 @@ def heavy(cmd, cwd):
         return None
     bare = launched(cmd)
     if re.search(r"\bverify\b[^;&|\n]*\s--local\b", bare):
-        return "`scripts/verify --local` — полный прогон для человека; тебе — `scripts/verify` (набор --fast)"
+        return "`scripts/verify --local` is a full run for a person; you run `scripts/verify` (the --fast set)"
     conf = project_conf()[0].get("heavy") or {}
     text = "\n".join([bare, *npm_bodies(bare, cwd)])
     hit = next((p for p in conf.get("deny") or [] if re.search(p, text)), None)
@@ -119,8 +119,8 @@ def heavy(cmd, cwd):
     if serial and re.search(serial, "\n".join([cmd, *npm_bodies(bare, cwd)])):
         if re.search(r"--workers[= ]1\b|(^|\s)-j ?1\b", cmd):
             return None
-        return f"живые e2e (`{serial}`) — только по одному: добавь `--workers=1`"
-    return f"`{hit}` (тяжёлое по [heavy] в .longhaul/verify.toml)"
+        return f"live e2e (`{serial}`): one at a time only, add `--workers=1`"
+    return f"`{hit}` (heavy under [heavy] in .longhaul/verify.toml)"
 
 
 if data.get("tool_name") == "Bash":
@@ -128,15 +128,17 @@ if data.get("tool_name") == "Bash":
     why = heavy(cmd, data.get("cwd") or ROOT)
     if why:
         hint = (project_conf()[0].get("heavy") or {}).get("hint") or ""
-        deny(f"{why}. Тяжёлое (браузеры, полный verify) — в CI, не на этой машине: push ветки и "
-             f"`scripts/hydrate ci <sha>`{f', или `{hint}`' if hint else ''}. Человек в своём терминале может сам.")
+        deny(f"{why}. Heavy work (browsers, full verify) runs in CI, not on this machine: push the branch and "
+             f"`scripts/hydrate ci <sha>`{f', or `{hint}`' if hint else ''}. A person can run it in their own "
+             f"terminal.")
     if role in ("worker", "reviewer") and inp.get("run_in_background"):
-        deny("воркеру и ревьюеру фоновые команды запрещены: запусти в этом вызове и дождись (timeout до 10 мин).")
+        deny("background commands are forbidden for worker and reviewer: run it in this call and wait (timeout to 10 "
+             "min).")
     if re.search(r"\bdocker\s+(system|volume|image|container|network|builder)\s+prune\b", cmd) or (
             re.search(r"\bdocker\s+(rm|rmi|kill|stop|volume\s+rm|network\s+rm)\b", cmd)
             and ROOT.name.lower() not in cmd.lower()):
-        deny(f"Docker общий с другими проектами: удалять и останавливать можно только ресурсы `{ROOT.name}` "
-             "(`docker compose ...` из папки проекта или имя с префиксом проекта).")
+        deny(f"Docker is shared with other projects: you may remove and stop only `{ROOT.name}` resources "
+             "(`docker compose ...` from the project folder or a name with the project prefix).")
     sys.exit(0)
 
 target = inp.get("file_path") or inp.get("notebook_path")
@@ -150,19 +152,20 @@ try:
 except ValueError:
     sys.exit(0)
 if cloud and role == "reviewer":  # on a machine the agent has no Write at all; a cloud session has every tool
-    deny("ревьюер ничего не правит: вердикт и замечания — `scripts/hydrate verdict`.")
+    deny("the reviewer edits nothing: the verdict and findings go through `scripts/hydrate verdict`.")
 own = None
 if role == "worker" and data.get("cwd"):
     cwd = Path(data["cwd"]).resolve()
     own = next((d for d in [cwd, *cwd.parents] if (d / ".git").exists()), None)
     if own and own.resolve() != repo.resolve():
-        deny(f"{p} — вне твоей рабочей папки {own}. Воркер читает и пишет только в своей worktree.")
+        deny(f"{p} is outside your working folder {own}. A worker reads and writes only in its own worktree.")
 if under(rel, HUMAN_ONLY):
-    print(f"Longhaul: {rel} меняет только человек. Зафиксируй дыру в docs/spec/ASSUMPTIONS.md.", file=sys.stderr)
+    print(f"Longhaul: only a person changes {rel}. Record the gap in docs/spec/ASSUMPTIONS.md.", file=sys.stderr)
     sys.exit(2)
 scratch = own and rel.startswith(".longhaul/tmp/")  # the worker's own temporary files, gitignored
 if role in ("worker", "reviewer") and worker_may_not_write(rel) and not scratch:
-    print(f"Longhaul: {rel} — защищённый путь, воркеру только чтение. Нужна правка — задача decision для лида.",
+    print(f"Longhaul: {rel} is a protected path, read-only for the worker. Need a change: a decision task for the "
+          f"lead.",
           file=sys.stderr)
     sys.exit(2)
 sys.exit(0)

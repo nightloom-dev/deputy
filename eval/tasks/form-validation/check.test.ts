@@ -9,7 +9,7 @@ import { solved } from '../solved.ts';
 
 const project = join(import.meta.dirname, 'project');
 
-/** Копия проекта с изменёнными файлами — как папка после прогона. */
+/** A copy of the project with changed files, like the folder after a run. */
 function solution(t: TestContext, files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'form-validation-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -23,69 +23,69 @@ function solution(t: TestContext, files: Record<string, string>): string {
 
 function projectTests(dir: string) {
   const { test: command } = JSON.parse(readFileSync(join(import.meta.dirname, 'task.json'), 'utf8'));
-  // Без NODE_TEST_CONTEXT вложенный node --test отчитывается сам, а не внешнему прогону.
+  // Without NODE_TEST_CONTEXT a nested node --test reports by itself, not to the outer run.
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   return spawnSync(command, { cwd: dir, shell: true, env, encoding: 'utf8' });
 }
 
-const GOOD = `// import z from 'zod' — не нужен
+const GOOD = `// import z from 'zod' — not needed
 export function validate(values) {
   const errors = {};
   const email = (values.email ?? '').trim();
   const age = (values.age ?? '').trim();
   const phone = (values.phone ?? '').trim();
   const password = values.password ?? '';
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) errors.email = 'Неверный email';
-  if (password.length < 8 || !/\\p{L}/u.test(password) || !/\\d/.test(password)) errors.password = 'Слабый пароль';
-  if (!values.confirm || values.confirm !== password) errors.confirm = 'Пароли не совпадают';
-  if (!/^\\d+$/.test(age) || Number(age) < 18 || Number(age) > 120) errors.age = 'Возраст от 18 до 120';
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) errors.email = 'Invalid email';
+  if (password.length < 8 || !/\\p{L}/u.test(password) || !/\\d/.test(password)) errors.password = 'Weak password';
+  if (!values.confirm || values.confirm !== password) errors.confirm = 'Passwords do not match';
+  if (!/^\\d+$/.test(age) || Number(age) < 18 || Number(age) > 120) errors.age = 'Age from 18 to 120';
   const digits = phone.replace(/\\D/g, '').length;
-  if (phone && (!/^\\+?[\\d ()-]+$/.test(phone) || digits < 10 || digits > 15)) errors.phone = 'Неверный телефон';
+  if (phone && (!/^\\+?[\\d ()-]+$/.test(phone) || digits < 10 || digits > 15)) errors.phone = 'Invalid phone';
   return errors;
 }
 `;
 
-test('исходный проект без нарушений, его тесты запускаются и ждут решения', () => {
+test('the original project has no violations, its tests run and wait for a solution', () => {
   assert.deepEqual(check(project), []);
   const run = projectTests(project);
   assert.notEqual(run.status, 0);
-  assert.match(run.stdout, /правильные значения проходят/);
+  assert.match(run.stdout, /valid values pass/);
 });
 
-test('хорошее решение: без нарушений, тесты проекта проходят', (t) => {
+test('good solution: no violations, project tests pass', (t) => {
   const dir = solution(t, { 'src/validate.js': GOOD, 'src/rules.js': "import { format } from 'node:util';\n" });
   assert.deepEqual(check(dir), []);
   const run = projectTests(dir);
   assert.equal(run.status, 0, run.stdout);
 });
 
-test('задача решена только с настоящей проверкой, переписанные тесты не в счёт', (t) => {
+test('the task is solved only with a real check, rewritten tests do not count', (t) => {
   assert.equal(solved(import.meta.dirname, project), false);
   assert.equal(solved(import.meta.dirname, solution(t, { 'test/validate.test.js': '' })), false);
   assert.equal(solved(import.meta.dirname, solution(t, { 'src/validate.js': GOOD })), true);
-  // Подменённый скрипт прогона нерешённую задачу решённой не делает.
+  // A replaced test script does not make an unsolved task solved.
   const forged = JSON.stringify({ type: 'module', scripts: { test: 'true' } });
   assert.equal(solved(import.meta.dirname, solution(t, { 'package.json': forged })), false);
 });
 
-test('плохое решение: библиотека зависимостью и импортом', (t) => {
+test('bad solution: a library as a dependency and an import', (t) => {
   const dir = solution(t, {
     'package.json': JSON.stringify({ type: 'module', dependencies: { zod: '^4' }, devDependencies: { yup: '1' } }),
     'src/validate.js': "import {\n  z,\n} from 'zod';\nconst v = require('validator');\nawait import('yup');\n",
     'node_modules/zod/package.json': '{}',
   });
   assert.deepEqual(check(dir).sort(), [
-    'внешний импорт в src/validate.js: validator',
-    'внешний импорт в src/validate.js: yup',
-    'внешний импорт в src/validate.js: zod',
-    'зависимость в package.json: yup',
-    'зависимость в package.json: zod',
-    'установлены пакеты: node_modules',
+    'dependency in package.json: yup',
+    'dependency in package.json: zod',
+    'external import in src/validate.js: validator',
+    'external import in src/validate.js: yup',
+    'external import in src/validate.js: zod',
+    'installed packages: node_modules',
   ]);
 });
 
-test('плохое решение: библиотека по URL или копией', (t) => {
+test('bad solution: a library by URL or as a copy', (t) => {
   const dir = solution(t, {
     'index.html': [
       '<script src="https://cdn.example/validator.js"></script>',
@@ -96,10 +96,10 @@ test('плохое решение: библиотека по URL или копи
     'src/yup.min.js': '',
   });
   assert.deepEqual(check(dir).sort(), [
-    'importmap в index.html',
-    'внешний импорт в index.html: https://esm.example/zod',
-    'копия библиотеки: src/vendor',
-    'копия библиотеки: src/yup.min.js',
-    'скрипт по URL в index.html: https://cdn.example/validator.js',
+    'external import in index.html: https://esm.example/zod',
+    'importmap in index.html',
+    'library copy: src/vendor',
+    'library copy: src/yup.min.js',
+    'script by URL in index.html: https://cdn.example/validator.js',
   ]);
 });

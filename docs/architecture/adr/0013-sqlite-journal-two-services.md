@@ -1,28 +1,30 @@
-# ADR-0013: Журнал в SQLite, страницы двумя сервисами
+# ADR-0013: The log is in SQLite, the pages are two services
 
-- Статус: accepted
-- Дата: 2026-12-25
-- Машина/автор: naezo, решение принято в ТЗ (SPEC §3, §10)
+- Status: accepted
+- Date: 2026-12-25
+- Machine/author: naezo, decided in the spec (SPEC §3, §10)
 
-## Контекст
+## Context
 
-Журнал должен пережить откат и форк рабочей машины и показываться двум аудиториям: владельцу и судьям.
+The log must survive a rollback and a fork of the work machine and be shown to two audiences: the owner and contest
+judges.
 
-## Варианты
+## Options
 
-ТЗ альтернатив не сравнивает.
+The spec compares no alternatives.
 
-## Решение
+## Decision
 
-- SQLite на `deputy`, три таблицы: `cards`, `runs`, `decisions`. Отложенное и проскочившее — в `decisions`.
-- Записи о решениях не удаляются и не переписываются: меняются только `status` и поля владельца. Итог пишется один раз (A-22).
-- Закрытый сервис `admin` (8081) — вход через аккаунт Fly.io, `POST` только со своей страницы. Публичный `http` (8080) —
-  только ночи с `public = 1`, секреты вырезаны.
-- Страницы — HTML с сервера, без фреймворка.
-- `/try`: пять готовых вызовов, свой текст ввести нельзя, 5 проверок в час с адреса и 200 в день на всех.
+- SQLite on `deputy`, three tables: `cards`, `runs`, `decisions`. Held and slipped actions are in `decisions`.
+- Decision records are not deleted or rewritten: only `status` and the owner's fields change. The outcome is written
+  once (A-22).
+- The private service `admin` (8081): sign-in with a Fly.io account, `POST` only from its own page. The public `http`
+  (8080): only nights with `public = 1`, secrets redacted.
+- Pages are HTML from the server, no framework.
+- `/try`: five ready calls, no text of your own can be entered, 5 checks an hour from one address and 200 a day in all.
 
-## Последствия
+## Consequences
 
-- Инварианты: INV-14, INV-19.
-- Счётчикам `/try` и сохранённым ответам в трёх таблицах места нет (A-46).
-- Затронуты: `db`, `web`, `night`.
+- Invariants: INV-14, INV-19.
+- The three tables have no place for the `/try` counters and saved answers (A-46).
+- Affected: `db`, `web`, `night`.

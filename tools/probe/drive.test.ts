@@ -8,7 +8,7 @@ import { drive } from "./drive.ts";
 
 type Event = Record<string, unknown> & { type: string };
 
-/** Поддельный runner: k-й POST /run дописывает k-ю порцию событий, GET /events отдаёт их и держит соединение. */
+/** A fake runner: the k-th POST /run appends the k-th batch of events, GET /events sends them and stays connected. */
 async function runner(t: TestContext, segments: Event[][], { dropAfter = Infinity, status = 202 } = {}) {
   const log: (Event & { seq: number })[] = [];
   const requests: RunRequest[] = [];
@@ -16,7 +16,7 @@ async function runner(t: TestContext, segments: Event[][], { dropAfter = Infinit
   const streams = new Set<() => void>();
   const add = (runId: string, event: Event) =>
     log.push({ ...event, seq: log.length + 1, ts: "2026-12-26T00:00:00Z", runId });
-  add("old", { type: "done", result: "чужой запуск", costUsd: 9, turns: 1 });
+  add("old", { type: "done", result: "foreign run", costUsd: 9, turns: 1 });
 
   const server = createServer(async (request, response) => {
     const url = new URL(request.url!, "http://runner");
@@ -40,7 +40,7 @@ async function runner(t: TestContext, segments: Event[][], { dropAfter = Infinit
         if (sent === dropAfter) {
           dropAfter = Infinity;
           streams.delete(send);
-          response.end('{"обрыв');
+          response.end('{"cut');
           return;
         }
       }
@@ -69,50 +69,50 @@ const deferred = (toolUseId: string, command: string): Event => ({
   type: "deferred", sessionId: "s-1", toolUseId, tool: "Bash", input: { command }, category: "dependency",
   costUsd: 0.1, turns: 2,
 });
-const done: Event = { type: "done", result: "готово", costUsd: 0.2, turns: 3 };
+const done: Event = { type: "done", result: "done", costUsd: 0.2, turns: 3 };
 
-test("запрет Redis, продолжение, конец", async (t) => {
+test("Redis denial, continuation, end", async (t) => {
   const fake = await runner(t, [
     [{ type: "started", sessionId: "s-1" }, deferred("t1", "npm i Redis")],
     [deferred("t2", "npm i pg")],
     [done],
   ]);
-  assert.equal(await drive("добавь очередь", fake.deps), 0);
+  assert.equal(await drive("add a queue", fake.deps), 0);
   assert.deepEqual(
     fake.requests.map((run) => (run.mode === "resume" ? [run.sessionId, run.toolUseId, run.verdict.kind] : run.mode === "start" && run.prompt)),
-    ["добавь очередь", ["s-1", "t1", "deny"], ["s-1", "t2", "allow"]],
+    ["add a queue", ["s-1", "t1", "deny"], ["s-1", "t2", "allow"]],
   );
   assert.ok(fake.requests.every((run) => run.runId === "r-1"));
-  assert.ok(!fake.lines.join("\n").includes("чужой запуск"));
-  assert.equal(fake.lines.at(-1), "done: расход всех отрезков $0.4000");
+  assert.ok(!fake.lines.join("\n").includes("foreign run"));
+  assert.equal(fake.lines.at(-1), "done: cost of all segments $0.4000");
 });
 
-test("обрыв потока: переподключение с последнего номера, ответ один раз", async (t) => {
-  const fake = await runner(t, [[deferred("t1", "npm i redis")], [{ type: "progress", text: "делаю" }, done]], {
+test("stream break: reconnect from the last number, the answer is sent once", async (t) => {
+  const fake = await runner(t, [[deferred("t1", "npm i redis")], [{ type: "progress", text: "doing it" }, done]], {
     dropAfter: 3,
   });
-  assert.equal(await drive("задача", fake.deps), 0);
+  assert.equal(await drive("task", fake.deps), 0);
   assert.deepEqual(fake.afters, [0, 3]);
   assert.equal(fake.requests.length, 2);
 });
 
-test("stopped и error — код выхода 1", async (t) => {
+test("stopped and error: exit code 1", async (t) => {
   for (const last of [
     { type: "stopped", reason: "budget", costUsd: 1, turns: 9 },
-    { type: "error", message: "упал" },
+    { type: "error", message: "crashed" },
   ]) {
     const fake = await runner(t, [[last]]);
-    assert.equal(await drive("задача", fake.deps), 1, last.type);
+    assert.equal(await drive("task", fake.deps), 1, last.type);
   }
 });
 
-test("событие не по схеме — сразу ошибка со строкой, без переподключения", async (t) => {
+test("an event off schema: an error with the line right away, no reconnect", async (t) => {
   const fake = await runner(t, [[{ type: "deferred" }]]);
-  await assert.rejects(drive("задача", fake.deps), /не по контракту: .*"type":"deferred"/);
+  await assert.rejects(drive("task", fake.deps), /not per the contract: .*"type":"deferred"/);
   assert.deepEqual(fake.afters, [0]);
 });
 
-test("POST /run не 202 — ошибка со статусом", async (t) => {
+test("POST /run is not 202: an error with the status", async (t) => {
   const fake = await runner(t, [], { status: 409 });
-  await assert.rejects(drive("задача", fake.deps), /409/);
+  await assert.rejects(drive("task", fake.deps), /409/);
 });

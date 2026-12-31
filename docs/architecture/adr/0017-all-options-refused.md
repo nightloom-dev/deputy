@@ -1,37 +1,40 @@
-# ADR-0017: Владелец отверг все варианты вопроса — наименее отвергнутый и «проверь первым»
+# ADR-0017: The owner rejected every option of a question: the least rejected one and “check first”
 
-- Статус: accepted
-- Дата: 2026-12-26
-- Машина/автор: naezo (лид)
-- Задача: deputy-zsj
+- Status: accepted
+- Date: 2026-12-26
+- Machine/author: naezo (lead)
+- Task: deputy-zsj
 
-## Контекст
+## Context
 
-Правило 6 для вопроса (SPEC §8, A-40) — «лучший из остальных вариантов». Если сумма каждого варианта меньше нуля, в том
-числе когда вариант один, остальных нет. Сейчас `decide` при разных суммах отвечает отвергнутым вариантом как обычным:
-«Ответ по решениям владельца», `needsOwner = false`. Владелец не узнает, что ночь пошла против его карточек.
+Rule 6 for a question (SPEC §8, A-40) is “the best of the other options”. If the sum of every option is below zero,
+including when there is one option, there are no others. Now, with different sums, `decide` answers with a rejected
+option as with an ordinary one: “Answer by the owner's decisions”, `needsOwner = false`. The owner does not learn that
+the night went against their cards.
 
-## Варианты
+## Options
 
-1. `hold`. Самый осторожный, но SPEC §8 откладывает только необратимое и сбой модели (ADR-0008), а этот выбор обратим.
-2. `deny` на вопрос. В таблице SPEC §8 такого исхода у вопроса нет, Claude может задать тот же вопрос снова.
-3. Наименее отвергнутый вариант с «проверь первым» и `needsOwner = true`. Ночь идёт, владелец видит решение первым.
+1. `hold`. The most careful, but SPEC §8 holds only the irreversible and a model failure (ADR-0008), and this choice is
+   reversible.
+2. `deny` on a question. The SPEC §8 table has no such outcome for a question, Claude may ask the same question again.
+3. The least rejected option with “check first” and `needsOwner = true`. The night goes on, the owner sees the decision
+   first.
 
-## Решение
+## Decision
 
-Вариант 3. Вопрос, у каждого варианта сумма меньше нуля:
+Option 3. A question where every option has a sum below zero:
 
-- ответ — вариант с наибольшей суммой, при равных — первый по порядку;
-- `needsOwner = true`, основание `cards`, в `cardIds` — все учтённые карточки, как и сейчас;
-- `reason`: сначала фразы владельца, как и сейчас, затем «Владелец отказывался от всех вариантов, берём наименее
-  отвергнутый, проверь первым: <вариант>». Слов «Ответ по решениям владельца» в этом случае нет.
+- the answer is the option with the largest sum, on equal sums the first in order;
+- `needsOwner = true`, the basis is `cards`, `cardIds` holds all counted cards, as now;
+- `reason`: first the owner's phrases, as now, then “The owner refused every option, we take the least rejected one,
+  check first: <option>”. The words “Answer by the owner's decisions” are absent in this case.
 
-Есть хоть один вариант с суммой ноль — он не отвергнут, действует прежнее правило 6. Для действия ничего не меняется:
-сумма меньше нуля — `deny`, `needsOwner = false`.
+If at least one option has a sum of zero, it is not rejected, and the former rule 6 applies. Nothing changes for an
+action: a sum below zero is `deny`, `needsOwner = false`.
 
-## Последствия
+## Consequences
 
-- Инварианты: нет новых, поведение закрывают тесты `src/deputy/decide.test.ts`.
-- Зависимости: нет.
-- Затронутые модули и контракты: `contracts/decide.md`; код и тесты — `decide`, задача deputy-xpj.12.
-  `src/contract.ts` не меняется.
+- Invariants: no new ones, the tests of `src/deputy/decide.test.ts` cover the behavior.
+- Dependencies: none.
+- Modules and contracts: `contracts/decide.md`; code and tests: `decide`, task deputy-xpj.12.
+  `src/contract.ts` does not change.

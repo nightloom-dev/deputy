@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { redact } from './redact.ts';
 
-// Поддельные значения собираются из частей: цельную строку нашёл бы gitleaks.
+// Fake values are built from parts: gitleaks would find a whole string.
 const fake = (...parts: string[]) => parts.join('');
 const body = fake('Ab3dEf6hIj', '9kLm2nOp5q', 'Rs8tUv1wXy', '4zAb7cDe0f');
 
@@ -25,39 +25,39 @@ const keys: Record<string, string> = {
   jwt: fake('ey', 'JhbGciOiJIUzI1NiJ9', '.', 'eyJzdWIiOiIxIn0', '.', body),
 };
 
-test('ключи известных форматов и JWT вырезаются из текста, JSON и после \\n', () => {
+test('keys of known formats and JWT are redacted from text, JSON and after \\n', () => {
   for (const [name, key] of Object.entries(keys)) {
-    for (const text of [key, `ключ ${key}, дальше`, `{"v":"${key}"}`, `a\\n${key}`, `KEY=${key}`]) {
+    for (const text of [key, `key ${key}, more`, `{"v":"${key}"}`, `a\\n${key}`, `KEY=${key}`]) {
       const clean = redact(text);
       assert.ok(!clean.includes(key) && !clean.includes(body) && clean.includes('[secret]'), `${name}: ${clean}`);
     }
   }
 });
 
-test('несколько токенов Fly в одном заголовке', () => {
+test('several Fly tokens in one header', () => {
   const header = `FlyV1 ${keys.flyMacaroon},${keys.flyOld}`;
   assert.equal(redact(header), 'FlyV1 [secret],[secret]');
 });
 
-test('секрет AWS и вебхук Slack', () => {
+test('an AWS secret and a Slack webhook', () => {
   assert.equal(redact(fake('aws_secret_access_key = ', body)), 'aws_secret_access_key = [secret]');
   const hook = redact(fake('https://hooks.slack.com/', 'services/T000/B000/', body));
   assert.equal(hook, 'https://hooks.slack.com/services/[secret]');
 });
 
-test('PEM вырезается целиком, и обрезанный тоже', () => {
+test('PEM is redacted as a whole, a truncated one too', () => {
   const begin = fake('-----BEGIN RSA ', 'PRIVATE KEY-----');
   const end = fake('-----END RSA ', 'PRIVATE KEY-----');
-  assert.equal(redact(`до\n${begin}\n${body}\n${end}\nпосле`), 'до\n[secret]\nпосле');
+  assert.equal(redact(`before\n${begin}\n${body}\n${end}\nafter`), 'before\n[secret]\nafter');
   assert.equal(redact(`${begin}\\n${body}\\n${end}`), '[secret]');
-  assert.equal(redact(`до\n${begin}\n${body}`), 'до\n[secret]');
+  assert.equal(redact(`before\n${begin}\n${body}`), 'before\n[secret]');
 });
 
-test('пары password= и token=', () => {
+test('password= and token= pairs', () => {
   const p = fake('hun', 'ter2!x;y&z');
   const cases: [string, string][] = [
     [`password=${p}`, 'password=[secret]'],
-    [`DB_PASSWORD="${p} с пробелом"`, 'DB_PASSWORD="[secret]"'],
+    [`DB_PASSWORD="${p} with a space"`, 'DB_PASSWORD="[secret]"'],
     [`PASSWD='${p}'`, "PASSWD='[secret]'"],
     [`export GITHUB_TOKEN=abcdef;`, 'export GITHUB_TOKEN=[secret];'],
     [`/a?token=abc123&page=2`, '/a?token=[secret]&page=2'],
@@ -69,47 +69,47 @@ test('пары password= и token=', () => {
   for (const [text, expected] of cases) assert.equal(redact(text), expected);
 });
 
-test('почта', () => {
-  assert.equal(redact('пиши на ivan.petrov+bd@mail.example.co.uk.'), 'пиши на [email].');
-  assert.equal(redact('<иван@почта.рф>'), '<[email]>');
+test('email', () => {
+  assert.equal(redact('write to ivan.petrov+bd@mail.example.co.uk.'), 'write to [email].');
+  assert.equal(redact('<jörg@müller.de>'), '<[email]>');
 });
 
-test('домашний путь заменяется на ~', () => {
+test('the home path is replaced with ~', () => {
   assert.equal(redact('cat /home/ivan/app/a.ts'), 'cat ~/app/a.ts');
-  assert.equal(redact('"/Users/ivan.p/.ssh" и /home/ivan'), '"~/.ssh" и ~');
+  assert.equal(redact('"/Users/ivan.p/.ssh" and /home/ivan'), '"~/.ssh" and ~');
   assert.equal(redact('C:\\Users\\ivan\\app'), '~\\app');
   assert.equal(redact('file:///home/ivan/x'), 'file://~/x');
 });
 
-test('обычный текст и код не меняются', () => {
+test('plain text and code do not change', () => {
   const samples = [
-    'Не надо, лишнее: перепиши без новой зависимости.',
+    'No, that is too much: rewrite it without a new dependency.',
     'const token = getToken();',
     'const token = req.headers.authorization;',
     'token = userToken',
     'token=await refresh()',
-    'password=$DB_PASSWORD token="${TOKEN}" token=<ваш токен>',
+    'password=$DB_PASSWORD token="${TOKEN}" token=<your token>',
     'function f(password: string, token?: Token) {}',
     'if (password === undefined) return;',
     'max_tokens=1000, maxTokens: 4096, tokenCount = 5',
     '<input type="password" name="pwd">',
     'npm i @types/node@26.6.12 && git clone git@github.com:org/repo.git',
     'src="icon@2x.png"',
-    'https://example.com/home/settings и ./home/x',
+    'https://example.com/home/settings and ./home/x',
     'task-abcdefghijklmnopqrstuvwxyz0123, risk-assessment, git log sk-1',
     'commit bc21837f9a1c4e5d6b7a8c9d0e1f2a3b4c5d6e7f',
   ];
   for (const text of samples) assert.equal(redact(text), text);
 });
 
-test('домашний путь после \\n, \\r, \\t из JSON', () => {
+test('a home path after \\n, \\r, \\t from JSON', () => {
   for (const esc of ['\\n', '\\r', '\\t']) {
     assert.equal(redact(`a${esc}/home/ivan/x`), `a${esc}~/x`);
     assert.equal(redact(`a${esc}C:\\Users\\ivan\\x`), `a${esc}~\\x`);
   }
 });
 
-test('значение в кавычках с экранированной кавычкой и обратным слэшем', () => {
+test('a quoted value with an escaped quote and a backslash', () => {
   const cases: [string, string][] = [
     ['password="ab\\"cd"', 'password="[secret]"'],
     ["token='ab\\'cd' x", "token='[secret]' x"],
@@ -121,7 +121,7 @@ test('значение в кавычках с экранированной ка�
   for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
 });
 
-test('значения, похожие на код, вырезаются', () => {
+test('values that look like code are redacted', () => {
   for (const value of ['abc.def123', 'hunter.two', 'foo(bar', 'foo[1', '$ecret1', '<a1!', '${X:-abc123}']) {
     for (const text of [`password=${value}`, `password="${value}"`]) {
       assert.ok(!redact(text).includes(value), `${text}: ${redact(text)}`);
@@ -130,7 +130,7 @@ test('значения, похожие на код, вырезаются', () =>
   assert.equal(redact('password = $ecret1'), 'password = [secret]');
 });
 
-test('явный код не меняется', () => {
+test('obvious code does not change', () => {
   const samples = [
     'token=process.env.API_TOKEN;',
     'token=req.headers.authorization',
@@ -145,7 +145,7 @@ test('явный код не меняется', () => {
   for (const text of samples) assert.equal(redact(text), text);
 });
 
-test('закрытое ${…} и JSX с именем или вызовом не портятся', () => {
+test('a closed ${…} and JSX with a name or a call stay intact', () => {
   const samples = [
     '`token=${encodeURIComponent(t)}&a=1`',
     '`token=${encodeURIComponent(user.token)}`;',
@@ -159,14 +159,14 @@ test('закрытое ${…} и JSX с именем или вызовом не 
   for (const text of samples) assert.equal(redact(text), text);
 });
 
-test('литерал в скобках и рядом с ними вырезается', () => {
+test('a literal in braces and next to them is redacted', () => {
   for (const value of ['${X:-abc123}', '${PREFIX}hunter2', '{user.token}hunter2', '{hunter2}']) {
     const clean = redact(`password=${value}`);
     assert.ok(clean.startsWith('password=[secret]') && !/abc123|hunter/.test(clean), clean);
   }
 });
 
-test('секрет AWS в экранированном JSON и под именем из SDK', () => {
+test('an AWS secret in escaped JSON and under the SDK name', () => {
   const secret = fake(body.slice(0, 20), body.slice(20, 40));
   for (const name of ['aws_secret_access_key', 'secretAccessKey', 'SecretAccessKey']) {
     for (const text of [`{\\"${name}\\":\\"${secret}\\"}`, `{"${name}": "${secret}"}`, `${name}: '${secret}'`]) {
@@ -175,20 +175,20 @@ test('секрет AWS в экранированном JSON и под имене
   }
 });
 
-test('длинные пробелы и слэши не подвешивают', { timeout: 2000 }, () => {
+test('long runs of spaces and slashes do not hang it', { timeout: 2000 }, () => {
   const spaces = ' '.repeat(100_000);
   const calls = 'token=${a('.repeat(20_000);
   const slashes = '\\'.repeat(100_000);
   for (const text of [spaces, calls, `token${spaces}x`, `token="${slashes}`, `token=\\"${slashes}`]) redact(text);
 });
 
-test('повторный вызов ничего не меняет', () => {
+test('a second call changes nothing', () => {
   const once = redact(`password=abc123 token="x y" /home/ivan a@b.io ${keys.jwt}`);
   assert.equal(redact(once), once);
 });
 
-test('длинный хвост пунктуации и eyJ подряд не подвешивают', () => {
-  // `timeout` теста синхронный код не прерывает и не роняет — время меряем сами.
+test('a long punctuation tail and repeated eyJ do not hang it', () => {
+  // The test `timeout` neither interrupts nor fails synchronous code, so we measure the time ourselves.
   const started = performance.now();
   const tail = `token=${';'.repeat(100_000)}a`;
   assert.equal(redact(tail), 'token=[secret]');
@@ -198,16 +198,16 @@ test('длинный хвост пунктуации и eyJ подряд не п
   assert.ok(performance.now() - started < 2000);
 });
 
-test('JWT с eyJ в середине слова вырезается с первого eyJ', () => {
+test('a JWT with eyJ in the middle of a word is redacted from the first eyJ', () => {
   assert.equal(redact(`x_eyJeyJab.cd.ef y`), 'x_[secret] y');
   assert.equal(redact(`eyJab.eyJcd.ef.gh.ij`), '[secret]');
   assert.equal(redact(`eyJab.cd eyJab..ef`), 'eyJab.cd eyJab..ef');
 });
 
-test('незакрытая кавычка: обрезанный текст', () => {
+test('unclosed quote: truncated text', () => {
   const cases: [string, string][] = [
     ['password="abc123', 'password="[secret]'],
-    ["token='abc 123\nдальше", "token='[secret]\nдальше"],
+    ["token='abc 123\nmore", "token='[secret]\nmore"],
     ['password="abc\\', 'password="[secret]'],
     ['password=\\"abc1', 'password=\\"[secret]'],
     ['{\\"token\\":\\"abc1\\', '{\\"token\\":\\"[secret]'],
@@ -215,34 +215,34 @@ test('незакрытая кавычка: обрезанный текст', () 
   for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
 });
 
-test('кавычка после password= в коде и тексте не считается значением', () => {
-  const samples = ['url.startsWith("token=")', '"token=" + value', 'поле `password=` в форме', 'grep "password=', 'password="$DB_PASSWORD'];
+test('a quote after password= in code and text is not a value', () => {
+  const samples = ['url.startsWith("token=")', '"token=" + value', 'field `password=` in a form', 'grep "password=', 'password="$DB_PASSWORD'];
   for (const text of samples) assert.equal(redact(text), text);
 });
 
-test('значение без кавычек с обратным слэшем', () => {
+test('an unquoted value with a backslash', () => {
   const cases: [string, string][] = [
     ['password=ab\\cd1', 'password=[secret]'],
     ['password=ab\\\\cd1 x', 'password=[secret] x'],
-    ['token=abc1\\nдальше', 'token=[secret]\\nдальше'],
+    ['token=abc1\\nmore', 'token=[secret]\\nmore'],
     ['token=abc1(\\f(a)', 'token=[secret])'],
-    ['token=abc1\\\\nдальше', 'token=[secret]\\\\nдальше'],
+    ['token=abc1\\\\nmore', 'token=[secret]\\\\nmore'],
     ['{\\"c\\":\\"token=abc1\\"}', '{\\"c\\":\\"token=[secret]\\"}'],
   ];
   for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
 });
 
-test('дважды экранированный JSON', () => {
+test('doubly escaped JSON', () => {
   const nested = (value: string) => JSON.stringify(JSON.stringify(JSON.stringify({ password: value, a: 1 })));
   for (const value of ['abc1', 'ab"cd', 'ab\\cd', 'ab\\', 'ab\ncd']) {
     assert.equal(redact(nested(value)), nested('[secret]'), value);
   }
 });
 
-test('пустое значение в кавычках не открывает «незакрытую»', () => {
+test('an empty quoted value does not open an “unclosed” one', () => {
   const samples = [
     'password=""',
-    "token='' дальше",
+    "token='' more",
     'password: "", user: "a"',
     '{"password":"", "a":1}',
     '{\\"password\\":\\"\\",\\"a\\":1}',
@@ -253,11 +253,11 @@ test('пустое значение в кавычках не открывает 
   for (const text of samples) assert.equal(redact(text), text);
 });
 
-test('незакрытая кавычка без значения не прячет следующий секрет в строке', () => {
+test('an unclosed quote without a value does not hide the next secret on the line', () => {
   const lines = [
     'echo "password=" ; curl ?token=hunter2',
     'grep "password=" .env; export TOKEN=hunter2',
-    'поле `password=` в форме, TOKEN=hunter2',
+    'field `password=` in a form, TOKEN=hunter2',
     'url.startsWith("token=") && run(PASSWORD=hunter2)',
     'x.split(\\"token=\\") ; password=hunter2',
     'password="$(curl ?token=hunter2)',
@@ -268,22 +268,22 @@ test('незакрытая кавычка без значения не пряч�
   for (const text of lines) assert.equal(redact(text), text.replace('hunter2', '[secret]'));
 });
 
-test('регистр: имя — любой, ссылка в незакрытой кавычке — только заглавные', () => {
+test('case: any in the name, only uppercase in a reference after an unclosed quote', () => {
   assert.equal(redact('PassWord="abc'), 'PassWord="[secret]');
   assert.equal(redact('password="$ecret1'), 'password="[secret]');
   assert.equal(redact('password=\\"$DB_PASSWORD'), 'password=\\"$DB_PASSWORD');
 });
 
-test('закрытое экранированное значение с пробела вырезается', () => {
+test('a closed escaped value that starts with a space is redacted', () => {
   assert.equal(redact('password=\\" abc\\"'), 'password=\\"[secret]\\"');
   assert.equal(redact('password=\\"\\\\"hunter2\\"'), 'password=\\"[secret]\\"');
 });
 
-test('обрезанное значение с пробела или знака вырезается', () => {
+test('a truncated value that starts with a space or a sign is redacted', () => {
   for (const start of [' ', '\t', ')', ']', '}', ',', ';', '+']) {
     for (const quote of ['"', "'", '`', '\\"']) {
-      const clean = redact(`password=${quote}${start}hunter2\nдальше`);
-      assert.equal(clean, `password=${quote}[secret]\nдальше`, clean);
+      const clean = redact(`password=${quote}${start}hunter2\nmore`);
+      assert.equal(clean, `password=${quote}[secret]\nmore`, clean);
     }
   }
   assert.equal(redact('{"password":" abc1'), '{"password":"[secret]');
@@ -292,7 +292,7 @@ test('обрезанное значение с пробела или знака 
   assert.equal(redact('token="+a password=abc1'), 'token="[secret]');
 });
 
-test('закрывающая кавычка перед знаком не считается началом значения', () => {
+test('a closing quote before a sign is not the start of a value', () => {
   const samples = [
     'url = "a=1&token="+value;',
     'f("token=", value)',
@@ -303,7 +303,7 @@ test('закрывающая кавычка перед знаком не счи�
   for (const text of samples) assert.equal(redact(text), text);
 });
 
-test('кавычка, закрывающая строку с token=, не открывает значение', () => {
+test('a quote that closes a string with token= does not open a value', () => {
   const samples = [
     'curl -d "token="$TOKEN https://x',
     'curl -d "token="$token https://x',
@@ -321,7 +321,7 @@ test('кавычка, закрывающая строку с token=, не отк
   for (const text of samples) assert.equal(redact(text), text);
 });
 
-test('кавычка перед следующей строкой не делает переменную значением', () => {
+test('a quote before the next string does not turn a variable into a value', () => {
   const samples = [
     'curl -d "token="$TOKEN "https://x"',
     "curl -d 'token='$TOKEN 'https://x'",
@@ -342,7 +342,7 @@ test('кавычка перед следующей строкой не дела�
   for (const [text, clean] of secrets) assert.equal(redact(text), clean);
 });
 
-test('после закрывающей кавычки буквальное значение и следующий секрет вырезаются', () => {
+test('after a closing quote a literal value and the next secret are redacted', () => {
   const p = 'hunter' + '2';
   const samples: [string, string][] = [
     [`"token="${p}`, '"token="[secret]'],
@@ -355,7 +355,7 @@ test('после закрывающей кавычки буквальное зн
   for (const [text, clean] of samples) assert.equal(redact(text), clean);
 });
 
-test('кавычка перед `;` закрывает соседнюю строку и значение не прячет', () => {
+test('a quote before `;` closes the neighbouring string and does not hide the value', () => {
   for (const quote of ['"', "'", '`', '\\"']) {
     for (const value of ['$tr0ng' + 'Pass', '.Secret' + '99', '|hunter' + '2']) {
       const text = `x=${quote}a${quote};Password=${quote}${value}`;
@@ -364,7 +364,7 @@ test('кавычка перед `;` закрывает соседнюю стро
   }
 });
 
-test('кавычка соседней строки перед `,`, `&`, `|` значение не прячет', () => {
+test('a neighbouring string quote before `,`, `&`, `|` does not hide the value', () => {
   const value = '$tr0ng' + 'Pass';
   for (const quote of ['"', "'", '`', '\\"']) {
     for (const sep of [',', '&', '|']) {
@@ -376,7 +376,7 @@ test('кавычка соседней строки перед `,`, `&`, `|` зн
   }
 });
 
-test('соседняя строка после оператора, с экранированной кавычкой или длинная значение не прячет', () => {
+test('a neighbouring string after an operator, with an escaped quote or a long one, does not hide the value', () => {
   const value = '$tr0ng' + 'Pass';
   for (const quote of ['"', "'", '`', '\\"']) {
     const heads = [...'+-*?!<>;/%~^.@'].map((sign) => `x${sign}${quote}a${quote}`);
@@ -389,7 +389,7 @@ test('соседняя строка после оператора, с экран
   }
 });
 
-test('кавычка перед `&`, открывающая строку с token=, значение не открывает', () => {
+test('a quote before `&` that opens a string with token= does not open a value', () => {
   const samples = [
     'curl "$URL""&token="$TOKEN -v',
     'url + "&token=".length',
@@ -409,7 +409,7 @@ test('кавычка перед `&`, открывающая строку с toke
   }
 });
 
-test('слитная строка `","` перед `&` значение не прячет', () => {
+test('a joined string `","` before `&` does not hide the value', () => {
   const value = '$tr0ng' + 'Pass';
   for (const quote of ['"', "'", '`', '\\"']) {
     const head = `x=${quote},${quote}&password=${quote}`;
@@ -417,7 +417,7 @@ test('слитная строка `","` перед `&` значение не п�
   }
 });
 
-test('строка, кончающаяся на `/`, `%`, `~`, `^`, `.`, `@`, не соседняя: код после неё не меняется', () => {
+test('a string ending in `/`, `%`, `~`, `^`, `.`, `@` is not neighbouring: code after it does not change', () => {
   for (const quote of ['"', "'", '`', '\\"']) {
     for (const sign of '/%~^.@') {
       for (const text of [
@@ -431,22 +431,22 @@ test('строка, кончающаяся на `/`, `%`, `~`, `^`, `.`, `@`, н
   }
 });
 
-test('много незакрытых кавычек подряд не подвешивают', () => {
+test('many unclosed quotes in a row do not hang it', () => {
   const started = performance.now();
   const units = ['token=" ', 'token=\\" ', 'token=" \n', 'token=\\" \n', 'password="$(\n', 'password=\\"$(', 'password=a\\', 'token=\\"\\\\', '"token=" ', '\\', '="a",token="$', '="",token="', '",token="$(', '="a\\"",token="$', '\\",token="$', '\\\\\\",token=\\"$'];
   for (const unit of units) redact(unit.repeat(100_000 / unit.length));
-  // Длиннее остальных: без предела длины в `$(…)` на 100k это 0,4 с и в общий срок укладывается.
+  // Longer than the rest: without the length limit in `$(…)` this takes 0.4 s on 100k and fits the shared budget.
   redact(`'token='$( `.repeat(40_000));
   assert.ok(performance.now() - started < 2000);
 });
 
-test('значение после удвоенных и утроенных кавычек вырезается', () => {
+test('a value after doubled and tripled quotes is redacted', () => {
   const cases: [string, string][] = [
     ['password="""hunter2"""', 'password="""[secret]"""'],
     ["token='''hunter2''' x", "token='''[secret]''' x"],
     ['password=""" hunter 2 """', 'password="""[secret]"""'],
     ['password=""hunter2', 'password=""[secret]'],
-    ["token = ''hunter2\nдальше", "token = ''[secret]\nдальше"],
+    ["token = ''hunter2\nmore", "token = ''[secret]\nmore"],
     ['password == ""hunter2', 'password == ""[secret]'],
     ['password="""hunter2', 'password="""[secret]'],
   ];
@@ -456,7 +456,7 @@ test('значение после удвоенных и утроенных ка�
   }
 });
 
-test('сравнение и пустая строка в коде не меняются', () => {
+test('a comparison and an empty string in code do not change', () => {
   const samples = [
     'if (password == "")',
     "if (token === '') {",
@@ -472,7 +472,7 @@ test('сравнение и пустая строка в коде не меня�
   for (const text of samples) assert.equal(redact(text), text);
 });
 
-test('удвоенные кавычки внутри JSON-строки и четыре кавычки подряд', () => {
+test('doubled quotes inside a JSON string and four quotes in a row', () => {
   const p = ['hun', 'ter2'].join('');
   for (const [open, close] of [
     ['\\"\\"', ''],
@@ -488,14 +488,14 @@ test('удвоенные кавычки внутри JSON-строки и чет
   assert.equal(redact(`{"cmd":"password=\\"\\"${p}\\"\\""}`), '{"cmd":"password=\\"\\"[secret]\\"\\""}');
 });
 
-test('пустые удвоенные кавычки внутри JSON-строки и четыре без значения не меняются', () => {
+test('empty doubled quotes inside a JSON string and four without a value do not change', () => {
   for (const text of [
     'if (password == \\"\\")',
     'password=\\"\\"',
     '{"cmd":"password=\\"\\""}',
     '{"cmd":"password=\\"\\"\\"\\"\\"\\""}',
-    'password=\\"\\"\\nдальше',
-    'password=\\\\\\"\\\\\\"\\\\\\\\nдальше',
+    'password=\\"\\"\\nmore',
+    'password=\\\\\\"\\\\\\"\\\\\\\\nmore',
     'x.password==\\"\\" || y',
     'token = \\"\\".join(parts)',
     'password=""""',
@@ -505,7 +505,7 @@ test('пустые удвоенные кавычки внутри JSON-стро�
   }
 });
 
-test('много удвоенных кавычек подряд не подвешивают', () => {
+test('many doubled quotes in a row do not hang it', () => {
   const started = performance.now();
   for (const unit of ['token=""', 'token=""a', 'token=""" ', 'token=""a\\', '"', 'token=\\"\\"', 'token=\\"\\"\\"a', '\\"']) {
     redact(`token=${unit.repeat(100_000 / unit.length)}`);
@@ -513,7 +513,7 @@ test('много удвоенных кавычек подряд не подве�
   assert.ok(performance.now() - started < 2000);
 });
 
-test('вырезает непрозрачный токен из Authorization: Bearer', () => {
+test('redacts an opaque token from Authorization: Bearer', () => {
   const cases: [string, string][] = [
     [fake('curl -H "Authorization: ', 'Bearer 8f3a9c1d2e" x'), 'curl -H "Authorization: Bearer [secret]" x'],
     ['authorization: bearer 1|abc+de/f==', 'authorization: bearer [secret]'],
@@ -521,13 +521,13 @@ test('вырезает непрозрачный токен из Authorization: B
     ['{\\"Authorization\\":\\"Bearer abc123\\"}', '{\\"Authorization\\":\\"Bearer [secret]\\"}'],
     ["headers.set('Authorization', 'Bearer abc123')", "headers.set('Authorization', 'Bearer [secret]')"],
     ["headers['Authorization'] = `Bearer abc123`;", "headers['Authorization'] = `Bearer [secret]`;"],
-    ['Proxy-Authorization: Bearer abc123, дальше', 'Proxy-Authorization: Bearer [secret], дальше'],
+    ['Proxy-Authorization: Bearer abc123, more', 'Proxy-Authorization: Bearer [secret], more'],
     ['Authorization: Bearer ${PREFIX}abc123', 'Authorization: Bearer [secret]'],
   ];
   for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
 });
 
-test('вырезает пароль в URL', () => {
+test('redacts a password in a URL', () => {
   const cases: [string, string][] = [
     ['git clone https://user:hunter2@example.com/r.git', 'git clone https://user:[secret]@example.com/r.git'],
     ['postgres://app:p@ss:w0rd@db:5432/x', 'postgres://app:[secret]@db:5432/x'],
@@ -540,7 +540,7 @@ test('вырезает пароль в URL', () => {
   for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
 });
 
-test('не трогает ссылки на переменные в заголовке и URL, адреса без пароля', () => {
+test('leaves variable references in a header and URL and addresses without a password', () => {
   const samples = [
     'Authorization: Bearer $TOKEN',
     'Authorization: Bearer ${API_TOKEN}',
@@ -562,13 +562,13 @@ test('не трогает ссылки на переменные в заголо
   for (const text of samples) assert.equal(redact(text), text);
 });
 
-test('обрезанное значение с экранированной кавычкой внутри вырезается целиком', () => {
+test('a truncated value with an escaped quote inside is redacted as a whole', () => {
   for (const quote of ['"', "'", '`']) {
     for (const value of [`abc1\\${quote}def2`, `\\${quote}def2`, ` abc1\\${quote}def2`, `+abc1\\${quote} def2`]) {
-      // `'abc\' x` — закрытое значение: у `'` слэш перед пробелом ничего не экранирует.
+      // `'abc\' x` is a closed value: inside `'` a slash before a space escapes nothing.
       if (quote === "'" && value.endsWith(' def2')) continue;
-      const clean = redact(`password=${quote}${value}\nдальше`);
-      assert.equal(clean, `password=${quote}[secret]\nдальше`, clean);
+      const clean = redact(`password=${quote}${value}\nmore`);
+      assert.equal(clean, `password=${quote}[secret]\nmore`, clean);
     }
   }
   assert.equal(redact('password="abc1\\" def2'), 'password="[secret]');
@@ -577,7 +577,7 @@ test('обрезанное значение с экранированной ка
   assert.equal(redact('password="abc1\\"\nx'), 'password="[secret]"\nx');
 });
 
-test("вырезает пароль с ' внутри и из URL с экранированными слэшами", () => {
+test("redacts a password with ' inside and from a URL with escaped slashes", () => {
   const cases: [string, string][] = [
     ["postgres://u:pa'ss@db", 'postgres://u:[secret]@db'],
     ['"postgres://u:pa\'ss@db"', '"postgres://u:[secret]@db"'],
@@ -590,7 +590,7 @@ test("вырезает пароль с ' внутри и из URL с экран�
   for (const [text, expected] of cases) assert.equal(redact(text), expected, text);
 });
 
-test('не принимает за пароль соседние строки в одинарных кавычках и путь с @', () => {
+test('does not take neighbouring single-quoted strings or a path with @ for a password', () => {
   const samples = [
     "urls = ['http://localhost:3000','@scope']",
     "url = 'http://host:'+port+'@'",
@@ -600,7 +600,7 @@ test('не принимает за пароль соседние строки в
   for (const text of samples) assert.equal(redact(text), text);
 });
 
-test("различает порт и пароль перед ' в адресе, открытом '", () => {
+test("tells a port from a password before ' in an address opened with '", () => {
   const kept = [
     "<a href='http://h:8080'>me@x.com</a>",
     "x='http://h:80'&&'a@b'",
@@ -612,7 +612,7 @@ test("различает порт и пароль перед ' в адресе, 
     "x='http://h:80'||mail=='a@b'",
     "<a href='http://h:80'>me@x.com's page</a>",
   ];
-  // Почту вырезает своё правило, адрес и порт остаются.
+  // The email is redacted by its own rule, the address and port stay.
   for (const text of kept) assert.equal(redact(text), text.replace('me@x.com', '[email]'), text);
   const cut: [string, string][] = [
     ["'postgres://u:pa'),ss@db'", "'postgres://u:[secret]@db'"],
@@ -632,7 +632,7 @@ test("различает порт и пароль перед ' в адресе, 
   for (const [text, expected] of cut) assert.equal(redact(text), expected, text);
 });
 
-test('вырезает Bearer из заголовка, записанного парой name и value', () => {
+test('redacts Bearer from a header written as a name and value pair', () => {
   const pair = { name: 'Authorization', value: 'Bearer abc123' };
   const clean = { ...pair, value: 'Bearer [secret]' };
   const shapes = [
@@ -651,7 +651,7 @@ test('вырезает Bearer из заголовка, записанного п
   assert.equal(redact(ref), ref);
 });
 
-test('много заголовков и адресов подряд не подвешивают', () => {
+test('many headers and addresses in a row do not hang it', () => {
   const started = performance.now();
   for (const unit of ['authorization"', 'authorization",\\n', "'a://b:'", "a://b:'", "'a://b:1'.@", "'a://b:${", ':\\/\\/', '\\']) {
     redact(unit.repeat(100_000 / unit.length));
@@ -660,7 +660,7 @@ test('много заголовков и адресов подряд не под
   assert.ok(performance.now() - started < 2000);
 });
 
-test('значение с экранированной кавычкой вырезается, даже если его кавычка сочтена закрывающей', () => {
+test('a value with an escaped quote is redacted even if its quote is taken as closing', () => {
   for (const start of [' ', '\t', ')', ']', '}', ',', ';', '+']) {
     const pairs: [string, string][] = [
       ['"', '\\"'],
@@ -670,15 +670,15 @@ test('значение с экранированной кавычкой выре
     ];
     for (const [quote, inner] of pairs) {
       const head = `${quote} password=${quote}`;
-      const clean = redact(`${head}${start}hunter2${inner} x\nдальше`);
-      // `'+abc\' x` — закрытое значение: у `'` слэш перед пробелом ничего не экранирует.
+      const clean = redact(`${head}${start}hunter2${inner} x\nmore`);
+      // `'+abc\' x` is a closed value: inside `'` a slash before a space escapes nothing.
       const tail = quote === "'" ? `${inner.slice(1)} x` : '';
-      assert.equal(clean, `${head}[secret]${tail}\nдальше`, clean);
+      assert.equal(clean, `${head}[secret]${tail}\nmore`, clean);
     }
   }
 });
 
-test('метка после this и self не делает значение кодом', () => {
+test('a label after this and self does not turn a value into code', () => {
   const key = ['ghp', 'a1B2'.repeat(9)].join('_');
   for (const word of ['this', 'self']) {
     assert.equal(redact(`password=${word}${key}.hunter2`), 'password=[secret]');

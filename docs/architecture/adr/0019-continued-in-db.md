@@ -1,40 +1,41 @@
-# ADR-0019: «Продолжали один раз» хранится в базе
+# ADR-0019: “Continued once” is stored in the database
 
-- Статус: accepted
-- Дата: 2026-12-26
-- Машина/автор: naezo (лид)
-- Задача: deputy-nmi
+- Status: accepted
+- Date: 2026-12-26
+- Machine/author: naezo (lead)
+- Task: deputy-nmi
 
-## Контекст
+## Context
 
-`work` перезапустился посреди хода — сессию продолжаем один раз, упала снова — `failed` (SPEC §7, AC-23). `night.ts`
-держит этот признак в памяти. Перезапуск `deputy` его обнуляет, и ночь можно продолжить ещё раз. В `runs` поля для него
-нет.
+`work` restarted in the middle of a turn: the session is continued once, it falls again: `failed` (SPEC §7, AC-23).
+`night.ts` keeps this flag in memory. A restart of `deputy` clears it, and the night can be continued once more. `runs`
+has no field for it.
 
-## Варианты
+## Options
 
-1. Колонка `runs.continued`, запись до `POST /run`. `deputy` упал между записью и запросом, а `work` потерял ход —
-   ночь станет `failed`, хотя продолжения не было.
-2. Та же колонка, запись после `202`. Падение между ними даёт второе продолжение — то, что SPEC запрещает.
-3. Оставить в памяти, ограничение записать в допущения. Нарушение SPEC §7 остаётся.
+1. A column `runs.continued`, written before `POST /run`. `deputy` fell between the write and the request, and `work`
+   lost the turn: the night becomes `failed` although there was no continuation.
+2. The same column, written after `202`. A fall between them gives a second continuation, which the spec forbids.
+3. Leave it in memory and record the limit in the assumptions. The SPEC §7 violation remains.
 
-## Решение
+## Decision
 
-Вариант 1. Для ошибки в редком окне выбираем остановку, а не лишний ход.
+Option 1. For an error in a rare window we choose a stop, not an extra turn.
 
-- `runs.continued INTEGER NOT NULL DEFAULT 0`. В `Run` — `continued: boolean`, в `RunPatch` — `continued?: true`:
-  назад признак не снимается.
-- Признак один на запуск, а не на отрезок: успешное продолжение его не сбрасывает. Переделка — новая строка `runs`, у неё
-  свой признак.
-- `night` читает признак из базы и пишет его до `POST /run`. Поля `continued` в `Watch` больше нет.
-- Ставится там же, где сейчас `once()`: `work` потерял наш ход. Повторы одного `POST /run`, ответ на `deferred` и первый
-  старт, который до runner не дошёл, продолжением не считаются.
-- Старая база: `CREATE TABLE IF NOT EXISTS` колонку не добавит. `openDb` смотрит `pragma_table_info('runs')` и, если
-  колонки нет, делает `ALTER TABLE runs ADD COLUMN`. Строки не теряются. Общего механизма миграций не заводим.
+- `runs.continued INTEGER NOT NULL DEFAULT 0`. In `Run`, `continued: boolean`, in `RunPatch`, `continued?: true`:
+  the flag is never taken back.
+- One flag per run, not per segment: a successful continuation does not reset it. A redo is a new `runs` row with its
+  own flag.
+- `night` reads the flag from the database and writes it before `POST /run`. `Watch` no longer has a `continued` field.
+- It is set where `once()` is now: `work` lost our turn. Repeats of one `POST /run`, the answer to `deferred` and a
+  first start that did not reach the runner do not count as a continuation.
+- An old database: `CREATE TABLE IF NOT EXISTS` does not add the column. `openDb` checks `pragma_table_info('runs')`
+  and, if the column is missing, runs `ALTER TABLE runs ADD COLUMN`. No rows are lost. We add no general migration
+  mechanism.
 
-## Последствия
+## Consequences
 
-- Инварианты: нет новых, правило держат тесты `night` и `db`.
-- Зависимости: нет новых.
-- Затронутые модули и контракты: `contracts/db.md`; `db`, `night` — одной задачей deputy-xpj.19.
-- Чем продолжать ход, решает deputy-0tj. Места признака это не меняет.
+- Invariants: no new ones, the `night` and `db` tests hold the rule.
+- Dependencies: no new ones.
+- Modules and contracts: `contracts/db.md`; `db`, `night` in one task, deputy-xpj.19.
+- What to continue the turn with is decided by deputy-0tj. That does not change the place of the flag.
