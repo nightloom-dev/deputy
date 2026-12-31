@@ -17,17 +17,18 @@ Shorter, if the field is small:
 
 X, up to 280 characters including the link; attach the 20-second video as a file:
 
-> Claude Code works while we sleep. Our deputy says no for us.
+> Claude Code works while we're away. Our deputy says no for us.
 >
-> It lives on a @flydotio Sprite. Claude wants a phone-number library, Deputy quotes us: "Write it yourself, no
-> dependency." Claude does.
+> Claude adds a check to every push. Deputy quotes us: "move verify to CI entirely, so it doesn't heat up the laptop
+> locally". So it goes to CI.
 >
-> Disagree in the morning? Redo it from that decision.
+> Disagree? Redo it in a forked @flydotio Sprite.
 >
 > [demo link]
 
-TODO before posting: compare the quote with the English text of card d-b0de61bb802d, and check in the night's log that Claude
-then wrote its own `phone.ts`. Neither is in this repository. If the final video shows no prepared fork, drop the line about it.
+The refusal is in the published night (31 December, 16:17): cards d-3c54602b0c01 and d-10cc604eb520, then Claude writes
+`.github/workflows/dependencies.yml`. If the final video shows no prepared fork, replace the last line: the tag
+`@flydotio` must stay.
 
 LinkedIn, Bluesky or Reddit if X does not fit (Bluesky limits to 300 characters: take the text above). For the
 one-minute video:
