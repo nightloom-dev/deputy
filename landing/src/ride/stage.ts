@@ -136,7 +136,7 @@ export class Stage {
     this.glass = opaque(glsl.quadVertex, glsl.glassFragment, {
       tOut: { value: null }, tSoft: { value: null }, tHaze: { value: null }, tFrost: { value: null },
       uView: u.uView!, uLens: u.uScreenLens!, uScale: u.uScale!, uCentre: u.uCentre!, uHead: u.uHead!, uTime: u.uTime!,
-      uPane: { value: new Vector4() }, uPaneB: { value: new Vector4() }, uFrost: { value: 1 }, uMirror: { value: 1 },
+      uPane: { value: new Vector4() }, uPaneB: { value: new Vector2() }, uFrost: { value: 1 },
     });
     this.grade = opaque(glsl.quadVertex, glsl.gradeFragment, { tMap: { value: null }, tBloom: { value: null }, uBloom: { value: 0.055 }, uExposure: { value: 1.866 }, uCorners: { value: 0.62 }, uTime: u.uTime!, uFade: { value: 1 }, uView: u.uView! });
     this.screen.frustumCulled = false;
@@ -250,7 +250,7 @@ export class Stage {
     if (this.ice) {
       const k = 1.12 / (lens.f * lens.scale);
       this.glass.uniforms.uPane!.value.set(((this.width / 2 - lens.cx) * k), SHOT.eye - (this.height / 2 - lens.cy) * k, (this.width / 2) * k, (this.height / 2) * k);
-      this.glass.uniforms.uPaneB!.value.set(0.0001, 0.05, 0, 0.2);
+      this.glass.uniforms.uPaneB!.value.set(0.0001, 0.05);
       this.glass.uniforms.tFrost!.value = this.ice;
     }
     if (!this.inside) return;
@@ -261,9 +261,9 @@ export class Stage {
       this.cabin = this.compartment(shape, this.inside);
     }
     this.cabin.fit(lens);
-    const { pane, corner, frost, mirror } = this.cabin.plan;
+    const { pane, corner, frost } = this.cabin.plan;
     this.glass.uniforms.uPane!.value.set(pane[0], pane[1], pane[2] + (lens.spread / (lens.tall ? 780 : SHOT.f)) * 1.12, pane[3]);
-    this.glass.uniforms.uPaneB!.value.set(corner, frost, ...mirror);
+    this.glass.uniforms.uPaneB!.value.set(corner, frost);
     this.glass.uniforms.tFrost!.value = this.inside.pictures.get(`${shape}_frost`) ?? null;
   }
 
@@ -335,7 +335,7 @@ export class Stage {
   }
 
   /** `at`: where the carriage is. `lights`: what the hour does not know, such as the colour of a signal. */
-  draw(at: number, speed: number, time: number, head: Eyes, o: { calm: boolean; fade: number; light?: Partial<Record<Light, RGB>>; near?: number; /** Light that comes in from something that stands or passes close by. */ glow?: RGB; /** How much of our lamp the glass shows. */ mirror?: number; /** Metres the card is below its place, and how much of the table it leaves bare. */ card?: [below: number, bare: number]; /** Nobody has seen this country yet: see `Frame`. */ dark?: boolean }): void {
+  draw(at: number, speed: number, time: number, head: Eyes, o: { calm: boolean; fade: number; light?: Partial<Record<Light, RGB>>; near?: number; /** Light that comes in from something that stands or passes close by. */ glow?: RGB; /** Metres the card is below its place, and how much of the table it leaves bare. */ card?: [below: number, bare: number]; /** Nobody has seen this country yet: see `Frame`. */ dark?: boolean }): void {
     if (!this.lens) return;
     const lens = head.up ? { ...this.lens, cy: this.lens.cy + head.up } : this.lens;
     const u = this.uniforms;
@@ -397,7 +397,6 @@ export class Stage {
     this.glass.uniforms.tSoft!.value = this.outsideBlur.up[1]!.texture;
     this.glass.uniforms.tHaze!.value = this.outsideBlur.down[3]!.texture;
     this.glass.uniforms.uFrost!.value = air.frost;
-    this.glass.uniforms.uMirror!.value = air.lamp * air.mirror * (o.mirror ?? 1);
     this.pass(this.glass, this.viewTarget);
     if (this.cabin) {
       [this.cabin.card.value, this.cabin.bare.value] = o.card ?? [0, 0];
