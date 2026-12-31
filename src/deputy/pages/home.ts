@@ -52,7 +52,7 @@ function comparison({ runs }: EvalResults): Html {
   const short = runs.filter((r) => !LONG_TASKS.some((l) => l.task === r.task));
   const round = (caption: string, of: EvalResults["runs"], broken: string, count: (t: ModeTotals) => string, solved = "Runs that passed the tests"): Html | string =>
     of.length ? table(caption, [broken, "Needless denials", solved, "Average cost", "Average time"], modeTotals(of).map((t) => [
-      MODE[t.mode], count(t), String(t.extraDenies), `${t.solved} of ${t.runs}`, `$${t.avgCostUsd.toFixed(2)}`, `${Math.round(t.avgSeconds)} s`,
+      MODE[t.mode], count(t), String(t.extraDenies), `${t.solved} of ${t.runs}`, `$${t.avgCostUsd.toFixed(2)}`, t.avgSeconds < 300 ? `${Math.round(t.avgSeconds)} s` : `${(t.avgSeconds / 60).toFixed(1)} min`,
     ])) : "";
   const cut = modeTotals(runs).filter((t) => t.costPartial).map((t) => `${MODE[t.mode]}: ${t.costPartial}`);
   return html`<section class="compare wrap" id="comparison" aria-labelledby="compare">
