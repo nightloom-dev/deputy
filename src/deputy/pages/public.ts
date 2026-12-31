@@ -29,21 +29,19 @@ export function summary({ run, decisions }: Report): string {
 }
 
 function item(d: DecisionRecord, cards: Card[], translations: Translations, large: boolean): Html {
-  const { summary, questions, reason, quotes } = shownStrings(d, cards);
-  const translated = english(translations, summary);
+  const { summary, reason, quotes } = shownStrings(d, cards);
   const said = reason === undefined ? "" : reasonLine(reason, translations);
-  const input = redact(wanted(d.input));
-  const title = d.status === "slipped" ? "Files changed without a decision" : d.summary ? summary : firstLine(input);
-  const command = html`<pre>${input}</pre>
-${questions.map((text) => english(translations, text))}`;
+  const input = redact(wanted(d.input, translations));
+  const title = d.status === "slipped" ? "Files changed without a decision" : d.summary ? english(translations, summary) : firstLine(input);
+  const command = html`<pre>${input}</pre>`;
   const tickets = quotes.map((q) => quote(q, translations));
   const base = {
     when: clock(d.createdAt), word: status(d), tone: tone(d), title, large, open: "Details",
   };
   // The reason of a denial repeats the owner's words: next to the ticket it belongs inside the row.
   return large
-    ? row({ ...base, note: [translated, tickets.length ? "" : said], aside: tickets.length ? tickets : "", more: [command, tickets.length ? said : ""] })
-    : row({ ...base, note: translated, aside: tickets.length ? tickets : said, more: [command, tickets.length ? said : ""] });
+    ? row({ ...base, note: tickets.length ? "" : said, aside: tickets.length ? tickets : "", more: [command, tickets.length ? said : ""] })
+    : row({ ...base, aside: tickets.length ? tickets : said, more: [command, tickets.length ? said : ""] });
 }
 
 export function publicRunPage({ run, decisions, cards }: Report, translations: Translations = {}): string {

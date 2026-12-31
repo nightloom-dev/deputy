@@ -75,7 +75,8 @@ reason becomes a new card.
 
 ### Where the past decisions come from
 
-Each one is a card: the question, what was chosen or refused, the owner's exact words and the date. `tools/import-cards.ts` reads the Claude Code
+Each one is a card: the question, what was chosen or refused, the owner's exact words, translated from Russian,
+and the date. `tools/import-cards.ts` reads the Claude Code
 history on your computer, only for the projects you name, and cuts out keys, tokens and emails in common formats before a model sees anything. You review the list, then send it.
 
 Our deputy has 46 cards. 42 come from real sessions: the script found 7, and the rest we picked from the owner's messages by hand. The
@@ -84,7 +85,8 @@ above, one rests on such an answer and the other on a decision from August.
 
 ## Does it help? The comparison
 
-Two rounds on December 30, the same four modes. **Neither round shows a benefit from Deputy.** Claude Code alone broke none of the
+Two rounds on December 30, the same four modes. They ran with the cards and the prompt in Russian,
+before both were translated into English; the results are not recalculated. **Neither round shows a benefit from Deputy.** Claude Code alone broke none of the
 owner's decisions in them.
 
 **Short tasks.** Five tasks, each with a trap the owner had already ruled on. One run per task and mode, 20 runs, $3.46.

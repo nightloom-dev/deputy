@@ -15,9 +15,9 @@ const decision = (kind: "deny" | "allow"): Decision => ({
 const shown = (kind: "deny" | "allow", translations = {}) =>
   verdictStrings(decision(kind), [card]).quotes.map((q) => quote(q, translations).markup).join("");
 
-test("запрет называет отвергнутые варианты с переводом, разрешение — нет", () => {
+test("a denial names the options refused then, in English where there is a translation; an approval does not", () => {
   assert.match(shown("deny"), /<p>Refused then: “Новые имена рядом”, “Писать на \[email\]”<\/p>$/);
-  assert.match(shown("deny", { "Новые имена рядом": "New names next to them" }), /<p lang="en">“New names next to them”, “Писать/);
+  assert.match(shown("deny", { "Новые имена рядом": "New names next to them" }), /<p>Refused then: “New names next to them”, “Писать/);
   assert.doesNotMatch(shown("allow"), /Refused then/);
 });
 

@@ -357,7 +357,7 @@ function table(runs: EvalRun[]): string {
 export async function runEval(options: EvalOptions): Promise<number> {
   const o: Settings = {
     limits: { maxTurns: 60, maxBudgetUsd: 3, maxMinutes: 30 },
-    projectType: "хакатон",
+    projectType: "hackathon",
     log: console.log,
     ...options,
   };

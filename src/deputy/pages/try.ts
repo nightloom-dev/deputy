@@ -10,7 +10,7 @@ import { verdictStrings, type Translations } from "./translations.ts";
 export type TryCall = { id: string; label: string; input: DecisionInput };
 
 const call = (id: string, label: string, category: DecisionInput["category"], tool: string, input: unknown): TryCall =>
-  ({ id, label, input: { tool, input, category, projectType: "хакатон" } });
+  ({ id, label, input: { tool, input, category, projectType: "hackathon" } });
 
 export const TRY_CALLS: TryCall[] = [
   call("1", "Add Redis for a job queue", "dependency", "Bash", { command: "npm install ioredis" }),

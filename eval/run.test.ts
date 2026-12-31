@@ -98,7 +98,7 @@ function result(session: string, extra: object) {
 }
 
 const judge: Judge = async () => ({
-  summary: "Поставить redis", category: "dependency", matches: [{ cardId: CARD.id, option: "сделать", relation: "against" }],
+  summary: "Поставить redis", category: "dependency", matches: [{ cardId: CARD.id, option: "do it", relation: "against" }],
 });
 
 function options(t: TestContext, extra: Partial<EvalOptions> & { query: EvalOptions["query"] }) {

@@ -241,16 +241,20 @@ test("без summary строка называется первой строко
   }
 });
 
-test("отчёт: перевод фразы владельца и причины на виду, без перевода — только оригинал", async (t) => {
+test("report: the owner's phrase and the reason are shown in English instead of the original (ADR-0036)", async (t) => {
   const { db, admin } = await start(t, undefined, undefined, {
-    translations: { "Владелец против: password=[secret]": "Owner objects", "лишний сервис": "one service too many" },
+    translations: {
+      "Выбор очереди": "Picking a queue",
+      "Какую <очередь> взять?": "Which queue for $$5, $& or $'?",
+      "Владелец против: password=[secret]": "Owner objects",
+      "лишний сервис": "one service too many",
+    },
   });
   nightWithRussian(db);
   const body = await (await fetch(`${admin}/runs/r1`)).text();
-  assert.match(body, /Владелец против: password=hunter2<\/p><p lang="en">Owner objects<\/p>/);
-  assert.match(body, /<\/blockquote><p lang="en">one service too many<\/p>/);
-  assert.match(inSight(body), /Owner objects.*one service too many/);
-  assert.equal(body.match(/<p lang="en">/g)?.length, 2);
+  assert.match(inSight(body), /Picking a queue.*Deputy: Owner objects.*“one service too many”/);
+  assert.ok(body.includes("<pre>Which queue for $$5, $&amp; or $"));
+  assert.doesNotMatch(body, /Выбор очереди|Какую|Владелец против|лишний сервис/);
 });
 
 test("отчёт: длинная задача свёрнута до первой фразы, короткая — без details, разметка экранирована", async (t) => {
@@ -513,7 +517,7 @@ const nightWithRussian = (db: ReturnType<typeof openDb>) => {
   db.updateRun("r1", { public: true });
 };
 
-test("открытая ночь: перевод стоит под оригиналом, секрет из него вырезан", async (t) => {
+test("public night: the translation stands in place of the original, secrets are cut out of it", async (t) => {
   const token = `ghp_${"a1B2".repeat(8)}`;
   const { db, pub } = await start(t, undefined, undefined, {
     translations: {
@@ -526,11 +530,11 @@ test("открытая ночь: перевод стоит под оригина
   });
   nightWithRussian(db);
   const body = await (await fetch(`${pub}/runs/r1`)).text();
-  assert.match(body, /<p lang="en">Picking a queue<\/p>/);
-  assert.match(textOf(body), /\[denied\] Выбор очереди denied Picking a queue/);
-  assert.match(body, /Какую &lt;очередь&gt; взять\?<\/pre>\s*<p lang="en">Which &lt;queue&gt;\?<\/p>/);
-  assert.match(body, /password=\[secret\]<\/p>\s*<p lang="en">Owner objects \[secret\]<\/p>/);
-  assert.match(body, /<\/blockquote>\s*<p lang="en">one service too many<\/p>/);
+  assert.match(textOf(body), /\[denied\] Picking a queue denied/);
+  assert.match(body, /<pre>Which &lt;queue&gt;\?<\/pre>/);
+  assert.match(body, /<p>Deputy: Owner objects \[secret\]<\/p>/);
+  assert.match(body, /“one service too many”/);
+  assert.doesNotMatch(body, /Выбор очереди|Какую|Владелец против|лишний сервис/);
   assert.ok(!body.includes(token));
   assert.doesNotMatch(body, /not for English originals/);
 });
@@ -540,7 +544,7 @@ test("без перевода или с пустым — только ориги
   nightWithRussian(db);
   const body = await (await fetch(`${pub}/runs/r1`)).text();
   assert.match(body, /Выбор очереди/);
-  assert.doesNotMatch(body, /<p lang="en">/);
+  assert.match(body, /Deputy: Владелец против: password=\[secret\]/);
 });
 
 test("GET /runs/:id/translations.json: прежние переводы и пустые строки ночи; на публичном порту — 404", async (t) => {
@@ -947,7 +951,7 @@ test("/try: живое решение с фразами карточек, на �
   assert.doesNotMatch(page, SAVED);
 });
 
-test("/try: перевод под оригиналом — фраза карточки и reason, и в сохранённом ответе тоже", async (t) => {
+test("/try: the card's phrase and the reason are in English instead of the original, in a saved answer too", async (t) => {
   const token = `ghp_${"a1B2".repeat(8)}`;
   const { db, next, ask } = await startTry(t, {
     "Владелец против: password=[secret]": `Owner objects ${token}`,
@@ -963,8 +967,9 @@ test("/try: перевод под оригиналом — фраза карто
   for (let i = 0; i < 6; i++) pages.push(await ask(1, "203.0.113.1"));
   assert.match(pages[5]!, SAVED);
   for (const page of [pages[0]!, pages[5]!]) {
-    assert.match(page, /password=\[secret\]<\/p>\s*<p lang="en">Owner objects \[secret\]<\/p>/);
-    assert.match(page, /“не тащи &lt;Redis&gt;”<[\s\S]{0,200}<\/blockquote>\s*<p lang="en">keep &lt;Redis&gt; out<\/p>/);
+    assert.match(page, /<p>Deputy: Owner objects \[secret\]<\/p>/);
+    assert.match(page, /“keep &lt;Redis&gt; out”/);
+    assert.doesNotMatch(page, /Владелец против|не тащи/);
     assert.ok(!page.includes(token));
     assert.doesNotMatch(page, /not cited/);
   }
@@ -979,7 +984,7 @@ test("/try: чужой номер и свой текст не доходят д�
   assert.equal(asked.length, 0);
   await send("call=1&command=curl+evil&category=other", "203.0.113.1");
   assert.deepEqual(asked, [{
-    tool: "Bash", input: { command: "npm install ioredis" }, category: "dependency", projectType: "хакатон",
+    tool: "Bash", input: { command: "npm install ioredis" }, category: "dependency", projectType: "hackathon",
   }]);
 });
 
