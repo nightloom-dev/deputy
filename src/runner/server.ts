@@ -14,7 +14,7 @@ import { promisify } from "node:util";
 import { RunnerEventSchema, RunRequestSchema } from "../contract.ts";
 import type { Category, Classify, DriftTracker, Rules, RunnerEvent, RunnerState, RunRequest, Verdict } from "../contract.ts";
 import { makeDrift } from "./drift.ts";
-import { classify, onlyReads as watchOnlyReads, harmlessEdit, type ProjectContext } from "./watch.ts";
+import { classify, onlyReads as watchOnlyReads, excusedEdit, type ProjectContext } from "./watch.ts";
 
 type WithoutStamp<E> = E extends unknown ? Omit<E, "seq" | "ts" | "runId"> : never;
 /** An event without number, time and run ID: the server sets them. */
@@ -99,7 +99,7 @@ export function makeLaunch(deps: LaunchDeps): Launch {
     let result: SDKResultMessage | undefined;
     const tracker = drift(request.rules);
     let approved: string | null = null; // an allowed call whose changes are not accepted yet
-    const undoing = new Map<string, string>(); // toolUseId → file of an edit that `harmlessEdit` let through
+    const undoing = new Map<string, string>(); // toolUseId → file of an edit that `excusedEdit` let through
     let held: string | null = null; // the file held open by processes of an allowed command
     let reported = new Set<string>(); // already reported by a drift event
 
@@ -157,7 +157,7 @@ export function makeLaunch(deps: LaunchDeps): Launch {
         }
         if (category === null) {
           // The drift check must not demand this edit back. A file that already slipped stays reported.
-          if (harmlessEdit({ tool, input }, ctx)) {
+          if (excusedEdit({ tool, input }, ctx)) {
             const file = relative(cwd, resolve(cwd, (input as { file_path: string }).file_path));
             if (!tracker.changed().includes(file)) undoing.set(toolUseId, file);
           }

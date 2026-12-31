@@ -1933,11 +1933,16 @@ function countLines(text: string): Map<string, number> {
 
 const codeLines = (text: string) => text.split("\n").filter((line) => !/^\s*(\/\/|$)/.test(line)).join("\n");
 
+/** Lines of `a` missing in `b`, repeats counted. */
+function lost(a: Map<string, number>, b: Map<string, number>): number {
+  return [...a].reduce((sum, [line, count]) => sum + Math.max(0, count - (b.get(line) ?? 0)), 0);
+}
+
 /**
  * An `Edit` that decides nothing about the public API: it changes only blank and `//` lines, or it only removes
  * what was added since the last commit. Any doubt: false.
  */
-export function harmlessEdit(call: Parameters<Classify>[0], ctx: ProjectContext): boolean {
+function harmlessEdit(call: Parameters<Classify>[0], ctx: ProjectContext): boolean {
   const input = Object(call.input) as Record<string, unknown>;
   if (call.tool !== "Edit" || typeof input.file_path !== "string") return false;
   const path = posix.resolve(ctx.cwd, input.file_path);
@@ -1959,7 +1964,23 @@ export function harmlessEdit(call: Parameters<Classify>[0], ctx: ProjectContext)
   const head = countLines(last.replace(/\r\n/g, "\n"));
   const added = [...next].some(([line, count]) => count > Math.max(disk.get(line) ?? 0, head.get(line) ?? 0));
   const removed = [...disk].filter(([line, count]) => count > (next.get(line) ?? 0)).map(([line]) => line);
-  return !added && removed.length > 0 && removed.every((line) => !head.has(line));
+  if (added || removed.length === 0 || removed.some((line) => head.has(line))) return false;
+  // A removed line may be a committed line changed earlier: then each one has to give a committed line back.
+  return lost(head, next) === 0 || lost(head, disk) - lost(head, next) === lost(disk, next);
+}
+
+/** The edit touches the public API: a file from `apiPaths` or a changed route. */
+function touchesApi(tool: string, input: Record<string, unknown>, path: string, ctx: WatchContext): boolean {
+  return isListed(posix.relative(ctx.cwd, path), ctx.rules.apiPaths)
+    ? !changesOnlyImports(tool, input, path, ctx)
+    : changesRoutes(tool, input, path, ctx);
+}
+
+/** An edit that would be `public_api` but for `harmlessEdit`. */
+export function excusedEdit(call: Parameters<Classify>[0], ctx: ProjectContext): boolean {
+  if (!harmlessEdit(call, ctx)) return false;
+  const input = call.input as Record<string, unknown>;
+  return touchesApi(call.tool, input, posix.resolve(ctx.cwd, input.file_path as string), ctx);
 }
 
 /** `Write`, `Edit`, `NotebookEdit`: category by path, routes and dependency changes. */
@@ -1968,13 +1989,11 @@ function classifyEdit(tool: string, input: Record<string, unknown>, ctx: WatchCo
   if (typeof target !== "string") return null;
   const path = posix.resolve(ctx.cwd, target);
   const local = posix.relative(ctx.cwd, path);
-  const api = isListed(local, ctx.rules.apiPaths);
   const place = placeCategory(local, ctx);
   return strictest([
     place === "public_api" ? null : place,
     /^(docker-compose|compose\.y.*ml$)/.test(posix.basename(path)) ? "service" : null,
-    (api ? !changesOnlyImports(tool, input, path, ctx) : changesRoutes(tool, input, path, ctx)) &&
-    !harmlessEdit({ tool, input }, ctx) ? "public_api" : null,
+    touchesApi(tool, input, path, ctx) && !harmlessEdit({ tool, input }, ctx) ? "public_api" : null,
     changesDependencies(tool, input, path, ctx) ? "dependency" : null,
   ]);
 }

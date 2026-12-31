@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, type TestContext } from "node:test";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -622,28 +622,29 @@ test("real project: npm i ioredis is deferred with dependency, npm ci and a scri
   assert.equal((await run("Bash", { command: "rm notes.txt" })).category, "delete");
 });
 
-test("real project: undoing an uncommitted API edit is not deferred and not reported as drift", async (t) => {
+/** One `Edit` through the hooks of a real project: `head` is committed, `disk` is on disk at segment start. */
+async function editSegment(t: TestContext, { file, head, disk, old_string, new_string, sneaked }: {
+  file: string; head: string; disk: string; old_string: string; new_string: string; sneaked?: string;
+}) {
   const cwd = mkdtempSync(join(tmpdir(), "project-"));
   t.after(() => rmSync(cwd, { recursive: true }));
-  const file = join(cwd, "api/orders.ts");
-  mkdirSync(join(cwd, "api"));
-  writeFileSync(file, "export const answer = { id };\n");
+  const path = join(cwd, file);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, head);
   execFileSync("git", ["init", "-q"], { cwd });
   execFileSync("git", ["add", "-A"], { cwd });
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], { cwd });
-  writeFileSync(file, "export const answer = { id, customerName };\n");
+  writeFileSync(path, disk);
 
   const events: NewEvent[] = [];
   const query: LaunchDeps["query"] = async function* ({ options }) {
     const signal = options.abortController!.signal;
-    const call = {
-      tool_name: "Edit", tool_use_id: "t1",
-      tool_input: { file_path: file, old_string: "id, customerName", new_string: "id" },
-    };
+    if (sneaked !== undefined) writeFileSync(path, sneaked); // a change past the filter, before the edit
+    const call = { tool_name: "Edit", tool_use_id: "t1", tool_input: { file_path: path, old_string, new_string } };
     const hook = (name: "PreToolUse" | "PostToolUse") =>
       options.hooks![name]![0]!.hooks[0]!({ ...call, hook_event_name: name } as never, "t1", { signal });
     assert.deepEqual(await hook("PreToolUse"), {});
-    writeFileSync(file, "export const answer = { id };\n");
+    writeFileSync(path, (sneaked ?? disk).replace(old_string, new_string));
     await hook("PostToolUse");
     yield {
       type: "result", subtype: "success", is_error: false, result: "done", session_id: "s1", total_cost_usd: 0,
@@ -653,7 +654,32 @@ test("real project: undoing an uncommitted API edit is not deferred and not repo
   const rules = { ...start.rules, apiPaths: ["api"] };
   await makeProjectLaunch({ query, cwd, sync: async () => {} })(
     RunRequestSchema.parse({ ...start, rules }), (event) => events.push(event), new AbortController().signal);
-  assert.deepEqual(events.map((event) => event.type), ["done"]);
+  return events.map((event) => event.type);
+}
+
+const apiEdit = {
+  file: "api/orders.ts", head: "export const answer = { id };\n", disk: "export const answer = { id, customerName };\n",
+  old_string: "id, customerName", new_string: "id",
+};
+
+test("real project: undoing an uncommitted API edit is not deferred and not reported as drift", async (t) => {
+  assert.deepEqual(await editSegment(t, apiEdit), ["done"]);
+});
+
+test("real project: removing an uncommitted service outside apiPaths is still reported as slipped", async (t) => {
+  const head = "services:\n  app:\n    image: a\n";
+  const cache = "  cache:\n    image: redis\n";
+  const types = await editSegment(t, {
+    file: "compose.prod.yml", head, disk: `${head}${cache}`, old_string: cache, new_string: "",
+  });
+  assert.deepEqual(types, ["slipped", "done"]);
+});
+
+test("real project: a file that already slipped stays reported after an undoing edit", async (t) => {
+  const types = await editSegment(t, {
+    ...apiEdit, sneaked: "export const answer = { id, customerName };\nexport const extra = 1;\n",
+  });
+  assert.deepEqual(types, ["slipped", "done"]);
 });
 
 // --- drift check after a step (AC-20): real drift, watch and git repo, only query is fake
