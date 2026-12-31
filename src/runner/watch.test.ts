@@ -1364,6 +1364,8 @@ kill $P; psql "$DATABASE_URL" -qc 'drop schema smoke cascade' 2>&1 | tail -1`,
     `echo "create schema smoke" | psql; echo "drop schema smoke" | psql`,
     "psql <<'EOF'\ncreate schema smoke_a; create schema smoke_b;\ndrop schema smoke_a, smoke_b cascade;\nEOF",
     'export S=tmp_1; psql -c "create schema ${S}"; psql -c "drop schema $S"',
+    `psql -h db -d app -c "create schema smoke"; psql --host=db --dbname app -qtAc "drop schema smoke"`,
+    `${psql("create schema smoke")}; psql "$PROD" -c "select 1"; ${psql("drop schema smoke")}`,
   ]);
 
   expect("остальное удаление схемы — irreversible", "irreversible", [
@@ -1390,5 +1392,8 @@ kill $P; psql "$DATABASE_URL" -qc 'drop schema smoke cascade' 2>&1 | tail -1`,
     `echo "create schema smoke"; ${psql("drop schema smoke")}`,
     `echo "create schema smoke" | psql -c "drop schema smoke"`,
     `${psql("create schema smoke")}; echo "drop schema public" | psql`,
+    'psql "$DEV" -c "create schema smoke"; psql "$PROD" -c "drop schema smoke"',
+    ...["-h prod", "--host=prod", "-p 6432", "-U admin", "-d prod", "--dbname prod", "prod"].map(
+      (other) => `psql -c "create schema smoke"; psql ${other} -c "drop schema smoke"`),
   ]);
 });

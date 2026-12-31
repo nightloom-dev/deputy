@@ -1148,8 +1148,23 @@ const CREATE_SCHEMA = new RegExp(String.raw`^\s*create\s+schema\s+(${SCHEMA_NAME
 const DROP_SCHEMA = new RegExp(String.raw`^\s*drop\s+schema\s+(?:if\s+exists\s+)?` +
   String.raw`(${SCHEMA_NAME}(?:\s*,\s*${SCHEMA_NAME})*)(?:\s+(?:cascade|restrict))?\s*$`, "i");
 
-/** `variables` — те, что называют временную схему; `created` — имена, как написаны в `create schema`. */
-type Schemas = { variables: Set<string>; created: Set<string> };
+/**
+ * `variables` — те, что называют временную схему; `created` — сервер и имя, как написаны в `create schema`;
+ * `server` — куда подключается разбираемая команда.
+ */
+type Schemas = { variables: Set<string>; created: Set<string>; server: string };
+
+/**
+ * Адрес и база `psql`, как написаны в команде.
+ * ponytail: смена значения переменной и `\\c` внутри SQL не видны (A-64).
+ */
+function psqlServer(args: string[]): string {
+  const named = [["-h", "--host"], ["-p", "--port"], ["-U", "--username"], ["-d", "--dbname"]];
+  const { flags, rest } = options(args, "cdfhpUvoLFPRT", [...named.map(([, long]) => long!), "--command",
+    "--file", "--set", "--variable", "--output", "--log-file", "--field-separator", "--record-separator",
+    "--table-attr", "--pset"]);
+  return JSON.stringify([named.map((names) => lastValue(flags, names)), rest]);
+}
 
 /** Переменные, записанные в скрипте ровно один раз, отдельным присваиванием и временным именем. */
 function temporaryVariables(commands: Command[]): Set<string> {
@@ -1170,11 +1185,11 @@ function temporaryVariables(commands: Command[]): Set<string> {
 }
 
 /** Создание временной схемы запоминает; true — выражение удаляет только созданные так. */
-function dropsOwnSchema(statement: string, { variables, created }: Schemas): boolean {
+function dropsOwnSchema(statement: string, { variables, created, server }: Schemas): boolean {
   const text = statement.replace(/\$\{([A-Za-z_]\w*)\}/g, "$$$1");
   const name = CREATE_SCHEMA.exec(text)?.[1];
-  if (name && (/^\$(?!\$)/.test(name) ? variables.has(name.slice(1)) : isTemporary(name))) created.add(name);
-  return DROP_SCHEMA.exec(text)?.[1]!.split(",").every((dropped) => created.has(dropped.trim())) ?? false;
+  if (name && (/^\$(?!\$)/.test(name) ? variables.has(name.slice(1)) : isTemporary(name))) created.add(server + name);
+  return DROP_SCHEMA.exec(text)?.[1]!.split(",").every((dropped) => created.has(server + dropped.trim())) ?? false;
 }
 
 /** `DROP`, `TRUNCATE` и `DELETE` без `WHERE` в тексте, который уходит клиенту базы. */
@@ -1607,7 +1622,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
   // Что достоверно, пока команды связаны через `&&`: папка после `cd` и базы, созданные этим же вызовом.
   let sure: string | undefined = top ? start : undefined;
   const created = new Set<string>();
-  const schemas: Schemas = { variables: temporaryVariables(commands), created: new Set() };
+  const schemas: Schemas = { variables: temporaryVariables(commands), created: new Set(), server: "" };
   // Вывод в файл или в `>( … )` уносит имя из `.claude` дальше конвейера: `ls -d .claude > l; xargs rm < l`.
   const writes = script.includes(">(") || commands.some((command) => command.outputs.length > 0);
   for (const [index, command] of commands.entries()) {
@@ -1670,6 +1685,7 @@ function classifyScript(script: string, ctx: WatchContext, start: string, search
     if (targets.some((target) => /\/\.git(\/\*+)?$/.test(target))) found.push("irreversible");
     const sql = SQL_CLIENT.test(program);
     if (sql) { // `cat <<EOF | psql` — heredoc у соседа по конвейеру
+      schemas.server = program === "psql" ? psqlServer(args) : "";
       // Аргументы первыми: `-c` выполняется без чтения входа, и `create` со входа его не оправдывает.
       found.push(destructiveSql([...args, ...standardInput(heredocs, piped), ...(piped?.heredocs ?? [])],
         program === "mysql" ? undefined : schemas)); // в mysql схема — это база
