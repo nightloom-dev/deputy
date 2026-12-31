@@ -78,7 +78,7 @@ export const notice = (title: string, body?: Value, bad = false): Html =>
 const part = (label: string, value: Value, share?: number): Html => html`<div><dt>${label}</dt><dd>${value}</dd>${
   share === undefined
     ? ""
-    : html`<span class="meter"><span style="width:${Math.min(100, Math.round(share * 100))}%"></span></span>`
+    : html`<dd class="meter" aria-hidden="true"><span style="width:${Math.min(100, Math.round(share * 100))}%"></span></dd>`
 }</div>`;
 
 /** How long the night ran and what it cost, against its limits. */
