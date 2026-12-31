@@ -14,8 +14,19 @@ Built for [Hack-mas](https://fly.io/hackmas/).
 Open the public page: **https://deputy-cap54.sprites.app**. No sign-in.
 
 - "Try to get something past it" sends one of five ready calls, such as "Add Redis for a job queue", to the live Deputy. The answer
-  comes in about 1.5–4 seconds with the past decisions behind it. Five live checks an hour per visitor; after that you see a saved answer.
+  comes in about 1.5–4 seconds with the past decisions behind it. Five live checks an hour per visitor and 200 a day for everyone; after
+  that you see a saved answer, if there is one.
 - Once a night is published, "Read a real night" opens its report: every decision, the reason and the owner's words.
+
+To see the pages on your own computer, without a Fly.io account or keys (Node 24):
+
+```bash
+git clone https://github.com/nightloom-dev/deputy && cd deputy && npm ci
+node tools/demo-server.ts
+```
+
+http://localhost:8081 is the owner's report, http://localhost:8080 the public page. The night and the cards there are made up, and a
+stub answers instead of the model.
 
 ## What happened on a real night
 
@@ -55,8 +66,8 @@ The app was prepared for this test. The decisions, refusals and times are from t
 3. A request to Claude Opus 5.6 finds past decisions that match; if the matches on an action clash, a second one sorts out which of them
    speak about the same thing. Claude's own arguments and its "(Recommended)" mark are removed first, so the match does not depend on how
    well Claude argues.
-4. Plain code makes the decision from those matches ([`src/deputy/decide.ts`](src/deputy/decide.ts)). A refusal is impossible without a past
-   decision to quote.
+4. Plain code makes the decision from those matches ([`src/deputy/decide.ts`](src/deputy/decide.ts)). It cannot refuse without a past
+   decision to quote. Reading Claude's or Deputy's own settings on `work` is blocked separately, without a card.
 5. The session goes on with the answer. If the model fails, the call is held.
 6. Commands Deputy knows to be irreversible, such as `git push`, a deploy or `DROP TABLE`, wait for the owner, whatever the past
    decisions say.
@@ -68,7 +79,7 @@ reason becomes a new card.
 
 | Sprites feature | What it does here |
 | --- | --- |
-| Checkpoint | Saves files, database and session before each decision |
+| Checkpoint | Saves files, database and session before each decision, except commands held for the owner: those have no redo |
 | Fork | Runs the second version next to the first |
 | Grants | `deputy` can checkpoint, fork, start and destroy `work`. `work` has no access to `deputy` |
 | Connector | Both Sprites reach Claude through it, so there is no model key on either |
@@ -76,8 +87,8 @@ reason becomes a new card.
 
 ### Where the past decisions come from
 
-Each one is a card: the question, what was chosen or refused, the owner's exact words, translated from Russian,
-and the date. `tools/import-cards.ts` reads the Claude Code
+Each one is a card: the question, what was chosen or refused, the owner's words and the date.
+Our cards are translated from Russian; the import keeps the words in your own language. `tools/import-cards.ts` reads the Claude Code
 history on your computer, only for the projects you name, and cuts out keys, tokens and emails in common formats before a model sees anything. You review the list, then send it.
 
 Our deputy has 46 cards. 42 come from real sessions: the script found 7, and the rest we picked from the owner's messages by hand. The
@@ -122,10 +133,11 @@ owner had refused.
 
 ## Run your own
 
-You need a Fly.io organization, [flyctl](https://fly.io/docs/flyctl/install/) 0.5.34 or newer, Node 24, and a Claude connector in Sprites with access for all
-Sprites. Set a monthly limit for its key in the Claude Console. The free plan allows three Sprites: `work`, `deputy` and one fork.
+You need a Fly.io organization, [flyctl](https://fly.io/docs/flyctl/install/) 0.5.34 or newer, Node 24, Claude Code signed in on your computer (the card import
+runs it), and a Claude connector in Sprites with access for all Sprites. Set a monthly limit for its key in the Claude Console. The free plan allows three Sprites: `work`, `deputy` and one fork.
 
-**1. Create both Sprites.** Running it again changes only what differs. If a step fails, run it again.
+**1. Create both Sprites.** Running it again changes only what differs. If a step fails, run it again. Your `deputy` gets a public
+page too: anyone with the address can run live checks on your connector, up to 200 a day.
 
 ```bash
 git clone https://github.com/nightloom-dev/deputy && cd deputy && npm ci
@@ -134,7 +146,8 @@ export FLY_ORG=<organization> CLAUDE_CONNECTION_ID=<connector id>
 tools/provision.sh          # SPEND_LIMIT_USD=5 a month for each Sprite by default
 ```
 
-**2. Add your past decisions.** Name each project and its type. Check `cards.json` and delete what is not a rule before you send it.
+**2. Add your past decisions.** Name each project and its type. Check `cards.json` and delete what is not a rule before you send it. Every
+import overwrites `cards.json`, even if it finds nothing.
 
 ```bash
 node tools/import-cards.ts --include ~/code/shop=web
@@ -162,21 +175,21 @@ turns, dollars and hours, and these three fields:
   schema in those files go through without a decision.
 - "Project type": the same word as in `--include`, `web` in the example above.
 
-The report is on the front page of that address.
+The report is on the front page of that address, with times in the Kyiv time zone. "Show on the public page" there publishes the night.
 
 A fork does not inherit the spend limit. After a redo, set it by hand:
 `fly sprites spend-limit set -o $FLY_ORG <fork name> 5`.
 
-Tests: `npm test`. The demo app's tests are skipped without `DATABASE_URL`.
+Tests: `npm test`. The demo app's tests and some of the comparison's are skipped without `DATABASE_URL`.
 
 ## What Deputy protects from, and what it does not
 
 - It protects from decisions you would not make. **It does not protect from a malicious agent.** Claude has `sudo` on `work` and could stop
   the runner. The log would survive, because it is on the other Sprite, and `deputy` would see the connection drop.
-- Commands are recognized by their text, so a script can get around the first check. The second check covers dependency, schema, API and service files and deletions, not everything a script can do.
+- Commands are recognized by their text, so a script can get around the first check. The second check covers dependency files (`package.json`, `Cargo.toml`), schema, API and service files and deletions, not everything a script can do.
 - The public API is recognized by its folder and by `/api/` routes in the code. A route written another way is not noticed.
 - Deputy is only as good as its cards. With no matching card it allows the change, and marks it "check this first" if it is
-  expensive to undo. A migration that only adds things is not marked.
+  expensive to undo. A new dependency or a migration that only adds things is not marked.
 - Published nights and imported cards go through a filter that removes keys, tokens, emails and home paths. It knows common formats, not every secret.
 - Subagents are turned off for the night, because pausing inside them is not documented.
 
