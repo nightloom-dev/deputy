@@ -29,6 +29,8 @@ git (default `~/project`), `DEPUTY_EVENTS_FILE` (default `/opt/deputy/data/event
   the last commit (`git show HEAD:<path>`); a removed line that holds the text of a committed line still missing after
   the edit (lines joined earlier) is a decision; any doubt is a decision. The server accepts such an edit in `drift`, else
   Claude would be told to restore what it removed.
+- Background commands are off in the night's Claude (`settings.env`): a command over its timeout ends with an error. In the
+  background it would keep the stream open for up to 30 minutes, and a deferred call would wait all that time.
 - You have no real Claude. Tests use a fake `query` that returns a recorded stream; a person sends a live stream
   (H-3, H-6).
 - Run parameters are the SPEC §6 table, every one. The permission mode is passed again on resume: it is not restored.

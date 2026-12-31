@@ -137,15 +137,18 @@ export function makeLaunch(deps: LaunchDeps): Launch {
           if (kind === "allow") {
             approved = toolUseId;
             if (tool !== "Bash") return allow;
-            const { command, run_in_background } = input as { command: string; run_in_background?: boolean };
+            const { command, run_in_background, timeout } =
+              input as { command: string; run_in_background?: boolean; timeout?: number };
             // PostToolUse must not accept changes before they are made: it waits for children via this file (isHeld).
             held = join(realpathSync(mkdtempSync(join(tmpdir(), "deputy-call-"))), "held");
             const updatedInput = {
               ...(input as Record<string, unknown>),
               // As the first line, not a wrapper: the exit code and cd of the command are kept.
               command: `exec 9>>'${held}'\n${command}`,
-              // A background command gets PostToolUse at start. Max timeout: 2 minutes are too few for an install.
-              ...(run_in_background ? { run_in_background: false, timeout: 600_000 } : {}),
+              // A background command gets PostToolUse at start.
+              ...(run_in_background ? { run_in_background: false } : {}),
+              // 2 minutes, the default, are too few for an install, and it can no longer finish in the background.
+              timeout: timeout ?? 600_000,
             };
             return { hookSpecificOutput: { ...allow.hookSpecificOutput, updatedInput } };
           }
@@ -242,7 +245,11 @@ export function makeLaunch(deps: LaunchDeps): Launch {
       canUseTool: async () => ({ behavior: "deny", message: "Not done: Claude Code asked for a confirmation and nobody is here to give it. Do the same in a simpler way, for example with Edit or Write" }),
       disallowedTools: ["Agent"],
       // Memory lives in ~/.claude (A-65); night commits are in the owner's name, without a Claude signature.
-      settings: { disableAllHooks: false, autoMemoryEnabled: false, attribution: { commit: "", pr: "" } },
+      // The stream stays open while a background command lives, up to 30 minutes: a ready decision would wait for it.
+      settings: {
+        disableAllHooks: false, autoMemoryEnabled: false, attribution: { commit: "", pr: "" },
+        env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
+      },
       systemPrompt: { type: "preset", preset: "claude_code", append: APPEND },
       maxTurns: request.limits.maxTurns,
       maxBudgetUsd: request.limits.maxBudgetUsd,
