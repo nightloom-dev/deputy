@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Стенд одной командой (SPEC §14 A1, AC-39). Повторный запуск ничего не создаёт заново.
+# The whole stand with one command (SPEC §14 A1, AC-39). A repeat run creates nothing anew.
 #
-#   FLY_ORG=<организация> CLAUDE_CONNECTION_ID=<id коннектора> tools/provision.sh
+#   FLY_ORG=<organization> CLAUDE_CONNECTION_ID=<connector id> tools/provision.sh
 #
-# Необязательные: SPEND_LIMIT_USD (на каждый Sprite в месяц, по умолчанию 5), CLAUDE_PROVIDER (anthropic).
-# DEPUTY_VIDEO_URL — адрес https:// видео для публичной главной, уходит сервису http на deputy. Задавайте при каждом
-# запуске: запуск без неё регистрирует сервис заново, и ссылка со страницы пропадает.
-# Нужны на машине: flyctl от 0.5.34 (после `fly auth login`, админ организации), node, tar.
-# Ключей скрипт не читает и не печатает: на Sprites уходит только адрес шлюза и заглушка (ADR-0011).
-# Команды fly — из docs.fly.io/flyctl/cmd, поля ответов — из Sprites API 2026-12-01.
+# Optional: SPEND_LIMIT_USD (per Sprite per month, default 5), CLAUDE_PROVIDER (anthropic).
+# DEPUTY_VIDEO_URL: https:// address of the video for the public home page, goes to the http service on deputy. Set it
+# on every run: a run without it registers the service anew, and the link disappears from the page.
+# Needed on the machine: flyctl 0.5.34 or newer (after `fly auth login`, organization admin), node, tar.
+# The script reads and prints no keys: only the gateway URL and a placeholder go to the Sprites (ADR-0011).
+# fly commands come from docs.fly.io/flyctl/cmd, response fields from the Sprites API 2026-12-01.
 set -euo pipefail
 
 : "${FLY_ORG:?set FLY_ORG to your Fly.io organization name}"
@@ -25,16 +25,16 @@ DEPUTY_VIDEO_URL=${DEPUTY_VIDEO_URL:-}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 BASE_URL="http://sprite.internal/v1/gateway/$CLAUDE_PROVIDER/$CLAUDE_CONNECTION_ID"
 APP=/opt/deputy
-RUN_AS=deputyd # не root: иначе Claude Code может отказать в bypassPermissions (A-9)
-# Данные публичной страницы из корня репо: едут с кодом, если есть (ADR-0018, ADR-0021).
+RUN_AS=deputyd # not root: otherwise Claude Code may refuse bypassPermissions (A-9)
+# Public page data from the repo root: ships with the code if present (ADR-0018, ADR-0021).
 PAGE_DATA=(results.json translations.json)
-APP_TEMPLATE= # адрес приложения с {sprite} вместо имени (A-63)
+APP_TEMPLATE= # app address with {sprite} instead of the name (A-63)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 say() { echo "== $*"; }
 
-# field k1 k2 ... — значение из JSON на stdin; массив — по элементу в строке, нет значения — пусто.
+# field k1 k2 ...: a value from JSON on stdin; an array gives one element per line, no value gives nothing.
 field() {
   node -e 'let v = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
     for (const k of process.argv.slice(1)) v = v?.[k];
@@ -43,7 +43,7 @@ field() {
 
 api() { fly sprites api -o "$FLY_ORG" "$1" -H 'Sprites-Api-Version: 2026-12-01'; }
 sprite() { api "/v1/sprites/$1"; }
-# remote <sprite> <bash-скрипт> [аргументы скрипта...]
+# remote <sprite> <bash script> [script arguments...]
 remote() {
   local name=$1 script=$2
   shift 2
@@ -60,7 +60,7 @@ check_fly() {
   say "flyctl: $version"
 }
 
-# ensure_sprite <имя> — имя и метка совпадают (SPEC §3).
+# ensure_sprite <name>: the name and the label match (SPEC §3).
 ensure_sprite() {
   local name=$1 names labels
   names=$(fly sprites list -o "$FLY_ORG" -q)
@@ -88,7 +88,7 @@ ensure_spend_limit() {
   fi
 }
 
-# Гранты только от метки deputy к метке work (ADR-0005). ensure_grant <id> <сервис>
+# Grants only from the deputy label to the work label (ADR-0005). ensure_grant <id> <service>
 ensure_grant() {
   local id=$1 service=$2
   if api "/v1/service-grants/$service/$id" >/dev/null 2>&1; then
@@ -99,10 +99,10 @@ ensure_grant() {
   fi
 }
 
-# Node 24, Claude Code не ниже 2.1.349, пользователь сервиса. Печатает, что нашёл (A-7, A-9, A-10).
-# На work (там же, где sudo) — ещё репо проекта: без git runner держит каждый вызов. Повторный git init файлы не трогает.
-# Там же Postgres и база demo: demo-app без DATABASE_URL ходит в неё через сокет под именем процесса. Есть — не трогаем.
-# shellcheck disable=SC2016 # переменные раскрываются внутри Sprite
+# Node 24, Claude Code 2.1.349 or newer, the service user. Prints what it found (A-7, A-9, A-10).
+# On work (where sudo is) also the project repo: without git the runner holds every call. A repeat git init keeps files.
+# Postgres and the demo database too: demo-app without DATABASE_URL uses the socket as the process user. Kept if present.
+# shellcheck disable=SC2016 # variables expand inside the Sprite
 ensure_runtime() {
   local name=$1 sudoer=$2
   say "runtime on $name"
@@ -116,7 +116,7 @@ ensure_runtime() {
     old_claude() { [ "$(printf "%s\n" 2.1.349 "$(claude_version)" | sort -V | head -n1)" != 2.1.349 ]; }
     if old_claude; then
       claude update
-      # Новая версия ложится в ~/.local/bin, а при входе этого каталога в PATH могло не быть.
+      # The new version lands in ~/.local/bin, which may not have been in PATH at login.
       export PATH="$HOME/.local/bin:$PATH"; hash -r
     fi
     if old_claude; then echo "Claude Code is older than 2.1.349" >&2; exit 1; fi
@@ -128,7 +128,7 @@ ensure_runtime() {
     fi
     if [ "$2" = sudo ]; then sudo -H -u "$1" git init -q "/home/$1/project"; fi
     if [ "$2" = sudo ]; then
-      cd / # из домашней папки чужого пользователя psql ругается
+      cd / # psql complains from the home folder of another user
       if ! command -v pg_ctlcluster >/dev/null; then
         sudo apt-get update
         sudo apt-get install -y postgresql
@@ -158,7 +158,7 @@ pack_code() {
   COPYFILE_DISABLE=1 tar -C "$ROOT" -czf "$TMP/code.tgz" "${files[@]}"
 }
 
-# Метка версии пишется после перезапуска сервисов: сбой на полпути повторится целиком.
+# The version mark is written after the services restart: a failure halfway is repeated in full.
 # shellcheck disable=SC2016
 read_code_sum() {
   FOUND_SUM=$(remote "$1" 'cat "$1/.provision-sum" 2>/dev/null || true' "$APP")
@@ -180,9 +180,9 @@ push_code() {
   ' "$APP" "$RUN_AS"
 }
 
-# ensure_service <sprite> <сервис> <порт> [файл сервера]
-# Без файла — только адрес: admin и http обслуживает один процесс (A-17).
-# Описание несёт контрольную сумму определения: изменилось — регистрируем заново.
+# ensure_service <sprite> <service> <port> [server file]
+# Without a file it is only an address: one process serves admin and http (A-17).
+# The description carries a checksum of the definition: if it changed, we register anew.
 ensure_service() {
   local name=$1 service=$2 port=$3 server=${4:-} description found
   local -a command=()
@@ -190,7 +190,7 @@ ensure_service() {
     command=(-- sudo -u "$RUN_AS" env "HOME=/home/$RUN_AS" "ANTHROPIC_BASE_URL=$BASE_URL"
       ANTHROPIC_API_KEY=sprites)
     if [[ $service == runner ]]; then command+=("DEPUTY_PROJECT_DIR=/home/$RUN_AS/project"); fi
-    # Время на страницах идёт в поясе процесса, а на Sprite это UTC: владельцу нужно киевское.
+    # Pages show time in the process time zone, which is UTC on a Sprite: the owner needs Kyiv time.
     if [[ $service == http ]]; then command+=("TZ=Europe/Kyiv"); fi
     if [[ $service == http && -n $APP_TEMPLATE ]]; then command+=("DEPUTY_APP_URL=$APP_TEMPLATE"); fi
     if [[ $service == http && -n $DEPUTY_VIDEO_URL ]]; then command+=("DEPUTY_VIDEO_URL=$DEPUTY_VIDEO_URL"); fi
@@ -213,7 +213,7 @@ restart_service() {
   fly sprites services restart -o "$FLY_ORG" "$1" "$2"
 }
 
-# Закрывает адрес сервиса, если он открыт без входа.
+# Closes the service address if it is open without sign-in.
 ensure_private() {
   local name=$1 service=$2 exposure
   exposure=$(sprite "$name" | field services "$service" exposure)
@@ -234,7 +234,7 @@ ensure_public_http() {
   fi
 }
 
-# setup_code <sprite> <сервис> <порт> <файл сервера>
+# setup_code <sprite> <service> <port> <server file>
 setup_code() {
   local name=$1 service=$2 port=$3 server=$4 current=no
   read_code_sum "$name"
@@ -250,7 +250,7 @@ setup_code() {
 check_fly
 pack_code
 
-# Лимит — сразу после создания, до того как на Sprite что-то запустится.
+# The limit goes right after creation, before anything runs on the Sprite.
 for name in work deputy; do
   ensure_sprite "$name"
   ensure_spend_limit "$name"
@@ -261,13 +261,13 @@ for capability in checkpoint fork start destroy; do
   ensure_grant "deputy-work-$capability" "sprite.$capability"
 done
 
-ensure_runtime work sudo # SPEC §12: у пользователя на work есть sudo
+ensure_runtime work sudo # SPEC §12: the user on work has sudo
 ensure_runtime deputy no
 
 setup_code work runner 8090 src/runner/server.ts
 ensure_private work runner
 
-# Короткий адрес Sprite — https://<имя>-<код организации>: из адреса work получается шаблон для любого имени.
+# A short Sprite address is https://<name>-<org code>: the work address gives a template for any name.
 work_url=$(sprite work | field url)
 if [[ $work_url == https://work-* ]]; then
   APP_TEMPLATE="https://{sprite}${work_url#https://work}"

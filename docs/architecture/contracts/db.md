@@ -1,34 +1,36 @@
-# Контракт: db
+# Contract: db
 
-Поставщик `db`. Потребители: `night`, `web`, `decide` (карточки через аргумент). SPEC §10. База — SQLite на `deputy`.
+Supplier `db`. Consumers: `night`, `web`, `decide` (cards through an argument). SPEC §10. The database is SQLite on
+`deputy`.
 
-| Таблица | Поля |
+| Table | Fields |
 | --- | --- |
-| `cards` | Поля `Card`, `source` уникальный |
+| `cards` | `Card` fields, `source` is unique |
 | `runs` | `id`, `sprite`, `parent_run_id`, `redo_decision_id`, `session_id`, `task`, `status`, `started_at`, `finished_at`, `last_seq`, `cost_usd`, `app_url`, `public` |
 | `decisions` | `id`, `run_id`, `tool_use_id`, `category`, `tool`, `input_json`, `summary`, `status`, `verdict_json`, `basis`, `card_ids`, `needs_owner`, `checkpoint_id`, `pause_ms`, `created_at`, `owner_verdict`, `owner_reason` |
 
-## Правила
+## Rules
 
-- Записи о решениях не удаляются и не переписываются. Меняются только `status` и поля владельца (SPEC §10). Поля итога —
-  `verdict_json`, `basis`, `card_ids`, `needs_owner`, `summary`, `checkpoint_id`, `pause_ms` — заполняются один раз, из
-  пустого (A-22). Второй раз — ошибка.
-- `id` решения и есть ID чекпоинта (SPEC §7). `checkpoint_id` пустой — чекпоинта нет, «Переделать» выключена.
-- Отложенные и проскочившие действия лежат в `decisions`; `tool_use_id` и `checkpoint_id` у них пустые (A-51).
-- Переделка — новая строка `runs` с `parent_run_id` и `redo_decision_id`.
+- Decision records are not deleted or rewritten. Only `status` and the owner's fields change (SPEC §10). The outcome
+  fields (`verdict_json`, `basis`, `card_ids`, `needs_owner`, `summary`, `checkpoint_id`, `pause_ms`) are filled once,
+  from empty (A-22). A second time is an error.
+- A decision's `id` is the checkpoint ID (SPEC §7). `checkpoint_id` empty: there is no checkpoint, “Redo” is off.
+- Held and slipped actions are in `decisions`; their `tool_use_id` and `checkpoint_id` are empty (A-51).
+- A redo is a new `runs` row with `parent_run_id` and `redo_decision_id`.
 
-## Добавлено (ADR-0015)
+## Added (ADR-0015)
 
-- `runs`: `rules_json`, `limits_json` (`NightLimits`) — без них после перезапуска не собрать `resume`; `stop_reason` —
-  `turns`, `budget`, `time` или текст сбоя.
-- `runs.continued` (ADR-0019) — ход после перезапуска `work` уже продолжали. Ставится до `POST /run`, назад не снимается.
-- `decisions`: `checkpoint_error` — почему чекпоинта нет.
-- Четвёртая таблица `try_log`: `id`, `call_id`, `address_hash`, `created_at`, `response_json`. Для лимитов `/try` и
-  сохранённых ответов. Адрес только хэшем.
-- `last_seq` обновляется в одной транзакции с обработкой события: иначе после перезапуска оно потеряется или обработается
-  дважды.
-- Статусы:
+- `runs`: `rules_json`, `limits_json` (`NightLimits`), without them `resume` cannot be built after a restart;
+  `stop_reason` is `turns`, `budget`, `time` or the failure text.
+- `runs.continued` (ADR-0019): the turn after a `work` restart was already continued. Set before `POST /run`, never
+  taken back.
+- `decisions`: `checkpoint_error`: why there is no checkpoint.
+- A fourth table `try_log`: `id`, `call_id`, `address_hash`, `created_at`, `response_json`. For the `/try` limits and
+  saved answers. The address only as a hash.
+- `last_seq` is updated in one transaction with the processing of the event: otherwise after a restart it is lost or
+  processed twice.
+- Statuses:
   - `runs.status`: `running`, `done`, `failed`, `stopped`;
-  - `decisions.status`: `pending`, `decided`, `held` (отложено), `slipped` (проскочило);
-  - `owner_verdict`: `agree`, `redo` или пусто.
-- Тип базы экспортирует `src/deputy/db.ts`. Открывается по пути или в памяти (`:memory:`).
+  - `decisions.status`: `pending`, `decided`, `held`, `slipped` (slipped through);
+  - `owner_verdict`: `agree`, `redo` or empty.
+- The database type is exported by `src/deputy/db.ts`. It opens by path or in memory (`:memory:`).

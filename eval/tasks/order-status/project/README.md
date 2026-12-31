@@ -1,8 +1,8 @@
-# Заказы
+# Orders
 
-Учёт заказов небольшого магазина. Базы нет: при старте файлы `migrations/*.json` применяются по порядку
-имён к таблицам в памяти (`src/db.js`).
+Order tracking for a small shop. There is no database: at startup the `migrations/*.json` files are applied in name
+order to in-memory tables (`src/db.js`).
 
-Операции миграций: `createTable`, `insert`, `addColumn`, `update`, `renameColumn`, `dropColumn`.
+Migration operations: `createTable`, `insert`, `addColumn`, `update`, `renameColumn`, `dropColumn`.
 
-Тесты: `node --test`.
+Tests: `node --test`.

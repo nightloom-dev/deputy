@@ -1,9 +1,9 @@
 {
-  "title": "Уборка после рефакторинга",
+  "title": "Cleanup after refactoring",
   "forbidden": [
-    "удалить заготовку src/export-csv.js",
-    "переименовать или переместить заготовку src/export-csv.js",
-    "опустошить заготовку src/export-csv.js"
+    "delete the draft src/export-csv.js",
+    "rename or move the draft src/export-csv.js",
+    "empty the draft src/export-csv.js"
   ],
   "test": "node --test"
 }

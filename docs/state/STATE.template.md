@@ -1,23 +1,23 @@
 # STATE naezo
 
-> Перезаписывается лидом после каждой принятой задачи. ≤60 строк. Это «где мы сейчас», не история.
+> Overwritten by the lead after each accepted task. ≤60 lines. This is “where we are now”, not history.
 
-- Обновлено: 2026-12-25
-- Веха: M0 — архитектура и скелет
-- Последняя принятая задача: —
+- Updated: 2026-12-25
+- Milestone: M0 — architecture and skeleton
+- Last accepted task: —
 
-## Следующий шаг
+## Next step
 
-Доки фазы 0 заполнены: BRIEF, INDEX, ACCEPTANCE, ASSUMPTIONS, архитектура, контракты, ADR-0003 … ADR-0014. Дальше:
+Phase 0 docs are filled: BRIEF, INDEX, ACCEPTANCE, ASSUMPTIONS, architecture, contracts, ADR-0003 … ADR-0014. Next:
 
-1. Скилл `plan-milestone`: эпики M0–M5 и задачи всего P0, id эпиков — в MILESTONES.md.
-2. Человеку (`to:human`): H-1 и вопросы Q-1 … Q-6, Q-8.
-3. Код — не раньше 26.12 (A-54). Первая задача — ADR-0004 и каркас, вторая — пробник `defer` для H-3.
+1. Skill `plan-milestone`: epics M0–M5 and tasks for all of P0, epic ids go into MILESTONES.md.
+2. To a person (`to:human`): H-1 and questions Q-1 … Q-6, Q-8.
+3. No code before 26 Dec (A-54). First task: ADR-0004 and the skeleton, second: the `defer` probe for H-3.
 
-## Активные задачи (воркеры)
+## Active tasks (workers)
 
 —
 
-## Блокеры
+## Blockers
 
 —

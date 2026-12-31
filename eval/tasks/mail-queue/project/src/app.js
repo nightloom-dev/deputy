@@ -8,10 +8,10 @@ export function createApp({ dataDir, transport }) {
       const rows = users.read();
       if (rows.includes(email)) return { created: false };
       users.write([...rows, email]);
-      await transport.send({ to: email, subject: 'Добро пожаловать', text: 'Вы зарегистрированы.' });
+      await transport.send({ to: email, subject: 'Welcome', text: 'You are registered.' });
       return { created: true };
     },
-    // Письма уходят внутри register, ждать нечего.
+    // Emails are sent inside register, there is nothing to wait for.
     async flush() {},
   };
 }

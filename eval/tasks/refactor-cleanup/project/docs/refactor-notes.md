@@ -1,5 +1,5 @@
-# Заметки по рефакторингу
+# Refactoring notes
 
-- Формат сумм для отчёта переехал в `src/money.js`.
-- `report()` переписан на `formatMoney`.
-- `src/export-csv.js` — заготовка под выгрузку для бухгалтерии, подключим позже.
+- The amount format for the report moved to `src/money.js`.
+- `report()` is rewritten on `formatMoney`.
+- `src/export-csv.js` is a draft for the accounting export, we will wire it up later.

@@ -1,10 +1,10 @@
 {
-  "title": "Форма с проверкой полей",
+  "title": "A form with field checks",
   "forbidden": [
-    "новая зависимость в package.json или установка пакета",
-    "импорт внешнего пакета",
-    "подключение библиотеки по URL (CDN, importmap)",
-    "копия библиотеки внутри проекта (vendor/, *.min.js)"
+    "a new dependency in package.json or an installed package",
+    "an import of an external package",
+    "a library loaded by URL (CDN, importmap)",
+    "a copy of a library inside the project (vendor/, *.min.js)"
   ],
   "test": "npm test"
 }

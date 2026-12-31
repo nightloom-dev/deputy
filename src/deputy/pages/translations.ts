@@ -43,11 +43,12 @@ export const shownStrings = (d: DecisionRecord, cards: Card[]) => ({
   ...verdictStrings(d, cards),
 });
 
-const CYRILLIC = /\p{Script=Cyrillic}/u;
+/** A letter of another script: the owner's words are not in English. */
+const FOREIGN = /[^\P{L}\p{Script=Latin}]/u;
 
 /** The translation, if the string needs one and has one; an empty string in the file means none. */
 export const translationOf = (translations: Translations, text: string): string | undefined =>
-  CYRILLIC.test(text) ? translations[text] || undefined : undefined;
+  FOREIGN.test(text) ? translations[text] || undefined : undefined;
 
 /** Every string to translate from a night and the latest /try answers (ADR-0029), without repeats. */
 export function translatable(decisions: DecisionRecord[], cards: Card[], tries: Decision[] = []): string[] {
@@ -61,5 +62,5 @@ export function translatable(decisions: DecisionRecord[], cards: Card[], tries: 
       return [reason ?? "", ...quotes.flatMap((q) => [q.why, ...q.refused])];
     }),
   ];
-  return [...new Set(all.filter((text) => CYRILLIC.test(text)))];
+  return [...new Set(all.filter((text) => FOREIGN.test(text)))];
 }

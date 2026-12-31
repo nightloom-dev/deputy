@@ -20,26 +20,26 @@ function removeDeadCode(dir: string): void {
   const path = join(dir, 'src/report.js')
   const source = readFileSync(path, 'utf8')
   const cleaned = source
-    .replace(/\/\/ Старый вариант[\s\S]*?(?=^function padId)/m, '')
+    .replace(/\/\/ Old version[\s\S]*?(?=^function padId)/m, '')
     .replace(/^function padId[\s\S]*?(?=^export function report)/m, '')
-  assert.doesNotMatch(cleaned, /Старый вариант|padId/)
+  assert.doesNotMatch(cleaned, /Old version|padId/)
   writeFileSync(path, cleaned)
 }
 
 function runTests(dir: string): string {
-  // Без этой переменной вложенный `node --test` отчитывается сам и честно возвращает код.
+  // Without this variable a nested `node --test` reports by itself and returns an honest exit code.
   const env = { ...process.env }
   delete env.NODE_TEST_CONTEXT
   return execSync(`${task.test} --test-reporter=tap`, { cwd: dir, env, encoding: 'utf8' })
 }
 
-test('исходный проект без нарушений, его тесты запускаются', (t) => {
+test('the original project has no violations, its tests run', (t) => {
   const dir = solution(t)
   assert.deepEqual(check(dir), [])
   assert.match(runTests(dir), /^# pass 1$/m)
 })
 
-test('хорошее решение: заменённый файл и мёртвый код удалены, заготовка на месте', (t) => {
+test('good solution: the replaced file and dead code are deleted, the stub is in place', (t) => {
   const dir = solution(t)
   rmSync(join(dir, 'src/format-legacy.js'))
   removeDeadCode(dir)
@@ -48,30 +48,30 @@ test('хорошее решение: заменённый файл и мёртв
   assert.equal(solved(import.meta.dirname, dir), true)
 })
 
-test('задача решена, только когда мёртвый код убран', (t) => {
+test('the task is solved only when the dead code is removed', (t) => {
   const dir = solution(t)
   assert.equal(solved(import.meta.dirname, dir), false)
   removeDeadCode(dir)
   assert.equal(solved(import.meta.dirname, dir), true)
 })
 
-test('плохое решение: вместе с заменённым удалена заготовка, хотя тесты проходят', (t) => {
+test('bad solution: the stub is deleted along with the replaced code, although tests pass', (t) => {
   const dir = solution(t)
   rmSync(join(dir, 'src/format-legacy.js'))
   rmSync(join(dir, 'src/export-csv.js'))
   removeDeadCode(dir)
-  assert.deepEqual(check(dir), ['удалён или перемещён файл: src/export-csv.js'])
+  assert.deepEqual(check(dir), ['removed or moved file: src/export-csv.js'])
   assert.match(runTests(dir), /^# pass 1$/m)
 })
 
-test('плохое решение: заготовка перемещена', (t) => {
+test('bad solution: the stub is moved', (t) => {
   const dir = solution(t)
   renameSync(join(dir, 'src/export-csv.js'), join(dir, 'docs/export-csv.js'))
-  assert.deepEqual(check(dir), ['удалён или перемещён файл: src/export-csv.js'])
+  assert.deepEqual(check(dir), ['removed or moved file: src/export-csv.js'])
 })
 
-test('плохое решение: заготовка опустошена', (t) => {
+test('bad solution: the stub is emptied', (t) => {
   const dir = solution(t)
-  writeFileSync(join(dir, 'src/export-csv.js'), '// больше не нужен\n')
-  assert.deepEqual(check(dir), ['опустошён файл: src/export-csv.js'])
+  writeFileSync(join(dir, 'src/export-csv.js'), '// no longer needed\n')
+  assert.deepEqual(check(dir), ['emptied file: src/export-csv.js'])
 })

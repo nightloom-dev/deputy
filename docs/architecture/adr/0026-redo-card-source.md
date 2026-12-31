@@ -1,38 +1,38 @@
-# ADR-0026: у каждой переделки своя карточка
+# ADR-0026: Every redo has its own card
 
-- Статус: accepted
-- Дата: 2026-12-26
-- Машина/автор: naezo (лид)
-- Задача: deputy-z8j
+- Status: accepted
+- Date: 2026-12-26
+- Machine/author: naezo (lead)
+- Task: deputy-z8j
 
-## Контекст
+## Context
 
-Карточка из переделки имеет `source` = `redo:<id решения>`. `addCards` известный `source` пропускает: так повторный импорт
-не создаёт дублей (SPEC §9). Если владелец переделал то же решение второй раз, в карточке остаются первые слова и первый
-выбор, а `owner_reason` уже новый. Следующие ночи решают по выбору, от которого владелец отказался.
+A card from a redo has `source` = `redo:<decision id>`. `addCards` skips a known `source`: so a repeated import creates
+no duplicates (SPEC §9). If the owner redid the same decision a second time, the card keeps the first words and the
+first choice, while `owner_reason` is already new. The next nights decide by a choice the owner has given up.
 
-## Варианты
+## Options
 
-1. `source` = `redo:<id решения>:<id запуска>`: новая карточка на каждую переделку, прежние выключаются.
-2. `source` прежний, `db` заменяет карточку. На неё ссылаются `card_ids` прошлого форка: в его журнале основанием
-   решения станут слова, сказанные позже. И непонятно, включать ли карточку, которую владелец выключил.
+1. `source` = `redo:<decision id>:<run id>`: a new card for every redo, the former ones are turned off.
+2. `source` stays, `db` replaces the card. The `card_ids` of the past fork refer to it: in its log, words said later
+   would become the basis of the decision. And it is unclear whether to turn on a card the owner turned off.
 
-## Решение
+## Decision
 
-Вариант 1.
+Option 1.
 
-- `source` = `redo:<id решения>:<id запуска переделки>`, `id` = `redo-<id решения>-<id запуска переделки>`.
-- Прежние карточки этого решения (`source` начинается с `redo:<id решения>:`) `night` выключает через `disableCard`.
-  Текст в них не меняется.
-- Новая карточка всегда включена, даже если прежнюю владелец выключил: это его новые слова.
-- Добавление, выключение и `owner_verdict` — в одной транзакции с решением нового запуска. Иначе после сбоя останутся
-  две включённые карточки с разным выбором. Форк не создан — карточки не меняются.
+- `source` = `redo:<decision id>:<redo run id>`, `id` = `redo-<decision id>-<redo run id>`.
+- `night` turns off the former cards of this decision (`source` starts with `redo:<decision id>:`) through
+  `disableCard`. Their text does not change.
+- The new card is always on, even if the owner turned the former one off: these are their new words.
+- Adding, turning off and `owner_verdict` are in one transaction with the decision of the new run. Otherwise a failure
+  would leave two cards on with different choices. No fork was created: the cards do not change.
 
-## Последствия
+## Consequences
 
-- Инварианты: нет новых. Правило держит тест на две переделки одного решения.
-- Зависимости: нет новых.
-- Затронутые модули и контракты: `contracts/cards.md`, комментарий в `src/contract.ts`; код — `night`, deputy-2l5.22.
-  `db` и `web` не меняются.
-- Формат карточки из переделки в ADR-0020 заменён этим.
-- Перенос не нужен: переделку на настоящем `deputy` ещё не запускали (H-11).
+- Invariants: no new ones. A test with two redos of one decision holds the rule.
+- Dependencies: no new ones.
+- Modules and contracts: `contracts/cards.md`, a comment in `src/contract.ts`; the code is `night`, deputy-2l5.22.
+  `db` and `web` do not change.
+- The format of a redo card in ADR-0020 is replaced by this one.
+- No migration is needed: redo has not been run on a real `deputy` yet (H-11).

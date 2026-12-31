@@ -1,22 +1,22 @@
 ---
 name: review
-description: Ревью задачи сабагентом-ревьюером в свежем контексте — approve или reject по чек-листу (ТЗ, ADR, инварианты, дубли, честность тестов) на конкретный коммит; вердикт ревьюер пишет сам (hydrate verdict).
+description: Review of a task by a reviewer subagent with fresh context, approve or reject by the checklist (spec, ADR, invariants, duplicates, honest tests) on a specific commit; the reviewer writes the verdict itself (hydrate verdict).
 ---
 
 # review
 
-1. Ветка зелёная: при `verify = ci` — CI на её SHA (`scripts/hydrate ci <sha>`; ревьюер проверит сам),
-   при `local` — `scripts/verify`. Статус `review` ставит `hydrate review` сам.
-2. Модель — по риску: `scripts/hydrate review-model <id>` (малый дифф без контрактов, ADR и защищённых
-   путей → `models.reviewer_small`, иначе `models.reviewer`; пишется в задачу для `longhaul stats`).
-3. Claude Code: сабагент `reviewer` с этой моделью, **каждый раунд — новый** (не SendMessage старому):
-   > «Ревью задачи <id>. Рабочая папка <путь worktree задачи> — сначала `cd` туда,
-   > потом `scripts/hydrate review <id>`.»
-   Другая модель: `(cd <worktree> && codex exec "$(scripts/hydrate review <id>)")`.
-   Ревьюер занимает слот так же, как воркер.
-4. Вердикт ревьюер пишет сам (`scripts/hydrate verdict`): статус, `review`, `review_sha`,
-   `review_rejects`, замечания комментарием, хвосты — задачами `review-tail` с `discovered-from`.
-   Тебе он отвечает 1–3 строками; в bd за него не пиши.
-5. `reject` 1 → новый воркер на ту же ветку: «исправь по `scripts/bd comments <id>`»; повторное ревью
-   смотрит только новое. `reject` 2 → задача к тебе.
-6. `batch`-режим: ревьюер получает список `<id>:<worktree>` и пишет вердикт на каждую.
+1. The branch is green: with `verify = ci`, CI on its SHA (`scripts/hydrate ci <sha>`; the reviewer checks itself),
+   with `local`, `scripts/verify`. `hydrate review` sets the `review` status itself.
+2. Model by risk: `scripts/hydrate review-model <id>` (a small diff without contracts, ADR and protected
+   paths → `models.reviewer_small`, otherwise `models.reviewer`; recorded in the task for `longhaul stats`).
+3. Claude Code: a `reviewer` subagent with this model, **a new one each round** (no SendMessage to the old one):
+   > “Review of task <id>. Working folder <task worktree path>: first `cd` there,
+   > then `scripts/hydrate review <id>`.”
+   Another model: `(cd <worktree> && codex exec "$(scripts/hydrate review <id>)")`.
+   A reviewer takes a slot just like a worker.
+4. The reviewer writes the verdict itself (`scripts/hydrate verdict`): status, `review`, `review_sha`,
+   `review_rejects`, remarks as a comment, tails as `review-tail` tasks with `discovered-from`.
+   It answers you in 1–3 lines; do not write to bd for it.
+5. `reject` 1 → a new worker on the same branch: “fix per `scripts/bd comments <id>`”; the repeat review
+   looks only at what is new. `reject` 2 → the task comes to you.
+6. `batch` mode: the reviewer gets a list of `<id>:<worktree>` and writes a verdict for each.

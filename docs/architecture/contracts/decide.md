@@ -1,47 +1,47 @@
-# Контракт: decide
+# Contract: decide
 
-Поставщик `decide`. Потребители: `night`, `eval`. SPEC §5 — дословно, §8 — правила.
+Supplier `decide`. Consumers: `night`, `eval`. SPEC §5 word for word, §8 the rules.
 
 ~~~ts
-// night.ts вызывает: decide(input): Promise<Decision>
+// night.ts calls: decide(input): Promise<Decision>
 type DecisionInput = {
   tool: string; input: unknown; category: Category; projectType: string;
 };
 type Decision = {
   verdict: Verdict;
-  summary: string;        // «Добавить Redis для очереди»
+  summary: string;        // “Add Redis for a queue”
   basis: "cards" | "none" | "error";
   cardIds: string[];
-  needsOwner: boolean;    // показать в отчёте первым
+  needsOwner: boolean;    // show first in the report
 };
 ~~~
 
-## Где сеть, а где правила (ADR-0015)
+## Where the network is and where the rules are (ADR-0015)
 
-В ТЗ `decide(input)` асинхронная, а `decide.ts` — чистая функция без сети. Совмещаем так:
+In the spec `decide(input)` is asynchronous, while `decide.ts` is a pure function without network. We combine them so:
 
 ~~~ts
-// чистые правила: ни сети, ни часов, ни базы
+// pure rules: no network, no clock, no database
 function applyRules(input: DecisionInput, cards: Card[], judged: Judgement | null, now: Date): Decision;
-// обёртка с подписью из контракта; карточки и модель передаёт тот, кто собирает: сервер или eval
+// wrapper with the contract signature; whoever assembles passes cards and model: the server or eval
 function makeDecide(deps: { cards: () => Card[]; judge: Judge; now: () => Date }): (input: DecisionInput) => Promise<Decision>;
 ~~~
 
-`judged = null` — модель не ответила: `hold`, основание `error`. `Judge` и `Judgement` — `contracts/judge.md`, `Card` —
-`contracts/cards.md`.
+`judged = null` means the model did not answer: `hold`, basis `error`. `Judge` and `Judgement` are in
+`contracts/judge.md`, `Card` in `contracts/cards.md`.
 
-## Порядок правил для вопроса (A-40)
+## Order of rules for a question (A-40)
 
-SPEC §8 описывает правила 5–7 для одной суммы. У вопроса сумма своя у каждого варианта:
+SPEC §8 describes rules 5–7 for one sum. In a question each option has its own sum:
 
-1. Есть вариант с суммой больше нуля — берём наибольшую (правило 5).
-2. Все не больше нуля и есть отрицательная — лучший из остальных; несколько с равной суммой — первый по порядку и
-   «проверь первым» (правило 6).
-   Меньше нуля все, в том числе единственный, — остальных нет: берём вариант с наибольшей суммой, при равных первый, и
-   всегда «проверь первым» с `needsOwner = true` (ADR-0017).
-3. Все суммы ровно ноль, но карточки есть — решает самая свежая карточка (правило 7).
+1. An option has a sum above zero: take the largest (rule 5).
+2. All are at most zero and one is negative: the best of the others; several with an equal sum: the first in order and
+   “check first” (rule 6).
+   All below zero, including a single one: there are no others: take the option with the largest sum, on equal ones the
+   first, and always “check first” with `needsOwner = true` (ADR-0017).
+3. All sums are exactly zero but there are cards: the freshest card decides (rule 7).
 
-Две самые свежие с одной датой — сильнее карточка «против». Вариант из ответа модели, которого нет в вопросе, не
-учитываем, как и несуществующий `cardId`. 
-Несколько вопросов в одном вызове: `makeDecide` зовёт `judge` и `applyRules` на каждый, ответы складывает в один
-`Verdict`. `needsOwner` — если нужен хоть одному; хоть один `hold` — весь вызов `hold`.
+Two freshest with one date: the “against” card is stronger. An option from the model answer that is not in the question
+is not counted, like a nonexistent `cardId`.
+Several questions in one call: `makeDecide` calls `judge` and `applyRules` for each and puts the answers into one
+`Verdict`. `needsOwner` if at least one needs it; at least one `hold` makes the whole call `hold`.

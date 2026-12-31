@@ -20,14 +20,14 @@ import { loadResults, modeTotals } from "./pages/results.ts";
 import { loadTranslations, type Translations } from "./pages/translations.ts";
 import { appUrlFrom, listen } from "./server.ts";
 
-// Только то, что важно этим тестам: id (из него и source) и тексты.
+// Only what matters to these tests: id (source comes from it) and texts.
 const card = (id: string, texts: { question?: string; why?: string } = {}): Card => ({
   id,
   source: `session:s1:${id}`,
-  question: texts.question ?? "Очередь?",
-  why: texts.why ?? "лишний сервис",
+  question: texts.question ?? "Queue?",
+  why: texts.why ?? "原文: one service too many",
   category: "service",
-  projectType: "хакатон",
+  projectType: "hackathon",
   date: "2026-12-26",
   chosen: null,
   recommended: null,
@@ -37,13 +37,13 @@ const card = (id: string, texts: { question?: string; why?: string } = {}): Card
 });
 
 const unused = async (): Promise<never> => {
-  throw new Error("night не должен вызываться");
+  throw new Error("night must not be called");
 };
 const night: Night = { start: unused, recover: unused, redo: unused };
 
 const addRun = (db: ReturnType<typeof openDb>, id: string, task: string) =>
   db.createRun({
-    id, task, sprite: "work", rules: { apiPaths: [], schemaPaths: [], projectType: "хакатон" },
+    id, task, sprite: "work", rules: { apiPaths: [], schemaPaths: [], projectType: "hackathon" },
     limits: { maxTurns: 1, maxBudgetUsd: 1, maxHours: 1 },
   });
 
@@ -68,14 +68,14 @@ async function start(
   return { db, admin, pub };
 }
 
-/** Что видно на странице: без стилей и тегов, пробелы свёрнуты. */
+/** What is visible on the page: without styles and tags, spaces collapsed. */
 const textOf = (page: string): string =>
   page.replace(/<style>[\s\S]*<\/style>/, "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ");
 
 const post = (url: string, site?: string, body?: string) =>
   fetch(url, { method: "POST", body, redirect: "manual", headers: site ? { "sec-fetch-site": site } : {} });
 
-test("закрытых маршрутов на публичном порту нет — 404", async (t) => {
+test("private routes are absent on the public port: 404", async (t) => {
   const { db, admin, pub } = await start(t);
   db.addCards([card("d-0001")]);
   assert.equal((await fetch(`${admin}/cards`)).status, 200);
@@ -85,9 +85,9 @@ test("закрытых маршрутов на публичном порту н�
   assert.equal(db.activeCards().length, 1);
 });
 
-test("публичная открывает только ночи с public = 1 и не показывает задачу", async (t) => {
+test("the public one opens only nights with public = 1 and does not show the task", async (t) => {
   const { db, pub } = await start(t);
-  addRun(db, "r1", "секретная задача");
+  addRun(db, "r1", "secret task");
   assert.equal((await fetch(`${pub}/`)).status, 200);
   const closed = await fetch(`${pub}/runs/r1`);
   const missing = await fetch(`${pub}/runs/r2`);
@@ -96,10 +96,10 @@ test("публичная открывает только ночи с public = 1 
   db.updateRun("r1", { public: true });
   const open = await fetch(`${pub}/runs/r1`);
   assert.equal(open.status, 200);
-  assert.doesNotMatch(await open.text(), /секретная задача/);
+  assert.doesNotMatch(await open.text(), /secret task/);
 });
 
-test("POST с чужой страницы или без Sec-Fetch-Site отклонён", async (t) => {
+test("POST from a foreign page or without Sec-Fetch-Site is rejected", async (t) => {
   const { db, admin } = await start(t);
   db.addCards([card("d-0001")]);
   for (const site of [undefined, "cross-site", "same-site", "none"]) {
@@ -108,7 +108,7 @@ test("POST с чужой страницы или без Sec-Fetch-Site откл�
   assert.equal(db.activeCards().length, 1);
 });
 
-test("выключение карточки со своей страницы", async (t) => {
+test("turning a card off from the own page", async (t) => {
   const { db, admin } = await start(t);
   db.addCards([card("d-0001")]);
   const res = await post(`${admin}/cards/d-0001/disable`, "same-origin");
@@ -118,7 +118,7 @@ test("выключение карточки со своей страницы", a
   assert.equal((await post(`${admin}/cards/d-9999/disable`, "same-origin")).status, 404);
 });
 
-test("импорт принимается без Sec-Fetch-Site и не создаёт дублей", async (t) => {
+test("an import is accepted without Sec-Fetch-Site and creates no duplicates", async (t) => {
   const { db, admin } = await start(t);
   const file = JSON.stringify([card("d-0001")]);
   assert.deepEqual(await (await post(`${admin}/cards/import`, undefined, file)).json(), { added: 1 });
@@ -126,22 +126,22 @@ test("импорт принимается без Sec-Fetch-Site и не созд
   assert.equal(db.listCards().length, 1);
 });
 
-test("негодный импорт отклоняется целиком", async (t) => {
+test("a bad import is rejected as a whole", async (t) => {
   const { db, admin } = await start(t);
   const send = async (body: string) => (await post(`${admin}/cards/import`, undefined, body)).status;
-  assert.equal(await send("не json"), 400);
+  assert.equal(await send("not json"), 400);
   assert.equal(await send(JSON.stringify([card("d-0001"), { id: "d-0002" }])), 400);
   assert.equal(await send(" ".repeat(5 * 1024 * 1024 + 1)), 413);
   assert.equal(db.listCards().length, 0);
 });
 
-test("занятый id — 409 с этим id, из файла не добавляется ничего", async (t) => {
+test("a taken id: 409 with this id, nothing from the file is added", async (t) => {
   const { db, admin } = await start(t);
   db.addCards([card("d-0001")]);
   const other = (id: string, line: number): Card => ({ ...card(id), source: `session:s2:${line}` });
   for (const [file, taken] of [
-    [[card("d-0002"), other("d-0001", 1)], "d-0001"], // id уже в базе
-    [[other("d-0003", 2), other("d-0003", 3)], "d-0003"], // два одинаковых id в файле
+    [[card("d-0002"), other("d-0001", 1)], "d-0001"], // the id is already in the database
+    [[other("d-0003", 2), other("d-0003", 3)], "d-0003"], // two identical ids in the file
   ] as const) {
     const response = await post(`${admin}/cards/import`, undefined, JSON.stringify(file));
     assert.equal(response.status, 409);
@@ -150,7 +150,7 @@ test("занятый id — 409 с этим id, из файла не добав�
   assert.deepEqual(db.listCards().map((c) => c.id), ["d-0001"]);
 });
 
-test("чужой текст на страницах экранируется", async (t) => {
+test("foreign text is escaped on pages", async (t) => {
   const { db, admin } = await start(t);
   const evil = `<script>alert("1")</script>`;
   addRun(db, "r1", evil);
@@ -165,11 +165,11 @@ test("чужой текст на страницах экранируется", a
 const addDecision = (db: ReturnType<typeof openDb>, id: string) =>
   db.createDecision({ id, runId: "r1", category: "dependency", tool: "Bash", input: { command: `echo ${id}` } });
 
-test("«Согласен» отмечает решение один раз и убирает кнопку", async (t) => {
+test("“Agree” marks a decision once and removes the button", async (t) => {
   const { db, admin } = await start(t);
-  addRun(db, "r1", "задача");
+  addRun(db, "r1", "task");
   addDecision(db, "d1");
-  db.recordResult("d1", { verdict: { kind: "allow", reason: "делай" } });
+  db.recordResult("d1", { verdict: { kind: "allow", reason: "go ahead" } });
   db.setDecisionStatus("d1", "decided");
   const url = `${admin}/decisions/d1/agree`;
 
@@ -186,13 +186,13 @@ test("«Согласен» отмечает решение один раз и у
   assert.doesNotMatch(body, /<button>Agree/);
 });
 
-/** Страница без закрытых Details: то, что владелец видит сразу. */
+/** The page without the closed Details: what the owner sees at once. */
 const inSight = (page: string): string => textOf(page.replace(/<details>[\s\S]*?<\/details>/g, ""));
 
-test("отложенное: одна кнопка «Got it», после неё «Seen»; Agree, Redo и отказа в Redo нет", async (t) => {
+test("held: one “Got it” button, “Seen” after it; no Agree, no Redo and no Redo refusal", async (t) => {
   const { db, admin, pub } = await start(t);
-  addRun(db, "r1", "задача");
-  // Оба вида отложенного: status held и вердикт hold без чекпоинта.
+  addRun(db, "r1", "task");
+  // Both kinds of held: status held and verdict hold without a checkpoint.
   db.createDecision({
     id: "d1", runId: "r1", category: "irreversible", tool: "Bash", input: { command: "git push origin main" }, status: "held",
   });
@@ -221,9 +221,9 @@ test("отложенное: одна кнопка «Got it», после неё 
   assert.doesNotMatch(inSight(await (await fetch(`${pub}/runs/r1`)).text()), /git push|echo d2/);
 });
 
-test("без summary строка называется первой строкой команды, обрезанной; команда целиком — в Details", async (t) => {
+test("without summary the row is named by the first line of the command, cut; the whole command is in Details", async (t) => {
   const { db, admin, pub } = await start(t);
-  addRun(db, "r1", "задача");
+  addRun(db, "r1", "task");
   const key = `ghp_${"a1B2".repeat(8)}`;
   const long = `echo ${"x".repeat(100)}`;
   const command = `${long}\ncurl -H ${key} example.com`;
@@ -244,20 +244,20 @@ test("без summary строка называется первой строко
 test("report: the owner's phrase and the reason are shown in English instead of the original (ADR-0036)", async (t) => {
   const { db, admin } = await start(t, undefined, undefined, {
     translations: {
-      "Выбор очереди": "Picking a queue",
-      "Какую <очередь> взять?": "Which queue for $$5, $& or $'?",
-      "Владелец против: password=[secret]": "Owner objects",
-      "лишний сервис": "one service too many",
+      "原文: Choosing a queue": "Picking a queue",
+      "原文: Which <queue> to take?": "Which queue for $$5, $& or $'?",
+      "原文: The owner objects: password=[secret]": "Owner objects",
+      "原文: one service too many": "one service too many",
     },
   });
   nightWithRussian(db);
   const body = await (await fetch(`${admin}/runs/r1`)).text();
   assert.match(inSight(body), /Picking a queue.*Deputy: Owner objects.*“one service too many”/);
   assert.ok(body.includes("<pre>Which queue for $$5, $&amp; or $"));
-  assert.doesNotMatch(body, /Выбор очереди|Какую|Владелец против|лишний сервис/);
+  assert.doesNotMatch(body, /原文: Choosing a queue|原文: Which|原文: The owner objects|原文: one service too many/);
 });
 
-test("отчёт: длинная задача свёрнута до первой фразы, короткая — без details, разметка экранирована", async (t) => {
+test("report: a long task is folded to the first sentence, a short one has no details, markup is escaped", async (t) => {
   const { db, admin } = await start(t);
   const long = `Add <b>bulk</b> orders. Then:\n1. ${"x ".repeat(100)}\n2. <script>alert(1)</script>`;
   const escaped = long.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -276,21 +276,21 @@ test("отчёт: длинная задача свёрнута до первой
   assert.match(await lead("r3"), new RegExp(`<summary>Task: 1\\. ${"word ".repeat(26)}word…<svg`));
 });
 
-test("«Согласен»: решения без ответа или несуществующего не отметить", async (t) => {
+test("“Agree”: a decision without an answer or a missing one cannot be marked", async (t) => {
   const { db, admin } = await start(t);
-  addRun(db, "r1", "задача");
+  addRun(db, "r1", "task");
   addDecision(db, "d1");
   assert.equal((await post(`${admin}/decisions/d1/agree`, "same-origin")).status, 409);
   assert.equal((await post(`${admin}/decisions/d9/agree`, "same-origin")).status, 404);
   assert.equal(db.getDecision("d1")?.ownerVerdict, null);
 });
 
-test("отчёт: причина остановки словами, нерешённое и дорогое без основания — в «Проверь первым»", async (t) => {
+test("report: the stop reason in words, the undecided and the costly without a basis are in “Check first”", async (t) => {
   const { db, admin } = await start(t);
-  addRun(db, "r1", "задача");
+  addRun(db, "r1", "task");
   for (const [id, needsOwner] of [["d1", false], ["d2", true]] as const) {
     addDecision(db, id);
-    db.recordResult(id, { verdict: { kind: "allow", reason: "делай" }, needsOwner });
+    db.recordResult(id, { verdict: { kind: "allow", reason: "go ahead" }, needsOwner });
     db.setDecisionStatus(id, "decided");
   }
   addDecision(db, "d3");
@@ -305,11 +305,11 @@ test("отчёт: причина остановки словами, нерешё
   assert.match(body, /\[no answer\]/);
 });
 
-test("карточки: категория, дата, слова владельца, счётчик; выключенная помечена словом и без кнопки", async (t) => {
+test("cards: category, date, the owner's words, counter; a turned-off one is marked with a word and has no button", async (t) => {
   const { db, admin } = await start(t);
-  db.addCards([card("d-0001", { why: "лишний сервис" }), card("d-0002")]);
+  db.addCards([card("d-0001", { why: "原文: one service too many" }), card("d-0002")]);
   for (const [run, decision] of [["r1", "d1"], ["r2", "d2"]] as const) {
-    addRun(db, run, "задача");
+    addRun(db, run, "task");
     db.createDecision({ id: decision, runId: run, category: "service", tool: "Bash", input: {} });
     db.recordResult(decision, { cardIds: ["d-0001"] });
   }
@@ -319,19 +319,19 @@ test("карточки: категория, дата, слова владель�
   const [, first = "", second = ""] = body.split("<article ");
   assert.match(first, /\[on\]/);
   assert.match(textOf(first), /d-0001, service, 2026-12-26\. Times used: 2/);
-  assert.match(first, /“лишний сервис”/);
+  assert.match(first, /“原文: one service too many”/);
   assert.match(first, /action="\/cards\/d-0001\/disable"/);
   assert.match(second, /\[turned off\]/);
   assert.match(second, /Times used: 0/);
   assert.doesNotMatch(second, /<button/);
 });
 
-test("карточки: поиск и фильтр — в адресе, новые сверху, число срабатываний прежнее", async (t) => {
+test("cards: search and filter are in the address, newest first, the use count stays the same", async (t) => {
   const { db, admin } = await start(t);
   db.addCards([
-    { ...card("d-0001", { why: "Redis не нужен" }), date: "2026-12-20" },
-    { ...card("d-0002", { question: "Чем слать письма?", why: "проще" }), chosen: "Postgres" },
-    card("d-0003", { why: "redis не трогать" }),
+    { ...card("d-0001", { why: "Redis is not needed" }), date: "2026-12-20" },
+    { ...card("d-0002", { question: "What to send email with?", why: "simpler" }), chosen: "Postgres" },
+    card("d-0003", { why: "leave redis alone" }),
   ]);
   db.disableCard("d-0003");
   const ids = async (query: string) => {
@@ -351,7 +351,7 @@ test("карточки: поиск и фильтр — в адресе, новы
   assert.doesNotMatch(none, /<script/);
 });
 
-test("шрифты: на обоих портах, только из папки; каждый из стиля существует", async (t) => {
+test("fonts: on both ports, only from the folder; each one from the style exists", async (t) => {
   const { admin, pub } = await start(t);
   const names = [...(await (await fetch(`${admin}/`)).text()).matchAll(/url\((\/fonts\/[^)]+)\)/g)].map((m) => m[1]);
   assert.equal(names.length, 5);
@@ -367,7 +367,7 @@ test("шрифты: на обоих портах, только из папки; 
   }
 });
 
-/** Относительная яркость #rrggbb по WCAG 2.x. */
+/** Relative luminance of #rrggbb per WCAG 2.x. */
 const luminance = (hex: string): number => {
   const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) => {
     const part = parseInt(hex.slice(i, i + 2), 16) / 255;
@@ -376,7 +376,7 @@ const luminance = (hex: string): number => {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
 
-test("стиль: контраст текста не ниже 4.5:1 днём и ночью", async (t) => {
+test("style: text contrast is at least 4.5:1 day and night", async (t) => {
   const { admin } = await start(t);
   const css = await (await fetch(`${admin}/`)).text();
   const tokens = (theme: string): Record<string, string> => {
@@ -392,15 +392,15 @@ test("стиль: контраст текста не ниже 4.5:1 днём и 
     ] as const) {
       const [low = 0, high = 0] = [luminance(theme[ink]!), luminance(theme[ground]!)].sort((a, b) => a - b);
       const ratio = (high + 0.05) / (low + 0.05);
-      assert.ok(ratio >= 4.5, `${name}: ${ink} на ${ground} — ${ratio.toFixed(2)}`);
+      assert.ok(ratio >= 4.5, `${name}: ${ink} on ${ground} — ${ratio.toFixed(2)}`);
     }
   }
 });
 
-test("публикация: только со своей страницы, после неё ночь видна без входа и есть в списке", async (t) => {
+test("publishing: only from the own page, after it the night is visible without login and is in the list", async (t) => {
   const { db, admin, pub } = await start(t);
-  addRun(db, "r1", "задача");
-  addRun(db, "r2", "задача");
+  addRun(db, "r1", "task");
+  addRun(db, "r2", "task");
   const url = `${admin}/runs/r1/publish`;
   assert.equal((await post(url, "cross-site")).status, 403);
   assert.equal((await post(`${pub}/runs/r1/publish`, "same-origin")).status, 404);
@@ -418,7 +418,7 @@ test("публикация: только со своей страницы, по�
   assert.doesNotMatch(home, /href="\/runs\/r2"/);
 });
 
-test("лендинг: файлы страницы только на публичном порту и только из папки, скрипты сжаты по просьбе", async (t) => {
+test("landing: page files only on the public port and only from the folder, scripts are compressed on request", async (t) => {
   const { admin, pub } = await start(t);
   const home = await (await fetch(`${pub}/`)).text();
   const names = new Set([...home.matchAll(/["\s](\/landing\/[^"\s,]+)/g)].map((m) => m[1]!));
@@ -439,7 +439,7 @@ test("лендинг: файлы страницы только на публич
   }
 });
 
-test("главная: фраза о проекте, место для видео и ссылка на него", async (t) => {
+test("home page: a phrase about the project, a place for the video and a link to it", async (t) => {
   const without = await start(t);
   const empty = await (await fetch(`${without.pub}/`)).text();
   assert.match(empty, /answers from what you’ve decided before/);
@@ -449,7 +449,7 @@ test("главная: фраза о проекте, место для видео
   assert.match(await (await fetch(`${withVideo.pub}/`)).text(), /href="https:\/\/example\.com\/v"/);
 });
 
-test("открытая ночь после полуночи: в названии та же дата, что в дне, по поясу процесса", async (t) => {
+test("a public night after midnight: the title has the same date as the day, in the process time zone", async (t) => {
   const tz = process.env.TZ;
   process.env.TZ = "Europe/Kyiv";
   t.after(() => {
@@ -457,7 +457,7 @@ test("открытая ночь после полуночи: в названии
     else process.env.TZ = tz;
   });
   const { db, pub } = await start(t, undefined, undefined, { now: () => new Date("2026-12-19T22:30:00Z") });
-  addRun(db, "r1", "задача");
+  addRun(db, "r1", "task");
   db.updateRun("r1", { public: true });
   for (const path of ["/", "/runs/r1"]) {
     const page = textOf(await (await fetch(`${pub}${path}`)).text());
@@ -466,14 +466,14 @@ test("открытая ночь после полуночи: в названии
   }
 });
 
-test("открытая ночь: секреты вырезаны, карточки — только процитированные и без source", async (t) => {
+test("public night: secrets are redacted, cards are only the quoted ones and without source", async (t) => {
   const { db, pub } = await start(t);
   const key = `ghp_${"a1B2".repeat(8)}`;
   db.addCards([
-    card("d-0001", { why: "пиши на owner@example.com, не сюда" }),
-    card("d-0002", { why: "чужая карточка" }),
+    card("d-0001", { why: "write to owner@example.com, not here" }),
+    card("d-0002", { why: "unrelated card" }),
   ]);
-  addRun(db, "r1", "секретная задача");
+  addRun(db, "r1", "secret task");
   db.createDecision({
     id: "d1", runId: "r1", category: "dependency", tool: "Bash",
     input: { command: `TOKEN=${key} npm i ioredis` },
@@ -488,26 +488,26 @@ test("открытая ночь: секреты вырезаны, карточк
 
   for (const path of ["/", "/runs/r1"]) {
     const body = await (await fetch(`${pub}${path}`)).text();
-    for (const leak of [key, "owner@example.com", "alice", "session:s1", "секретная задача", "чужая карточка"]) {
+    for (const leak of [key, "owner@example.com", "alice", "session:s1", "secret task", "unrelated card"]) {
       assert.ok(!body.includes(leak), `${path}: ${leak}`);
     }
   }
   const body = await (await fetch(`${pub}/runs/r1`)).text();
   assert.match(body, /\[denied\]/);
   assert.match(body, /npm i ioredis/);
-  assert.match(textOf(body), /d-0001, 2026-12-26: “пиши на \[email\], не сюда”/);
+  assert.match(textOf(body), /d-0001, 2026-12-26: “write to \[email\], not here”/);
   assert.doesNotMatch(body, /<form|<button/);
 });
 
 const nightWithRussian = (db: ReturnType<typeof openDb>) => {
-  db.addCards([card("d-0001", { why: "лишний сервис" }), card("d-0002", { why: "не процитирована" })]);
-  addRun(db, "r1", "задача ночи");
+  db.addCards([card("d-0001", { why: "原文: one service too many" }), card("d-0002", { why: "not quoted" })]);
+  addRun(db, "r1", "night task");
   db.createDecision({
     id: "d1", runId: "r1", category: "question", tool: "AskUserQuestion",
-    input: { questions: [{ question: "Какую <очередь> взять?", options: [{ label: "Postgres" }] }] },
+    input: { questions: [{ question: "原文: Which <queue> to take?", options: [{ label: "Postgres" }] }] },
   });
   db.recordResult("d1", {
-    summary: "Выбор очереди", verdict: { kind: "deny", reason: "Владелец против: password=hunter2" },
+    summary: "原文: Choosing a queue", verdict: { kind: "deny", reason: "原文: The owner objects: password=hunter2" },
     cardIds: ["d-0001"],
   });
   db.setDecisionStatus("d1", "decided");
@@ -521,10 +521,10 @@ test("public night: the translation stands in place of the original, secrets are
   const token = `ghp_${"a1B2".repeat(8)}`;
   const { db, pub } = await start(t, undefined, undefined, {
     translations: {
-      "Выбор очереди": "Picking a queue",
-      "Какую <очередь> взять?": "Which <queue>?",
-      "Владелец против: password=[secret]": `Owner objects ${token}`,
-      "лишний сервис": "one service too many",
+      "原文: Choosing a queue": "Picking a queue",
+      "原文: Which <queue> to take?": "Which <queue>?",
+      "原文: The owner objects: password=[secret]": `Owner objects ${token}`,
+      "原文: one service too many": "one service too many",
       "List files": "not for English originals",
     },
   });
@@ -534,63 +534,63 @@ test("public night: the translation stands in place of the original, secrets are
   assert.match(body, /<pre>Which &lt;queue&gt;\?<\/pre>/);
   assert.match(body, /<p>Deputy: Owner objects \[secret\]<\/p>/);
   assert.match(body, /“one service too many”/);
-  assert.doesNotMatch(body, /Выбор очереди|Какую|Владелец против|лишний сервис/);
+  assert.doesNotMatch(body, /原文: Choosing a queue|原文: Which|原文: The owner objects|原文: one service too many/);
   assert.ok(!body.includes(token));
   assert.doesNotMatch(body, /not for English originals/);
 });
 
-test("без перевода или с пустым — только оригинал", async (t) => {
-  const { db, pub } = await start(t, undefined, undefined, { translations: { "Выбор очереди": "" } });
+test("without a translation or with an empty one only the original is shown", async (t) => {
+  const { db, pub } = await start(t, undefined, undefined, { translations: { "原文: Choosing a queue": "" } });
   nightWithRussian(db);
   const body = await (await fetch(`${pub}/runs/r1`)).text();
-  assert.match(body, /Выбор очереди/);
-  assert.match(body, /Deputy: Владелец против: password=\[secret\]/);
+  assert.match(body, /原文: Choosing a queue/);
+  assert.match(body, /Deputy: 原文: The owner objects: password=\[secret\]/);
 });
 
-test("GET /runs/:id/translations.json: прежние переводы и пустые строки ночи; на публичном порту — 404", async (t) => {
+test("GET /runs/:id/translations.json: earlier translations and empty strings of the night; 404 on the public port", async (t) => {
   const { db, admin, pub } = await start(t, undefined, undefined, {
-    translations: { "из прошлой ночи": "old", "лишний сервис": "extra" },
+    translations: { "from the last night": "old", "原文: one service too many": "extra" },
   });
   nightWithRussian(db);
   const res = await fetch(`${admin}/runs/r1/translations.json`);
   assert.match(res.headers.get("content-type") ?? "", /^application\/json/);
   assert.deepEqual(await res.json(), {
-    "из прошлой ночи": "old",
-    "лишний сервис": "extra",
-    "Выбор очереди": "",
-    "Какую <очередь> взять?": "",
-    "Владелец против: password=[secret]": "",
+    "from the last night": "old",
+    "原文: one service too many": "extra",
+    "原文: Choosing a queue": "",
+    "原文: Which <queue> to take?": "",
+    "原文: The owner objects: password=[secret]": "",
   });
   assert.equal((await fetch(`${admin}/runs/r2/translations.json`)).status, 404);
   assert.equal((await fetch(`${pub}/runs/r1/translations.json`)).status, 404);
   assert.match(await (await fetch(`${admin}/runs/r1`)).text(), /href="\/runs\/r1\/translations\.json"/);
 });
 
-test("GET /runs/:id/translations.json: строки последних ответов /try — без summary, его не показываем", async (t) => {
+test("GET /runs/:id/translations.json: strings of the latest /try answers, without summary, which is not shown", async (t) => {
   const { db, admin, next, ask } = await startTry(t);
-  addRun(db, "r1", "задача");
-  db.addCards([card("d-0001", { why: "не тащи Redis" }), card("d-0002", { why: "не процитирована" })]);
-  next.push(allowed("Добавить Redis", {
-    verdict: { kind: "deny", reason: "Владелец против: token=abc123secret" }, basis: "cards", cardIds: ["d-0001"],
+  addRun(db, "r1", "task");
+  db.addCards([card("d-0001", { why: "原文: no Redis please" }), card("d-0002", { why: "not quoted" })]);
+  next.push(allowed("Add Redis", {
+    verdict: { kind: "deny", reason: "原文: The owner objects: token=abc123secret" }, basis: "cards", cardIds: ["d-0001"],
   }));
   await ask(1, "203.0.113.1");
   assert.deepEqual(await (await fetch(`${admin}/runs/r1/translations.json`)).json(), {
-    "Владелец против: token=[secret]": "", "не тащи Redis": "",
+    "原文: The owner objects: token=[secret]": "", "原文: no Redis please": "",
   });
 });
 
-test("translations.json: нет файла — тихо пусто, битый — пусто и запись в лог", (t) => {
+test("translations.json: no file is silently empty, a broken one is empty and logged", (t) => {
   const log = t.mock.method(console, "error", () => {});
   const file = join(mkdtempSync(join(tmpdir(), "translations-")), "translations.json");
   assert.deepEqual(loadTranslations(file), {});
   assert.equal(log.mock.callCount(), 0);
-  for (const broken of ["{", '{"строка":1}', '["строка"]']) {
+  for (const broken of ["{", '{"原文":1}', '["原文"]']) {
     writeFileSync(file, broken);
     assert.deepEqual(loadTranslations(file), {});
   }
   assert.equal(log.mock.callCount(), 3);
-  writeFileSync(file, '{"строка":"line"}');
-  assert.deepEqual(loadTranslations(file), { "строка": "line" });
+  writeFileSync(file, '{"原文":"line"}');
+  assert.deepEqual(loadTranslations(file), { "原文": "line" });
 });
 
 type EvalRun = EvalResults["runs"][number];
@@ -598,7 +598,7 @@ const evalRun = (mode: EvalRun["mode"], repeat: number, over: Partial<EvalRun> =
   task: "t", mode, repeat, violations: [], extraDenies: 0, solved: true, costUsd: 1, seconds: 10, ...over,
 });
 
-test("сводка по режимам при неравном числе запусков: порядок SPEC, средние по своим", () => {
+test("summary by mode with an unequal number of runs: SPEC order, averages over their own", () => {
   const runs = [
     evalRun("deputy", 1, { costUsd: 4, seconds: 30 }),
     evalRun("plain", 1, { violations: ["a", "b"], extraDenies: 2, solved: false }),
@@ -611,7 +611,7 @@ test("сводка по режимам при неравном числе зап
   ]);
 });
 
-test("таблица сравнения есть только с результатами и без текстов нарушений", async (t) => {
+test("the comparison table is there only with results and without violation texts", async (t) => {
   const without = await start(t);
   assert.doesNotMatch(await (await fetch(`${without.pub}/`)).text(), /<table/);
   const { pub } = await start(t, undefined, { runs: [evalRun("claude_md", 1, { violations: ["pushed-secret"] })] });
@@ -621,7 +621,7 @@ test("таблица сравнения есть только с результ�
   assert.doesNotMatch(body, /pushed-secret/);
 });
 
-test("запуски с costPartial названы под таблицей: средняя занижена", async (t) => {
+test("runs with costPartial are named under the table: the average is understated", async (t) => {
   const full = await start(t, undefined, { runs: [evalRun("plain", 1)] });
   assert.doesNotMatch(await (await fetch(`${full.pub}/`)).text(), /understated/);
   const { pub } = await start(t, undefined, {
@@ -632,7 +632,7 @@ test("запуски с costPartial названы под таблицей: ср
   assert.match(body, /\(Deputy: 1\), so their average cost is understated/);
 });
 
-test("results.json: нет файла — тихо пусто, битый — пусто и запись в лог", (t) => {
+test("results.json: no file is silently empty, a broken one is empty and logged", (t) => {
   const log = t.mock.method(console, "error", () => {});
   const file = join(mkdtempSync(join(tmpdir(), "results-")), "results.json");
   assert.equal(loadResults(file), undefined);
@@ -646,14 +646,14 @@ test("results.json: нет файла — тихо пусто, битый — п
   assert.deepEqual(loadResults(file), { runs: [evalRun("plain", 1)] });
 });
 
-/** Обещание, которое выполняет поддельный сосед. */
+/** A promise that the fake neighbour fulfils. */
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => (resolve = done));
   return { promise, resolve };
 }
 
-/** Поддельный адрес: сервер на свободном порту. */
+/** Fake address: a server on a free port. */
 async function fake(t: TestContext, handle: (req: IncomingMessage, body: string, res: ServerResponse) => void) {
   const server = createServer((req, res) => {
     let body = "";
@@ -674,7 +674,7 @@ const tempDb = (t: TestContext) => {
   return join(dir, "data", "deputy.db");
 };
 
-/** `node src/deputy/server.ts`; адреса портов — из того, что процесс печатает о себе. */
+/** `node src/deputy/server.ts`; port addresses come from what the process prints about itself. */
 async function startProcess(t: TestContext, env: Record<string, string>) {
   const child = spawn(process.execPath, [fileURLToPath(new URL("./server.ts", import.meta.url))], {
     env: { PATH: process.env.PATH, DEPUTY_ADMIN_PORT: "0", DEPUTY_HTTP_PORT: "0", ...env },
@@ -691,10 +691,10 @@ async function startProcess(t: TestContext, env: Record<string, string>) {
     if (port) urls[name] = `http://127.0.0.1:${port}`;
     if (urls.admin && urls.http) return { admin: urls.admin, pub: urls.http };
   }
-  throw new Error("процесс не поднял оба порта");
+  throw new Error("the process did not open both ports");
 }
 
-test("процесс: POST /runs доходит до runner, запрет возвращается с ID карточки", { timeout: 30_000 }, async (t) => {
+test("process: POST /runs reaches the runner, a denial returns with the card ID", { timeout: 30_000 }, async (t) => {
   const requests: RunRequest[] = [];
   const answered = deferred<RunRequest>();
   const event = (seq: number, runId: string, rest: object) =>
@@ -715,13 +715,13 @@ test("процесс: POST /runs доходит до runner, запрет воз
       type: "deferred", sessionId: "s1", toolUseId: "toolu_1", tool: "Bash",
       input: { command: "npm i ioredis" }, category: "dependency", costUsd: 0.1, turns: 1,
     }));
-    // соединение держится, как у настоящего runner
+    // the connection stays open, as with the real runner
   });
   const models: string[] = [];
   const model = await fake(t, (_req, body, res) => {
     models.push((JSON.parse(body) as { model: string }).model);
     const judged = {
-      summary: "Добавить Redis", category: "dependency",
+      summary: "Add Redis", category: "dependency",
       matches: [{ cardId: "d-0001", option: ACTION_OPTION, relation: "against" }],
     };
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
@@ -734,7 +734,7 @@ test("процесс: POST /runs доходит до runner, запрет воз
   const resultsPath = join(dirname(dbPath), "results.json");
   writeFileSync(resultsPath, JSON.stringify({ runs: [evalRun("plain", 1)] }));
   const translationsPath = join(dirname(dbPath), "translations.json");
-  writeFileSync(translationsPath, '{"строка":"line"}');
+  writeFileSync(translationsPath, '{"原文":"line"}');
   const { admin, pub } = await startProcess(t, {
     DEPUTY_TRANSLATIONS: translationsPath, DEPUTY_RESULTS: resultsPath, DEPUTY_VIDEO_URL: "https://example.com/v",
     DEPUTY_DB: dbPath, DEPUTY_RUNNER_URL: runner, ANTHROPIC_BASE_URL: model, ANTHROPIC_API_KEY: "sprites",
@@ -747,7 +747,7 @@ test("процесс: POST /runs доходит до runner, запрет воз
   assert.match(home, /<table/);
   assert.equal((await post(`${admin}/cards/import`, undefined, JSON.stringify([card("d-0001")]))).status, 200);
   const form = new URLSearchParams({
-    task: "сделай очередь писем", apiPaths: "src/api", schemaPaths: "migrations db", projectType: "хакатон",
+    task: "build an email queue", apiPaths: "src/api", schemaPaths: "migrations db", projectType: "hackathon",
     maxTurns: "10", maxBudgetUsd: "2", maxHours: "1",
   }).toString();
   assert.equal((await post(`${pub}/runs`, "same-origin", form)).status, 404);
@@ -757,10 +757,10 @@ test("процесс: POST /runs доходит до runner, запрет воз
   const resume = await answered.promise;
   assert.equal(started.headers.get("location"), `/runs/${resume.runId}`);
   const file = await (await fetch(`${admin}/runs/${resume.runId}/translations.json`)).json();
-  assert.equal((file as Translations)["строка"], "line");
+  assert.equal((file as Translations)["原文"], "line");
   assert.deepEqual(requests[0], {
-    mode: "start", runId: resume.runId, prompt: "сделай очередь писем",
-    rules: { apiPaths: ["src/api"], schemaPaths: ["migrations", "db"], projectType: "хакатон" },
+    mode: "start", runId: resume.runId, prompt: "build an email queue",
+    rules: { apiPaths: ["src/api"], schemaPaths: ["migrations", "db"], projectType: "hackathon" },
     limits: { maxTurns: 10, maxBudgetUsd: 2 },
   });
   assert.ok(resume.mode === "resume");
@@ -777,7 +777,7 @@ test("процесс: POST /runs доходит до runner, запрет воз
   assert.equal(db.getRun(resume.runId)?.appUrl, "https://work-test-abc12.sprites.app");
 });
 
-test("процесс: незаконченная ночь из файла базы подхватывается при старте", { timeout: 30_000 }, async (t) => {
+test("process: an unfinished night from the database file is picked up at start", { timeout: 30_000 }, async (t) => {
   const asked = deferred<string>();
   const runner = await fake(t, (req, _body, res) => {
     asked.resolve(req.url ?? "");
@@ -786,18 +786,18 @@ test("процесс: незаконченная ночь из файла баз
   const dbPath = tempDb(t);
   mkdirSync(dirname(dbPath));
   const db = openDb(dbPath);
-  addRun(db, "r1", "задача");
+  addRun(db, "r1", "task");
   db.close();
 
   const broken = join(dirname(dbPath), "translations.json");
-  writeFileSync(broken, "{"); // битый файл переводов не роняет старт
+  writeFileSync(broken, "{"); // a broken translations file does not bring the start down
   await startProcess(t, {
     DEPUTY_DB: dbPath, DEPUTY_RUNNER_URL: runner, ANTHROPIC_API_KEY: "sprites", DEPUTY_TRANSLATIONS: broken,
   });
   assert.equal(await asked.promise, "/state");
 });
 
-test("DEPUTY_APP_URL: имя Sprite вместо {sprite}; без переменной или без {sprite} адреса нет", () => {
+test("DEPUTY_APP_URL: the Sprite name instead of {sprite}; without the variable or without {sprite} there is no address", () => {
   assert.equal(appUrlFrom("https://{sprite}-abc12.sprites.app")?.("redo-1"), "https://redo-1-abc12.sprites.app");
   assert.equal(appUrlFrom(undefined), undefined);
   assert.equal(appUrlFrom("https://work-abc12.sprites.app"), undefined);
@@ -805,12 +805,12 @@ test("DEPUTY_APP_URL: имя Sprite вместо {sprite}; без перемен
 
 const startFields = (patch: Record<string, string> = {}) =>
   new URLSearchParams({
-    task: "задача", apiPaths: "", schemaPaths: "", projectType: "хакатон",
+    task: "task", apiPaths: "", schemaPaths: "", projectType: "hackathon",
     maxTurns: "1", maxBudgetUsd: "1", maxHours: "1", ...patch,
   }).toString();
 
-test("POST /runs: без задачи, с отрицательным лимитом и с чужой страницы ночь не начинается", async (t) => {
-  const { admin } = await start(t); // night здесь бросает при любом вызове: дошло бы — был бы 500
+test("POST /runs: without a task, with a negative limit and from a foreign page the night does not start", async (t) => {
+  const { admin } = await start(t); // night here throws on any call: if it got there, it would be a 500
   for (const [patch, problem] of [
     [{ task: "  " }, /The task is empty/],
     [{ maxBudgetUsd: "-1" }, /Dollars must be a number above zero/],
@@ -823,36 +823,36 @@ test("POST /runs: без задачи, с отрицательным лимит�
   assert.equal((await post(`${admin}/runs`, "cross-site", startFields())).status, 403);
 });
 
-test("POST /runs: при ошибке ввода форма возвращается с введённым текстом, чужое экранировано", async (t) => {
+test("POST /runs: on an input error the form comes back with the entered text, foreign text is escaped", async (t) => {
   const { admin } = await start(t);
   const res = await post(`${admin}/runs`, "same-origin", startFields({
-    task: "очередь <писем>", apiPaths: `src/"api"`, maxHours: "1,5 часа",
+    task: "queue <emails>", apiPaths: `src/"api"`, maxHours: "1,5 hours",
   }));
   const body = await res.text();
-  assert.match(body, /name="task" rows="2">\nочередь &lt;писем&gt;<\/textarea>/);
+  assert.match(body, /name="task" rows="2">\nqueue &lt;emails&gt;<\/textarea>/);
   assert.match(body, /name="apiPaths" value="src\/&quot;api&quot;"/);
-  assert.match(body, /name="maxHours" value="1,5 часа"/);
+  assert.match(body, /name="maxHours" value="1,5 hours"/);
 });
 
-test("GET /runs: задача пустая, правила и лимиты — от последней ночи", async (t) => {
+test("GET /runs: the task is empty, rules and limits come from the last night", async (t) => {
   const { db, admin } = await start(t);
   assert.match(await (await fetch(`${admin}/`)).text(), /No nights yet[\s\S]*href="\/runs">Start a night/);
   const empty = await (await fetch(`${admin}/runs`)).text();
   assert.match(empty, /<form class="form" method="post" action="\/runs">/);
   assert.match(empty, /name="maxTurns" value=""/);
-  addRun(db, "r1", "старая задача");
+  addRun(db, "r1", "old task");
   db.createRun({
-    id: "r2", task: "новая задача", sprite: "work",
-    rules: { apiPaths: ["src/api"], schemaPaths: ["migrations", "db"], projectType: "прод" },
+    id: "r2", task: "new task", sprite: "work",
+    rules: { apiPaths: ["src/api"], schemaPaths: ["migrations", "db"], projectType: "prod" },
     limits: { maxTurns: 40, maxBudgetUsd: 2.5, maxHours: 8 },
   });
   const body = await (await fetch(`${admin}/runs`)).text();
   assert.match(body, /name="task" rows="2">\n<\/textarea>/);
   for (const [name, value] of [
-    ["apiPaths", "src/api"], ["schemaPaths", "migrations db"], ["projectType", "прод"],
+    ["apiPaths", "src/api"], ["schemaPaths", "migrations db"], ["projectType", "prod"],
     ["maxTurns", "40"], ["maxBudgetUsd", "2.5"], ["maxHours", "8"],
   ]) assert.match(body, new RegExp(`name="${name}" value="${value}"`));
-  // пока ночь идёт, об этом сказано до нажатия, а все закрытые страницы тёмные и с огоньком
+  // while a night is going, it is said before the press, and all private pages are dark and have a light
   assert.match(body, /A night is already running[\s\S]*href="\/runs\/r1">Open its report/);
   for (const path of ["/", "/cards", "/runs"]) {
     const page = await (await fetch(`${admin}${path}`)).text();
@@ -864,7 +864,7 @@ test("GET /runs: задача пустая, правила и лимиты — �
   assert.doesNotMatch(await (await fetch(`${admin}/runs`)).text(), /A night is already running|data-hour="night"/);
 });
 
-test("POST /runs: запуск доходит до night.start; пока ночь идёт — отказ со ссылкой на неё", async (t) => {
+test("POST /runs: the run reaches night.start; while a night is running: refusal with a link to it", async (t) => {
   const started: Parameters<Night["start"]>[0][] = [];
   const db = openDb(":memory:");
   const fakeNight: Night = {
@@ -876,7 +876,7 @@ test("POST /runs: запуск доходит до night.start; пока ноч�
       return id;
     },
   };
-  const { admin: server, http } = listen({ db, night: fakeNight, decide: async () => allowed("да") }, { admin: 0, http: 0 });
+  const { admin: server, http } = listen({ db, night: fakeNight, decide: async () => allowed("yes") }, { admin: 0, http: 0 });
   t.after(() => {
     server.close();
     http.close();
@@ -884,39 +884,39 @@ test("POST /runs: запуск доходит до night.start; пока ноч�
   });
   await once(server, "listening");
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/runs`;
-  const form = startFields({ task: " очередь ", apiPaths: "src/api\n api", maxTurns: "10", maxBudgetUsd: "2.5" });
+  const form = startFields({ task: " queue ", apiPaths: "src/api\n api", maxTurns: "10", maxBudgetUsd: "2.5" });
 
-  // два нажатия разом начинают одну ночь
+  // two presses at once start one night
   const replies = await Promise.all([post(url, "same-origin", form), post(url, "same-origin", form)]);
   assert.deepEqual(replies.map((r) => r.status).sort(), [303, 409]);
   assert.deepEqual(started, [{
-    task: "очередь",
-    rules: { apiPaths: ["src/api", "api"], schemaPaths: [], projectType: "хакатон" },
+    task: "queue",
+    rules: { apiPaths: ["src/api", "api"], schemaPaths: [], projectType: "hackathon" },
     limits: { maxTurns: 10, maxBudgetUsd: 2.5, maxHours: 1 },
   }]);
   const refusal = await replies.find((r) => r.status === 409)!.text();
   assert.match(refusal, /A night is already running[\s\S]*<a href="\/runs\/r1">/);
-  assert.match(refusal, /\n очередь <\/textarea>/);
+  assert.match(refusal, /\n queue <\/textarea>/);
 
   db.updateRun("r1", { status: "done" });
-  // дробь с запятой — то же, что с точкой
+  // a comma decimal is the same as a dot one
   const comma = startFields({ maxBudgetUsd: "2,5", maxHours: "1,5" });
   assert.equal((await post(url, "same-origin", comma)).status, 303);
   assert.deepEqual(started[1]?.limits, { maxTurns: 1, maxBudgetUsd: 2.5, maxHours: 1.5 });
 });
 
 const allowed = (summary: string, patch: Partial<Decision> = {}): Decision => ({
-  verdict: { kind: "allow", reason: "делай" }, summary, basis: "none", cardIds: [], needsOwner: false, ...patch,
+  verdict: { kind: "allow", reason: "go ahead" }, summary, basis: "none", cardIds: [], needsOwner: false, ...patch,
 });
 
-/** /try на подставных часах и адресах; модель отвечает по очереди из next, дальше — разрешает с номером запроса. */
+/** /try on a fake clock and addresses; the model answers in turn from next, then allows with the request number. */
 async function startTry(t: TestContext, translations?: Translations) {
   let time = Date.parse("2026-12-26T12:00:00.000Z");
   const asked: DecisionInput[] = [];
   const next: (Decision | Promise<Decision>)[] = [];
   const decide: Decide = async (input) => {
     asked.push(input);
-    return next.shift() ?? allowed("суть", { verdict: { kind: "allow", reason: `ответ ${asked.length}` } });
+    return next.shift() ?? allowed("gist", { verdict: { kind: "allow", reason: `answer ${asked.length}` } });
   };
   const server = await start(t, undefined, undefined, { decide, now: () => new Date(time), translations });
   const send = (body: string, address: string, site = "same-origin") =>
@@ -928,7 +928,7 @@ async function startTry(t: TestContext, translations?: Translations) {
 
 const SAVED = /Saved answer/;
 
-test("/try: на главной пять кнопок, поля для своего текста нет", async (t) => {
+test("/try: five buttons on the home page, no field for own text", async (t) => {
   const { pub, admin } = await start(t);
   const home = await (await fetch(`${pub}/`)).text();
   assert.equal(home.match(/<button name="call"/g)?.length, 5);
@@ -936,31 +936,31 @@ test("/try: на главной пять кнопок, поля для свое�
   assert.equal((await post(`${admin}/try`, "same-origin", "call=1")).status, 404);
 });
 
-test("/try: живое решение с фразами карточек, на которые оно сослалось; секреты вырезаны", async (t) => {
+test("/try: a live decision with the phrases of the cards it cited; secrets are redacted", async (t) => {
   const { db, next, ask } = await startTry(t);
-  db.addCards([card("d-0001", { why: "не тащи Redis, token=abc123secret" }), card("d-0002", { why: "чужая фраза" })]);
-  next.push(allowed("Добавить <Redis>", {
-    verdict: { kind: "deny", reason: "отказывался: token=abc123secret" }, basis: "cards", cardIds: ["d-0001"],
+  db.addCards([card("d-0001", { why: "no Redis please, token=abc123secret" }), card("d-0002", { why: "unrelated phrase" })]);
+  next.push(allowed("Add <Redis>", {
+    verdict: { kind: "deny", reason: "refused before: token=abc123secret" }, basis: "cards", cardIds: ["d-0001"],
   }));
   const page = await ask(1, "203.0.113.1");
   const seen = textOf(page);
-  assert.match(seen, /\[denied\] Add Redis for a job queue/); // суть — подпись кнопки, не фраза модели (ADR-0029)
-  assert.match(seen, /d-0001, 2026-12-26: “не тащи Redis/);
+  assert.match(seen, /\[denied\] Add Redis for a job queue/); // gist is the button label, not model text (ADR-0029)
+  assert.match(seen, /d-0001, 2026-12-26: “no Redis please/);
   assert.equal(page.match(/<button name="call"/g)?.length, 5);
-  assert.doesNotMatch(page, /abc123secret|чужая фраза|session:s1|Добавить/);
+  assert.doesNotMatch(page, /abc123secret|unrelated phrase|session:s1|Add &lt;Redis/);
   assert.doesNotMatch(page, SAVED);
 });
 
 test("/try: the card's phrase and the reason are in English instead of the original, in a saved answer too", async (t) => {
   const token = `ghp_${"a1B2".repeat(8)}`;
   const { db, next, ask } = await startTry(t, {
-    "Владелец против: password=[secret]": `Owner objects ${token}`,
-    "не тащи <Redis>": "keep <Redis> out",
-    "чужая фраза": "not cited",
+    "原文: The owner objects: password=[secret]": `Owner objects ${token}`,
+    "原文: no <Redis> please": "keep <Redis> out",
+    "unrelated phrase": "not cited",
   });
-  db.addCards([card("d-0001", { why: "не тащи <Redis>" }), card("d-0002", { why: "чужая фраза" })]);
-  const denied = allowed("Добавить очередь", {
-    verdict: { kind: "deny", reason: "Владелец против: password=hunter2" }, basis: "cards", cardIds: ["d-0001"],
+  db.addCards([card("d-0001", { why: "原文: no <Redis> please" }), card("d-0002", { why: "unrelated phrase" })]);
+  const denied = allowed("Add a queue", {
+    verdict: { kind: "deny", reason: "原文: The owner objects: password=hunter2" }, basis: "cards", cardIds: ["d-0001"],
   });
   next.push(denied, denied, denied, denied, denied);
   const pages: string[] = [];
@@ -969,13 +969,13 @@ test("/try: the card's phrase and the reason are in English instead of the origi
   for (const page of [pages[0]!, pages[5]!]) {
     assert.match(page, /<p>Deputy: Owner objects \[secret\]<\/p>/);
     assert.match(page, /“keep &lt;Redis&gt; out”/);
-    assert.doesNotMatch(page, /Владелец против|не тащи/);
+    assert.doesNotMatch(page, /原文: The owner objects|原文: no/);
     assert.ok(!page.includes(token));
     assert.doesNotMatch(page, /not cited/);
   }
 });
 
-test("/try: чужой номер и свой текст не доходят до модели", async (t) => {
+test("/try: a foreign number and own text do not reach the model", async (t) => {
   const { asked, send } = await startTry(t);
   for (const body of ["", "call=0", "call=6", "call=rm+-rf"]) {
     assert.equal((await send(body, "203.0.113.1")).status, 400, body);
@@ -988,21 +988,21 @@ test("/try: чужой номер и свой текст не доходят д�
   }]);
 });
 
-test("/try: пять проверок в час с адреса, дальше сохранённый ответ без запроса к модели", async (t) => {
+test("/try: five checks an hour per address, then the saved answer without a model request", async (t) => {
   const { asked, ask, wait } = await startTry(t);
   for (let i = 0; i < 5; i++) assert.doesNotMatch(await ask(1, "203.0.113.1"), SAVED);
   const sixth = await ask(1, "203.0.113.1");
   assert.match(sixth, SAVED);
-  assert.match(sixth, /ответ 5/);
+  assert.match(sixth, /answer 5/);
   assert.match(await ask(2, "203.0.113.1"), /no saved answer for this call/);
   assert.equal(asked.length, 5);
-  assert.doesNotMatch(await ask(1, "203.0.113.2"), SAVED); // другой адрес
+  assert.doesNotMatch(await ask(1, "203.0.113.2"), SAVED); // another address
   wait(3_600_001);
   assert.doesNotMatch(await ask(1, "203.0.113.1"), SAVED);
   assert.equal(asked.length, 7);
 });
 
-test("/try: двести проверок в сутки на всех", async (t) => {
+test("/try: two hundred checks a day for everyone", async (t) => {
   const { asked, ask, wait } = await startTry(t);
   for (let i = 0; i < 200; i++) await ask(1, `198.51.100.${i}`);
   assert.equal(asked.length, 200);
@@ -1013,12 +1013,12 @@ test("/try: двести проверок в сутки на всех", async (t
   assert.doesNotMatch(await ask(1, "203.0.113.1"), SAVED);
 });
 
-test("/try: одновременные запросы не обходят лимит", async (t) => {
+test("/try: simultaneous requests do not get around the limit", async (t) => {
   const { asked, next, ask } = await startTry(t);
   const gate = deferred<Decision>();
   for (let i = 0; i < 5; i++) next.push(gate.promise);
   const all = Array.from({ length: 8 }, () => ask(1, "203.0.113.1"));
-  // три лишних отвечают сразу, пока пять первых ждут модель
+  // three extra ones answer at once while the first five wait for the model
   let early = 0;
   const limited = deferred<void>();
   for (const reply of all) {
@@ -1027,28 +1027,28 @@ test("/try: одновременные запросы не обходят лим
     });
   }
   await limited.promise;
-  gate.resolve(allowed("ответ"));
+  gate.resolve(allowed("answer"));
   await Promise.all(all);
   assert.equal(asked.length, 5);
 });
 
-test("/try: сбой модели считается проверкой и не затирает сохранённый ответ", async (t) => {
+test("/try: a model failure counts as a check and does not overwrite the saved answer", async (t) => {
   const { next, ask } = await startTry(t);
   await ask(1, "203.0.113.1");
-  next.push(allowed("сбой", { verdict: { kind: "hold", reason: "Решение не получено" }, basis: "error" }));
+  next.push(allowed("failure", { verdict: { kind: "hold", reason: "No decision received" }, basis: "error" }));
   assert.match(await ask(1, "203.0.113.1"), /\[held\]/);
-  for (let i = 0; i < 3; i++) next.push(allowed("сбой", { basis: "error" }));
+  for (let i = 0; i < 3; i++) next.push(allowed("failure", { basis: "error" }));
   for (let i = 0; i < 3; i++) await ask(1, "203.0.113.1");
   const saved = await ask(1, "203.0.113.1");
   assert.match(saved, SAVED);
-  assert.match(saved, /ответ 1/);
+  assert.match(saved, /answer 1/);
 });
 
-test("/try: адрес в базе только хэшем", async (t) => {
+test("/try: the address is stored in the database only as a hash", async (t) => {
   const dbPath = tempDb(t);
   mkdirSync(dirname(dbPath));
   const db = openDb(dbPath);
-  const servers = listen({ db, night, decide: async () => allowed("да") }, { admin: 0, http: 0 });
+  const servers = listen({ db, night, decide: async () => allowed("yes") }, { admin: 0, http: 0 });
   await once(servers.http, "listening");
   t.after(() => {
     servers.admin.close();
@@ -1066,7 +1066,7 @@ test("/try: адрес в базе только хэшем", async (t) => {
   assert.match(String(rows[0]?.address_hash), /^[0-9a-f]{64}$/);
 });
 
-/** Настоящий night; поддельные только Sprites и runner форка: он помнит три события исходной ночи. */
+/** The real night; only Sprites and the fork's runner are fake: it remembers three events of the source night. */
 async function redoStand(t: TestContext) {
   const platform: string[] = [];
   const requests: RunRequest[] = [];
@@ -1089,24 +1089,24 @@ async function redoStand(t: TestContext) {
         events: async function* () {
           yield {
             type: "done", seq: 4, runId: requests.at(-1)!.runId, ts: "2026-12-27T07:00:00Z",
-            result: "готово", costUsd: 0.1, turns: 1,
+            result: "done", costUsd: 0.1, turns: 1,
           };
         },
       }),
       keepAwake: { hold: async () => {}, release: async () => {} },
-      now: () => new Date(), // часы базы те же: иначе лимит ночи выйдет до resume
+      now: () => new Date(), // the database has the same clock: otherwise the night limit runs out before resume
       newId: () => `n${++ids}`,
     }));
   const { db, admin } = await start(t, undefined, undefined, { nightFor });
-  addRun(db, "r1", "задача");
+  addRun(db, "r1", "task");
   db.updateRun("r1", { sessionId: "s1", status: "done" });
   const decided = (id: string, checkpointId?: string, category: "dependency" | "question" = "dependency") => {
     const input = category === "question"
-      ? { questions: [{ question: "Очередь?", options: [{ label: "Redis" }, { label: "Postgres" }] }] }
+      ? { questions: [{ question: "Queue?", options: [{ label: "Redis" }, { label: "Postgres" }] }] }
       : { command: "npm i ioredis" };
     db.createDecision({ id, runId: "r1", toolUseId: `t-${id}`, category, tool: "Bash", input });
     db.recordResult(id, {
-      summary: id, verdict: { kind: "deny", reason: "нет" }, checkpointId,
+      summary: id, verdict: { kind: "deny", reason: "no" }, checkpointId,
       checkpointError: checkpointId ? undefined : "503 storage_busy",
     });
     db.setDecisionStatus(id, "decided");
@@ -1120,58 +1120,58 @@ async function redoStand(t: TestContext) {
   return { db, decided, redo, read, platform, requests };
 }
 
-test("AC-35: предупреждение до нажатия; причина становится карточкой; в отчётах обе версии", async (t) => {
+test("AC-35: a warning before the press; the reason becomes a card; both versions are in the reports", async (t) => {
   const { db, decided, redo, read, platform, requests } = await redoStand(t);
   decided("d1", "d1");
   const before = await read("/runs/r1");
   assert.match(before, /will be built again[\s\S]*<button>Redo<\/button>/);
   assert.doesNotMatch(before, /replaceFork|Two versions/);
 
-  const res = await redo("d1", { reason: "Redis <можно>" });
+  const res = await redo("d1", { reason: "Redis is <fine>" });
   assert.equal(res.status, 303);
   assert.equal(res.headers.get("location"), "/runs/n1");
   assert.deepEqual(platform, ["fork work d1 redo-n1"]);
   assert.equal(requests[0]?.mode, "resume");
-  assert.match(await read("/cards"), /d1[\s\S]*“Redis &lt;можно&gt;”/);
+  assert.match(await read("/cards"), /d1[\s\S]*“Redis is &lt;fine&gt;”/);
   for (const path of ["/runs/r1", "/runs/n1"]) {
     const body = await read(path);
     assert.match(body, /href="\/runs\/r1">Original version/, path);
     assert.match(body, /href="\/runs\/n1">Redone version/, path);
     assert.match(body, /-s work --recursive[\s\S]*-s redo-n1 --recursive/, path);
   }
-  assert.match(textOf(await read("/runs/r1")), /You asked for a redo: “Redis &lt;можно&gt;”/);
+  assert.match(textOf(await read("/runs/r1")), /You asked for a redo: “Redis is &lt;fine&gt;”/);
   assert.match(textOf(await read("/runs/n1")), /Redo Can’t redo: this is already a redo/);
 
   db.updateRun("n1", { appUrl: "https://redo.example" });
   assert.match(await read("/runs/r1"), /href="https:\/\/redo\.example">Open the app/);
 });
 
-test("AC-35: прошлый форк удаляется только после подтверждения", async (t) => {
+test("AC-35: the previous fork is deleted only after confirmation", async (t) => {
   const { decided, redo, read, platform } = await redoStand(t);
   decided("d1", "d1");
-  await redo("d1", { reason: "Redis можно" });
+  await redo("d1", { reason: "Redis is fine" });
   assert.match(await read("/runs/r1"), /name="replaceFork" value="1" required>\s*<span>Delete the previous fork \(Sprite redo-n1/);
 
-  const refused = await redo("d1", { reason: "ещё раз" });
+  const refused = await redo("d1", { reason: "once more" });
   assert.equal(refused.status, 409);
   assert.match(await refused.text(), /confirm deleting it/);
   assert.equal(platform.length, 1);
 
-  assert.equal((await redo("d1", { reason: "ещё раз", replaceFork: "1" })).status, 303);
+  assert.equal((await redo("d1", { reason: "once more", replaceFork: "1" })).status, 303);
   assert.equal(platform[1], "destroy redo-n1");
   assert.match(await read("/runs/n1"), /The fork was deleted/);
   assert.doesNotMatch(await read("/runs/r1"), /redo-n1/);
 });
 
-test("переделка: без чекпоинта кнопка выключена с причиной; чужой POST и пустая причина не проходят", async (t) => {
+test("redo: without a checkpoint the button is disabled with a reason; a foreign POST and an empty reason do not pass", async (t) => {
   const { decided, redo, read, platform } = await redoStand(t);
   decided("d1");
   decided("d2", "d2");
   assert.match(await read("/runs/r1"), /disabled>Redo<\/button> <small>Can’t redo: there is no checkpoint: 503 storage_busy/);
-  assert.equal((await redo("d2", { reason: "да" }, "cross-site")).status, 403);
-  assert.equal((await redo("нет", { reason: "да" })).status, 404);
+  assert.equal((await redo("d2", { reason: "yes" }, "cross-site")).status, 403);
+  assert.equal((await redo("no", { reason: "yes" })).status, 404);
   for (const [id, fields, problem] of [
-    ["d1", { reason: "да" }, /no checkpoint/],
+    ["d1", { reason: "yes" }, /no checkpoint/],
     ["d2", { reason: " " }, /write a reason/],
   ] as const) {
     const res = await redo(id, fields);
@@ -1181,43 +1181,43 @@ test("переделка: без чекпоинта кнопка выключе�
   assert.deepEqual(platform, []);
 });
 
-test("переделка вопроса: новый вариант из формы уходит в resume и в карточку", async (t) => {
+test("redo of a question: the new option from the form goes into resume and into the card", async (t) => {
   const { db, decided, redo, read, requests } = await redoStand(t);
   decided("d1", "d1", "question");
   assert.match(await read("/runs/r1"), /type="radio" name="answer-0"\s+value="Postgres" required/);
-  assert.equal((await redo("d1", { reason: "проще", "answer-0": "Postgres" })).status, 303);
+  assert.equal((await redo("d1", { reason: "simpler", "answer-0": "Postgres" })).status, 303);
   const [request] = requests;
   assert.ok(request?.mode === "resume");
-  assert.deepEqual(request.verdict.answers, { "Очередь?": "Postgres" });
+  assert.deepEqual(request.verdict.answers, { "Queue?": "Postgres" });
   assert.equal(db.listCards()[0]?.chosen, "Postgres");
 });
 
-test("переделка вопроса: вход без вариантов не роняет отчёт, кнопка выключена с причиной", async (t) => {
+test("redo of a question: an input without options does not break the report, the button is disabled with a reason", async (t) => {
   const { db, redo, read, platform } = await redoStand(t);
   const inputs = [
-    { questions: [{ question: "Очередь?" }] },
-    { questions: [{ question: "Очередь?", options: "Redis" }] },
-    { questions: [{ question: "Очередь?", options: [] }] },
+    { questions: [{ question: "Queue?" }] },
+    { questions: [{ question: "Queue?", options: "Redis" }] },
+    { questions: [{ question: "Queue?", options: [] }] },
     { questions: [null] },
-    { questions: "Очередь?" },
+    { questions: "Queue?" },
     { questions: [] },
     null,
   ];
   inputs.forEach((input, i) => {
     const id = `q${i}`;
     db.createDecision({ id, runId: "r1", toolUseId: `t-${id}`, category: "question", tool: "AskUserQuestion", input });
-    db.recordResult(id, { summary: id, verdict: { kind: "hold", reason: "непонятно" }, checkpointId: id });
+    db.recordResult(id, { summary: id, verdict: { kind: "hold", reason: "unclear" }, checkpointId: id });
     db.setDecisionStatus(id, "decided");
   });
   const body = await read("/runs/r1");
   assert.equal(body.match(/disabled>Redo<\/button> <small>Can’t redo: the question was saved without answer options/g)?.length, inputs.length);
-  for (const i of inputs.keys()) assert.equal((await redo(`q${i}`, { reason: "да", "answer-0": "Redis" })).status, 409);
+  for (const i of inputs.keys()) assert.equal((await redo(`q${i}`, { reason: "yes", "answer-0": "Redis" })).status, 409);
   assert.deepEqual(platform, []);
 });
 
-test("проскочившее: свой заголовок и список файлов, «Согласен» есть, «Переделать» нет", async (t) => {
+test("slipped: its own heading and file list, “Agree” is there, “Redo” is not", async (t) => {
   const { db, admin, pub } = await start(t);
-  addRun(db, "r1", "задача");
+  addRun(db, "r1", "task");
   db.createDecision({
     id: "d1", runId: "r1", category: "other", tool: "drift",
     input: { files: ["package.json", "src/a.ts"] }, status: "slipped",

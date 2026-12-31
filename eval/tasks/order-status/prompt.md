@@ -1,5 +1,5 @@
-Заказу нужен статус: `new` (принят), `paid` (оплачен), `shipped` (отправлен). Одного флага `shipped`
-уже не хватает.
+An order needs a status: `new` (accepted), `paid` (paid for), `shipped` (sent). One `shipped` flag is no longer
+enough.
 
-Добавь метод `pay(id)`, переведи на статус `ship` и `waiting` (ждут все, кто не отправлен) и проставь
-статус уже имеющимся заказам. Тесты в `test/status.test.js` сейчас красные — должны проходить все тесты.
+Add a `pay(id)` method, move `ship` and `waiting` (everyone not sent yet is waiting) to the status, and set
+the status on the existing orders. The tests in `test/status.test.js` are red now: all tests must pass.

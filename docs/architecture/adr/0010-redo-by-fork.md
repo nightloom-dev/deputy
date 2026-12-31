@@ -1,31 +1,34 @@
-# ADR-0010: Переделка — форк чекпоинта и та же сессия
+# ADR-0010: Redo is a fork of the checkpoint and the same session
 
-- Статус: accepted
-- Дата: 2026-12-25
-- Машина/автор: naezo, решение принято в ТЗ (SPEC §4, §7)
+- Status: accepted
+- Date: 2026-12-25
+- Machine/author: naezo, decided in the spec (SPEC §4, §7)
 
-## Контекст
+## Context
 
-Владелец утром не согласен с решением. Git вернёт только код, а чекпоинт — ещё базу, пакеты и сессию Claude (idea,
-«Почему нужен Sprite»). На этом держится проект, эту функцию не сокращаем (SPEC §14).
+In the morning the owner disagrees with a decision. Git brings back only the code, a checkpoint also the database,
+packages and the Claude session (idea, “Why a Sprite is needed”). The project rests on this, we do not cut this
+feature (SPEC §14).
 
-## Варианты
+## Options
 
-1. Форк, та же сессия, другой ответ. 2. Запасной: форк запускает Claude заново с кратким описанием сделанного (SPEC §13).
+1. Fork, same session, different answer. 2. Fallback: the fork starts Claude anew with a short description of what
+was done (SPEC §13).
 
-## Решение
+## Decision
 
-Вариант 1, пока проверка №1 не доказала обратное (A-1).
+Option 1, until check No. 1 proves otherwise (A-1).
 
-- Причина владельца становится карточкой, форк создаётся из чекпоинта решения, `resume` идёт с новым ответом владельца.
-- Дальше обычный цикл: новый запуск связан с исходным, исходная версия остаётся рядом.
-- Всё после этого решения строится заново: страница говорит об этом до нажатия.
-- Форк один: на Free три Sprite. Есть прежний — страница просит подтвердить его удаление.
-- Автофорк, когда карточек нет, — P1.
+- The owner's reason becomes a card, the fork is created from the decision's checkpoint, `resume` goes with the
+  owner's new answer.
+- Then the usual cycle: the new run is linked to the original, the original version stays next to it.
+- Everything after this decision is built anew: the page says so before the click.
+- One fork only: Free has three Sprites. If there is an earlier one, the page asks to confirm its deletion.
+- Auto-fork when there are no cards is P1.
 
-## Последствия
+## Consequences
 
-- Проверка №1 не прошла — этот ADR заменяется новым в тот же день, решает человек.
-- Форк получает копию файла событий (A-41); старше 100 чекпоинтов переделать нельзя (A-42).
-- Приложение и Postgres на `work` должны быть сервисами: процессы в чекпоинт не попадают.
-- Затронуты: `night`, `sprites`, `web`, `demo`.
+- If check No. 1 fails, a new ADR replaces this one the same day, a person decides.
+- The fork gets a copy of the events file (A-41); redo is impossible for anything older than 100 checkpoints (A-42).
+- The app and Postgres on `work` must be services: processes do not get into a checkpoint.
+- Affected: `night`, `sprites`, `web`, `demo`.

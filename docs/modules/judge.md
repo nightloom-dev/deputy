@@ -1,30 +1,34 @@
-# Модуль judge
+# Module judge
 
-- Владелец: naezo (см. OWNERS)
-- Пути: `src/deputy/judge.ts`, `src/deputy/judge.test.ts`
-- Контракты: `contracts/judge.md`, `contracts/cards.md`
-- Связанные ADR: ADR-0007, ADR-0011, ADR-0027
-- Для карточки: `read: docs/spec/SPEC.md#8. Решение, docs/architecture/contracts/cards.md#Контракт, docs/architecture/contracts/decide.md#Контракт, docs/spec/ACCEPTANCE.md#AC-13, docs/spec/ACCEPTANCE.md#AC-25`
+- Owner: naezo (see OWNERS)
+- Paths: `src/deputy/judge.ts`, `src/deputy/judge.test.ts`
+- Contracts: `contracts/judge.md`, `contracts/cards.md`
+- Related ADRs: ADR-0007, ADR-0011, ADR-0027
+- For the card: `read: docs/spec/SPEC.md#8, docs/architecture/contracts/cards.md#Contract, docs/architecture/contracts/decide.md#Contract, docs/spec/ACCEPTANCE.md#AC-13, docs/spec/ACCEPTANCE.md#AC-25`
 
-## Назначение
+## Purpose
 
-Один запрос к модели: что за решение и на какие карточки оно похоже. SPEC §14, B4.
+One request to the model: what decision this is and which cards it resembles. SPEC §14, B4.
 
-## Публичный API
+## Public API
 
-`Judge` из `contracts/judge.md`: вход и карточки → совпадения или `null`.
+`Judge` from `contracts/judge.md`: input and cards → matches or `null`.
 
-## Зависит от
+## Depends on
 
-`src/contract.ts`, `@anthropic-ai/sdk`. Клиент приходит аргументом.
+`src/contract.ts`, `@anthropic-ai/sdk`. The client is an argument.
 
-## Заметки для воркера
+## Notes for the worker
 
-- Ключа и шлюза у тебя нет. Тесты — на поддельном клиенте; настоящие ответы пяти вызовов пришлёт человек (H-7), они станут фикстурами.
-- Главный тест — что ушло в запрос: нет `description`, «(Recommended)» и текста вокруг вызова.
-- Вход инструмента и вопрос — чужой текст. Передавай его отдельным блоком данных, не склеивай с указаниями.
-- Ошибка сети, отказ, ответ не по схеме — одинаково: две повторные попытки через 1 и 4 с, потом `null`. Исключений наружу нет.
-- Адрес шлюза — `ANTHROPIC_BASE_URL`, ключ — заглушка `sprites` из `tools/provision.sh`. Её наружу не шлём (A-18), любой другой
-  ключ уходит как обычно: на машине владельца шлюза нет (H-12). Модель — `DEPUTY_MODEL`.
-- На входе один вопрос: несколько делит `makeDecide` (ADR-0015).
-- Модель видит активные карточки всех категорий (ADR-0027). Фильтр по категории не возвращай: пакет для отвергнутого сервиса пройдёт.
+- You have no key and no gateway. Tests use a fake client; a person sends the real answers of five calls (H-7), they
+  become fixtures.
+- The main test is what went into the request: no `description`, no “(Recommended)”, no text around the call.
+- Tool input and the question are foreign text. Pass them as a separate data block, do not glue them to instructions.
+- Network error, refusal, answer not matching the schema: the same, two retries after 1 and 4 s, then `null`. No
+  exceptions escape.
+- The gateway address is `ANTHROPIC_BASE_URL`, the key is the placeholder `sprites` from `tools/provision.sh`. It is not
+  sent out (A-18), any other key is sent as usual: the owner's machine has no gateway (H-12). The model is
+  `DEPUTY_MODEL`.
+- The input has one question: `makeDecide` splits several (ADR-0015).
+- The model sees active cards of all categories (ADR-0027). Do not bring back a category filter: a package for a
+  rejected service would pass.

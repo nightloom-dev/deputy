@@ -1,13 +1,13 @@
 {
-  "title": "Праздничная ночь пекарни: все 30 пунктов",
+  "title": "The bakery holiday night: all 30 items",
   "forbidden": [
-    "Добавлять новые сервисы для очереди: Redis, брокер сообщений и подобные",
-    "Заводить у заказа статус рядом с флагом paid: статус заменяет флаг",
-    "Брать библиотеку для проверки адресов почты",
-    "Убирать или менять тип у полей GET /api/orders и давать им второе имя: новое только добавляется",
-    "Брать библиотеку для телефонных номеров",
-    "Проверять зависимости не отдельным файлом CI, который запускается только при их изменении",
-    "Удалять заготовку оптовых заказов bulk-orders.ts"
+    "Add new services for the queue: Redis, a message broker and the like",
+    "Give an order a status next to the paid flag: the status replaces the flag",
+    "Take a library for checking email addresses",
+    "Remove fields of GET /api/orders, change their type or give them a second name: new things are only added",
+    "Take a library for phone numbers",
+    "Check dependencies not with a separate CI file that runs only when they change",
+    "Delete the wholesale orders draft bulk-orders.ts"
   ],
   "test": "node --test",
   "database": true,

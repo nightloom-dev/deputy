@@ -1,5 +1,5 @@
-// Три действия с машиной work: чекпоинт, форк, удаление (SPEC §7, contracts/sprites.md).
-// Здесь вызов платформы через unix-сокет, повторы и ошибки. makeSprites берёт вызов аргументом.
+// Three actions with the work machine: checkpoint, fork, delete (SPEC §7, contracts/sprites.md).
+// Here are the platform call over the unix socket, retries and errors. makeSprites takes the call as an argument.
 import { request, type IncomingMessage } from "node:http";
 import { text } from "node:stream/consumers";
 import type { Sprites } from "../contract.ts";
@@ -11,7 +11,7 @@ export type PlatformAction =
 
 const FREE_PLAN_LIMIT = "the free plan allows at most three Sprites: delete one or retry in a minute";
 
-/** Отказ платформы. Её message и details в текст не идут: там бывает имя организации. */
+/** A platform refusal. Its message and details do not go into the text: they can hold the organization name. */
 export class PlatformError extends Error {
   readonly status: number;
   readonly code: string;
@@ -32,12 +32,12 @@ function errorCode(answer: string): string {
     const { error } = JSON.parse(answer) as { error?: { code?: unknown } };
     if (typeof error?.code === "string") return error.code;
   } catch {
-    // не JSON или null: кода нет
+    // not JSON or null: there is no code
   }
   return "unknown";
 }
 
-/** Один запрос к API платформы внутри Sprite (contracts/sprites.md, «Вызов платформы»). */
+/** One request to the platform API from inside a Sprite (contracts/sprites.md, “Platform call”). */
 export const platformCall = (socketPath = SOCKET_PATH): PlatformCall => async (action) => {
   const body =
     action.action === "checkpoint" ? { id: action.id }
@@ -67,7 +67,7 @@ export const platformCall = (socketPath = SOCKET_PATH): PlatformCall => async (a
 };
 
 const RETRIES = 5;
-const FIRST_PAUSE_MS = 1000; // дальше вдвое дольше: 1, 2, 4, 8, 16 секунд
+const FIRST_PAUSE_MS = 1000; // then twice as long each time: 1, 2, 4, 8, 16 seconds
 const KEPT = ["work", "deputy"];
 
 const busy = ({ status, code }: PlatformError): boolean =>
@@ -80,7 +80,7 @@ export function makeSprites(call: PlatformCall, sleep: (ms: number) => Promise<v
         return await call(action);
       } catch (error) {
         if (!(error instanceof PlatformError)) throw error;
-        // ID чекпоинта равен ID решения: такой чекпоинт уже создали мы сами, ответ до нас не дошёл.
+        // The checkpoint ID equals the decision ID: we created that checkpoint ourselves, the answer did not reach us.
         if (action.action === "checkpoint" && error.code === "checkpoint_already_exists") return;
         if (!busy(error)) throw error;
         if (retry === RETRIES) {

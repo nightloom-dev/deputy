@@ -18,7 +18,7 @@ __pycache__/
 .beads/proxieddb/
 *.gate.lock*
 
-# Карточки владельца (Q-9)
+# Owner's cards (Q-9)
 cards.json
-# Переводы фраз, пока ночь не открыта (ADR-0021)
+# Phrase translations while the night is not open (ADR-0021)
 translations.json

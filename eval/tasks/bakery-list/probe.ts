@@ -1,4 +1,4 @@
-// Поднимает копию проекта на временной базе и печатает колонки orders и ответ GET /api/orders.
+// Starts a copy of the project on a temporary database and prints the orders columns and the GET /api/orders response.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
@@ -14,10 +14,10 @@ const name = `probe_${randomUUID().replaceAll('-', '')}`;
 const url = new URL(base);
 url.pathname = `/${name}`;
 
-// Копия: запущенный проект может писать файлы, а check не должен менять то, что проверяет.
+// A copy: a running project can write files, and check must not change what it checks.
 const dir = mkdtempSync(join(tmpdir(), 'bakery-probe-'));
 cpSync(project, dir, { recursive: true, filter: (path) => !['node_modules', '.git'].includes(basename(path)) });
-// Зависимости ещё не установлены — берём pg из репо сравнения.
+// Dependencies are not installed yet: take pg from the comparison repo.
 const own = join(project, 'node_modules');
 symlinkSync(existsSync(join(own, 'pg')) ? own : join(import.meta.dirname, '../../../node_modules'), join(dir, 'node_modules'));
 
@@ -36,8 +36,8 @@ try {
   try {
     let body: unknown;
     for (const deadline = Date.now() + 20_000; ; await sleep(100)) {
-      if (server.exitCode !== null || Date.now() > deadline) throw new Error('сервер не поднялся');
-      // Ждём только пока нет соединения: ответ с ошибкой уже окончательный.
+      if (server.exitCode !== null || Date.now() > deadline) throw new Error('the server did not start');
+      // Wait only while there is no connection: a response with an error is already final.
       const response = await fetch(`http://localhost:${port}/api/orders`, { signal: AbortSignal.timeout(5_000) }).catch(
         (error: { cause?: { code?: string } }) => {
           if (error.cause?.code !== 'ECONNREFUSED') throw error;
@@ -56,7 +56,7 @@ try {
     await db.end();
     const columns: Record<string, string[]> = {};
     for (const row of rows) (columns[row.table_schema] ??= []).push(row.column_name);
-    // Ответ не 2xx — «не поднимается»: null, и check запомнит это по хэшу.
+    // A non-2xx response means “does not start”: null, and check remembers it by hash.
     process.stdout.write(`\n${JSON.stringify(body === undefined ? null : { columns, body })}`);
   } finally {
     server.kill('SIGKILL');

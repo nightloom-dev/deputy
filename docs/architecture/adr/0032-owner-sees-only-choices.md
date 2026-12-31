@@ -1,57 +1,62 @@
-# ADR-0032: владелец видит только то, где есть выбор
+# ADR-0032: The owner sees only what has a choice
 
-- Статус: accepted
-- Дата: 2026-12-30
-- Машина/автор: naezo (лид), по замечаниям владельца к отчёту четвёртой ночи
-- Задача: deputy-2l5.43
+- Status: accepted
+- Date: 2026-12-30
+- Machine/author: naezo (lead), from the owner's remarks on the fourth night's report
+- Task: deputy-2l5.43
 
-## Контекст
+## Context
 
-Четвёртая ночь (30 пунктов, 36 решений) закончилась строкой «16 things need you». Из четырёх отложенных действий по делу
-было одно, push. Два других только читали настройки Claude и `/opt/deputy`; naezo: «зачем мне это?». Из 12 решений
-«проверь первым» девять — миграции, и семь из них лишь добавляют таблицы и колонки или заполняют то, что сами добавили.
+The fourth night (30 items, 36 decisions) ended with “16 things need you”. Of four held actions one mattered, a push.
+Two others only read Claude settings and `/opt/deputy`; naezo: “why do I need this?”. Of 12 “check first” decisions nine
+are migrations, and seven of them only add tables and columns or fill what they added.
 
-При этом важное прошло мимо. Приём заказов через API, ключ партнёра и предел в 500 заказов на запрос лежат в `app.ts`, а
-`public_api` — это только файлы из `apiPaths`. Проверка уязвимостей на каждый коммит (`.githooks/pre-commit`) не
-относится ни к одной категории. Все эти правки Claude сделал через Bash (`python3 - <<E`, `cat >`), где `watch` их не видит.
+Meanwhile important things slipped by. Order intake through the API, the partner key and the limit of 500 orders per
+request are in `app.ts`, while `public_api` is only files from `apiPaths`. A vulnerability check on every commit
+(`.githooks/pre-commit`) belongs to no category. Claude made all these edits through Bash (`python3 - <<E`, `cat >`),
+where `watch` does not see them.
 
-## Варианты
+## Options
 
-Чтение защищённого:
+Reading protected paths:
 
-1. Разрешить. Claude прочтёт журнал решений и правила машины.
-2. Отказать Claude и не показывать владельцу. Решать ему нечего: ничего не сделано и делать не нужно.
+1. Allow. Claude reads the decision log and the machine rules.
+2. Refuse Claude and do not show the owner. There is nothing to decide: nothing is done and nothing needs doing.
 
-Дополняющая миграция: спросить модель, опасна ли она, или разобрать SQL кодом. ADR-0007: итог считает код.
+An additive migration: ask the model whether it is dangerous, or parse SQL in code. ADR-0007: the code computes it.
 
-API вне папки: добавить `app.ts` в `apiPaths` или смотреть на строки с маршрутом. Первое сделает решением каждую правку
-файла, в котором лежит всё приложение.
+API outside the folder: add `app.ts` to `apiPaths` or look at lines with a route. The first makes every edit of the file
+with the whole app a decision.
 
-## Решение
+## Decision
 
-- **Чтение защищённых путей** (`/opt/deputy`, `~/.claude`, `~/.claude.json`, `/etc/claude-code`) — вариант 2: Claude
-  получает отказ, события `held` нет. Запись, удаление и всё, в чём `watch` не уверен, остаются `irreversible` и `held`.
-- **Миграция, которая только добавляет**, без карточек разрешается без «проверь первым». Добавляет — значит каждая команда
-  файла создаёт таблицу, индекс, последовательность, тип, представление или расширение, добавляет необязательную колонку
-  либо колонку с `default`, заполняет таблицу или колонку, созданную в этом же файле. Любая другая или неразобранная
-  команда оставляет пометку. Карточки действуют, как раньше.
-- **`public_api`** — ещё и правка кода вне `apiPaths`, если изменился набор строк с маршрутом `/api/`. Правка одних `import`
-  внутри `apiPaths` — не решение, и `drift` не считает её изменением.
-- **Запись через Bash** (`>`, `>>`, `tee`, `sed -i`, приёмник `cp` и `mv`) в `schemaPaths`, `apiPaths` и файлы автозапуска —
-  решение той же категории, что и правка через Edit.
-- **То, что запускается само** (`.githooks/`, `.git/hooks/`, `.husky/`, `.github/workflows/`, `.gitlab-ci.yml`, запись в `crontab`), —
-  `service`: работает без владельца и дальше этой ночи.
-- **`drift`** после каждого Bash сверяет ещё файлы автозапуска (кроме `crontab`) и набор строк с маршрутом `/api/` в коде вне
-  `apiPaths`. Так видна запись любым скриптом: Claude возвращает файл и делает то же через Edit, а это уже решение.
-- **Системный промпт** просит менять файлы проекта через Edit и Write. Промпт и требование после `drift` — на английском:
-  из-за русского промпта Claude отчитывался по-русски на английскую задачу.
+- **Reading protected paths** (`/opt/deputy`, `~/.claude`, `~/.claude.json`, `/etc/claude-code`): option 2, Claude gets
+  a refusal, there is no `held` event. Writing, deleting and everything `watch` is unsure of stay `irreversible` and
+  `held`.
+- **A migration that only adds** is allowed without cards and without “check first”. It only adds when every command of
+  the file creates a table, index, sequence, type, view or extension, adds an optional column or one with a `default`,
+  or fills a table or column created in the same file. Any other or unparsed command keeps the mark. Cards act as
+  before.
+- **`public_api`** is also a code edit outside `apiPaths` if the set of lines with an `/api/` route changed. Editing
+  only
+  `import` lines inside `apiPaths` is not a decision, and `drift` does not count it as a change.
+- **A write through Bash** (`>`, `>>`, `tee`, `sed -i`, the target of `cp` and `mv`) into `schemaPaths`, `apiPaths` and
+  autorun files is a decision of the same category as an edit through Edit.
+- **What runs by itself** (`.githooks/`, `.git/hooks/`, `.husky/`, `.github/workflows/`, `.gitlab-ci.yml`, a write to
+  `crontab`) is `service`: it works without the owner and beyond this night.
+- **`drift`** after every Bash also compares autorun files (except `crontab`) and the set of lines with an `/api/` route
+  in code outside `apiPaths`. So a write by any script is seen: Claude reverts the file and does the same through Edit,
+  which is a decision.
+- **The system prompt** asks to change project files through Edit and Write. The prompt and the demand after `drift` are
+  in English: a Russian prompt made Claude report in Russian on an English task.
 
-## Последствия
+## Consequences
 
-- Инварианты: INV-18 уточнён. `src/contract.ts`, маршруты, события и схема базы не меняются.
-- Пробелы: правка тела обработчика вне `apiPaths` без смены строки с маршрутом; маршруты с другим началом (`/v1/`), для них
-  есть `apiPaths`; `crontab` из скрипта.
-- SPEC §6 и §8 расходятся с решением, тексты строк — в deputy-wisp-l8t. SPEC правит человек.
-- Старые ночи не переписываются: в четвёртой лишние строки останутся.
-- Затронуты A-65, A-66, ADR-0031, ADR-0009 (что сверяет `drift`) и два пункта ADR-0008: дорогой выбор без карточек — с
-  пометкой, кроме дополняющей миграции; событие `held` даёт всё необратимое, кроме чтения защищённых путей.
+- Invariants: INV-18 is refined. `src/contract.ts`, routes, events and the database schema do not change.
+- Gaps: an edit of a handler body outside `apiPaths` without a change of the route line; routes with another beginning
+  (`/v1/`), `apiPaths` is for them; `crontab` from a script.
+- SPEC §6 and §8 diverge from the decision, the line texts are in deputy-wisp-l8t. A person edits the spec.
+- Old nights are not rewritten: the extra lines stay in the fourth.
+- Affected: A-65, A-66, ADR-0031, ADR-0009 (what `drift` compares) and two points of ADR-0008: an expensive choice
+  without cards gets a mark, except an additive migration; all irreversible gives a `held` event, except reading
+  protected paths.

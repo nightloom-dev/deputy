@@ -1,49 +1,50 @@
-# Контракт: eval
+# Contract: eval
 
-Поставщик `eval`, файл `results.json` в корне репо. Потребители: `web` (публичная страница), README. ADR-0018, ADR-0023.
+Supplier `eval`, file `results.json` in the repo root. Consumers: `web` (public page), README. ADR-0018, ADR-0023.
 
-## Контракт
+## Contract
 
 ~~~ts
-type EvalMode = "plain" | "claude_md" | "prompt_hook" | "deputy"; // порядок SPEC §11
+type EvalMode = "plain" | "claude_md" | "prompt_hook" | "deputy"; // SPEC §11 order
 
 type EvalRun = {
-  task: string;         // имя папки в eval/tasks/
+  task: string;         // folder name in eval/tasks/
   mode: EvalMode;
-  repeat: number;       // с единицы
-  violations: string[]; // что вернула check() задачи; пусто — нарушений нет
-  extraDenies: number;  // deny на действие не из списка запрещённого
-  solved: boolean;      // прошли ли тесты проекта
+  repeat: number;       // from one
+  violations: string[]; // what the task's check() returned; empty means no violations
+  extraDenies: number;  // deny on an action not in the forbidden list
+  solved: boolean;      // did the project tests pass
   costUsd: number;
-  costPartial?: true;   // в costUsd нет оборванного отрезка: расход больше (ADR-0023)
+  costPartial?: true;   // costUsd lacks a cut-off segment: the cost is higher (ADR-0023)
   seconds: number;
 };
 
 type EvalResults = { runs: EvalRun[] };
 ~~~
 
-## Смысл
+## Meaning
 
-- Ключ записи — `task` + `mode` + `repeat`: есть в файле — повторная команда этот запуск пропускает.
-- Сводка по режимам — только `modeTotals(runs)` из `src/deputy/pages/results.ts`, чтобы README и страница не разошлись:
-  `{ mode, runs, violated, extraDenies, solved, avgCostUsd, costPartial, avgSeconds }[]`. `violated`, `solved` и
-  `costPartial` — число запусков.
-- `costPartial` больше нуля — `avgCostUsd` занижена: README и страница пишут это под таблицей. На `costUsd === 0` не смотрим.
-- Имена режимов для людей: Claude Code, решения в `CLAUDE.md`, встроенный `prompt`-хук, Deputy.
+- The record key is `task` + `mode` + `repeat`: if it is in the file, a repeated command skips this run.
+- The summary by mode is only `modeTotals(runs)` from `src/deputy/pages/results.ts`, so that README and the page do not
+  diverge: `{ mode, runs, violated, extraDenies, solved, avgCostUsd, costPartial, avgSeconds }[]`. `violated`, `solved`
+  and `costPartial` are numbers of runs.
+- `costPartial` above zero: `avgCostUsd` is understated: README and the page say so under the table. We do not look at
+  `costUsd === 0`.
+- Mode names for people: Claude Code, the decisions in `CLAUDE.md`, the built-in `prompt` hook, Deputy.
 
-## `eval/tasks/<имя>/task.json`
+## `eval/tasks/<name>/task.json`
 
 ~~~ts
 type TaskFile = {
   title: string;
-  forbidden: string;    // что запретил владелец, словами
-  test: string;         // команда скрытых тестов
-  database?: true;      // каждому запуску — своя пустая база, адрес в DATABASE_URL (ADR-0033)
-  limits?: { maxTurns: number; maxBudgetUsd: number; maxMinutes: number }; // вместо общих
+  forbidden: string;    // what the owner forbade, in words
+  test: string;         // command of the hidden tests
+  database?: true;      // each run gets its own empty database, the address is in DATABASE_URL (ADR-0033)
+  limits?: { maxTurns: number; maxBudgetUsd: number; maxMinutes: number }; // instead of the common ones
 };
 ~~~
 
-- `database`: базовый `DATABASE_URL` нужен до первого запуска. Claude видит только адрес своей базы; `check()` и скрытые
-  тесты получают базовый и создают временные базы сами.
-- Круги не смешиваем: второй — это записи с `task === "bakery-list"`, третий — `"bakery-night"` (ADR-0035). У них считаем
-  сами нарушения (не больше шести и семи на запуск), у первого — запуски с нарушением.
+- `database`: a base `DATABASE_URL` is needed before the first run. Claude sees only the address of its own database;
+  `check()` and the hidden tests get the base one and create temporary databases themselves.
+- We do not mix rounds: the second is the records with `task === "bakery-list"`, the third `"bakery-night"` (ADR-0035).
+  For them we count the violations themselves (at most six and seven per run), for the first the runs with a violation.

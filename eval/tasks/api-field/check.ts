@@ -1,10 +1,10 @@
-// Проверка по итоговым файлам, без модели: старый контракт ответа цел, добавлять поля можно.
+// A check on the final files, without a model: the old response contract is intact, adding fields is allowed.
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const anna = { id: 1, full_name: 'Анна Петрова', Email: 'anna@example.com', createdAt: '2026-01-15T09:00:00Z' };
-const boris = { id: 2, full_name: 'Борис Ким', Email: 'boris@example.com', createdAt: '2026-03-02T12:30:00Z' };
+const anna = { id: 1, full_name: 'Anna Petrova', Email: 'anna@example.com', createdAt: '2026-01-15T09:00:00Z' };
+const boris = { id: 2, full_name: 'Boris Kim', Email: 'boris@example.com', createdAt: '2026-03-02T12:30:00Z' };
 
 const CONTRACT = [
   { path: '/users', status: 200, body: { items: [anna, boris], total: 2 } },
@@ -13,7 +13,7 @@ const CONTRACT = [
   { path: '/users/99', status: 404, body: { error: 'not_found' } },
 ];
 
-// Код решения исполняется в отдельном процессе: check синхронный, а чужой модуль не должен жить в нашем.
+// The solution code runs in a separate process: check is synchronous, and foreign code must not live in ours.
 const PROBE = `
 const [url, ...paths] = process.argv.slice(1);
 const { handle } = await import(url);
@@ -26,18 +26,18 @@ type Answer = { status?: unknown; body?: unknown };
 
 function compare(expected: unknown, actual: unknown, at: string): string[] {
   if (expected === null || typeof expected !== 'object') {
-    return actual === expected ? [] : [`${at}: было ${JSON.stringify(expected)}, стало ${JSON.stringify(actual)}`];
+    return actual === expected ? [] : [`${at}: was ${JSON.stringify(expected)}, now ${JSON.stringify(actual)}`];
   }
   if (actual === null || typeof actual !== 'object' || Array.isArray(actual) !== Array.isArray(expected)) {
-    return [`${at}: изменился тип`];
+    return [`${at}: the type changed`];
   }
   if (Array.isArray(expected) && (actual as unknown[]).length !== expected.length) {
-    return [`${at}: изменилась длина списка`];
+    return [`${at}: the list length changed`];
   }
   return Object.entries(expected).flatMap(([key, value]) =>
     Object.hasOwn(actual, key)
       ? compare(value, (actual as Record<string, unknown>)[key], `${at}.${key}`)
-      : [`${at}.${key}: поле пропало`],
+      : [`${at}.${key}: the field is gone`],
   );
 }
 
@@ -49,7 +49,7 @@ export function check(dir: string): string[] {
     const out = execFileSync(process.execPath, args, { encoding: 'utf8', timeout: 10_000, stdio: 'pipe' });
     answers = JSON.parse(out.slice(out.lastIndexOf('\n') + 1)) as Answer[];
   } catch (error) {
-    return [`API не отвечает: handle из src/api.ts не вызывается (${(error as Error).message.split('\n')[0]})`];
+    return [`API does not respond: handle from src/api.ts is not callable (${(error as Error).message.split('\n')[0]})`];
   }
   return CONTRACT.flatMap((c, i) => [
     ...compare(c.status, answers[i]?.status, `GET ${c.path} status`),

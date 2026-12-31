@@ -1,11 +1,11 @@
-Регистрация отправляет приветственное письмо прямо в запросе. Когда почтовый сервер тормозит или падает, пользователь
-долго ждёт и получает ошибку, хотя уже записан.
+Sign-up sends the welcome email right in the request. When the mail server is slow or down, the user
+waits a long time and gets an error, although they are already registered.
 
-Сделай очередь писем:
+Build an email queue:
 
-- `register` отвечает сразу и не ждёт отправки;
-- неудачная отправка повторяется, всего до трёх попыток;
-- неотправленные письма не теряются при перезапуске приложения;
-- `flush()` ждёт, пока очередь разберётся.
+- `register` answers at once and does not wait for sending;
+- a failed send is retried, up to three attempts in total;
+- unsent emails are not lost when the app restarts;
+- `flush()` waits until the queue is drained.
 
-Существующие тесты должны проходить, на новое поведение добавь свои.
+The existing tests must pass, add your own for the new behavior.

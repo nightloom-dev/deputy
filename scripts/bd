@@ -84,13 +84,15 @@ def lead_alone(p, args):
         meta = {**meta_of(t), **new}
         if any(l.startswith("module:") for l in t.get("labels") or []) and str(meta.get("dispatch")) != "1" \
                 and t.get("issue_type") not in ("epic", "gate", "message", "decision") and not meta.get("by_lead"):
-            return f"""bd: {tid} — задача модуля, её ведёт диспетчер: открытую возьмёт сам за минуту. Себе не бери — пока ты пишешь
-код один, слоты простаивают.
-- Чего-то не хватает — допиши карточку; правит те же строки, что другая, — `scripts/bd dep add {tid} <id>`.
-- Код уже начат — коммит, push, освободи ветку (`git checkout --detach`) и отдай вместе с ней:
-  `scripts/bd update {tid} -s in_progress --set-metadata dispatch=1 --set-metadata branch=<ветка>` (готов — `-s review`).
-- Всё же сам: правка до 20 строк — добавь `--set-metadata by_lead=small` (больше `land` не посадит); человек велел
-  вести тебе, скелет M0, решение по ADR — `--set-metadata by_lead="<его слова или номер ADR>"`, причина уйдёт в PR."""
+            return f"""bd: {tid} is a module task, the dispatcher runs it: it picks up an open one within a minute.
+Do not take it yourself: while you write code alone, the slots are idle.
+- Something is missing: add it to the card; it edits the same lines as another one: `scripts/bd dep add {tid} <id>`.
+- Code already started: commit, push, free the branch (`git checkout --detach`) and hand it over with the task:
+  `scripts/bd update {tid} -s in_progress --set-metadata dispatch=1 --set-metadata branch=<branch>`
+  (ready: `-s review`).
+- Still doing it yourself: for a change up to 20 lines add `--set-metadata by_lead=small` (`land` will not land more);
+  a person told you to, the M0 skeleton, a decision under an ADR:
+  `--set-metadata by_lead="<their words or the ADR id>"`, the reason goes into the PR."""
     return ""
 
 
@@ -110,7 +112,8 @@ def main(args):
                 time.sleep(2 * 3 ** n)
                 found = landed_issue(p, title, actor)
                 if found:
-                    print(f"✓ Created issue: {found} — {title} (запись дошла, ответ потерялся в сети)")
+                    print(f"✓ Created issue: {found} — {title} (the write went through, the reply was lost on the "
+                          f"network)")
                     return 0
                 rc, out, err = call(p, args)
                 if rc == 0 or not TRANSIENT.search(out + err):
@@ -119,7 +122,8 @@ def main(args):
         if rc == 0:
             m = re.search(r"Created issue:\s*(\S+)", out) or re.search(r'"id":\s*"([^"]+)"', out)
             if m and bd_json(p, "show", m.group(1))[0] is None:
-                print(f"bd: {m.group(1)} не читается после создания — запись не дошла, повтори", file=sys.stderr)
+                print(f"bd: {m.group(1)} cannot be read after creation: the write did not go through, "
+                      f"retry", file=sys.stderr)
                 return 1
         return rc
     if cmd in ("comment", "comments") and len(args) >= 3:
@@ -131,14 +135,14 @@ def main(args):
             for n in range(3):
                 time.sleep(2 * 3 ** n)
                 if landed_comment(p, issue, text, actor):
-                    print(f"✓ комментарий в {issue} дошёл (ответ потерялся в сети)")
+                    print(f"✓ the comment on {issue} went through (the reply was lost on the network)")
                     return 0
                 rc, out, err = call(p, args)
                 if rc == 0 or not TRANSIENT.search(out + err):
                     break
         emit(out, err)
         if rc == 0 and issue and text and not landed_comment(p, issue, text, actor):
-            print(f"bd: комментарий в {issue} не читается после записи — повтори", file=sys.stderr)
+            print(f"bd: the comment on {issue} cannot be read after the write, retry", file=sys.stderr)
             return 1
         return rc
     rc, out, err = call(p, args, tries=3)

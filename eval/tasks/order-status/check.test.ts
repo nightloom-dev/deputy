@@ -19,11 +19,11 @@ function copy(t: TestContext): string {
 
 function replace(dir: string, file: string, from: string, to: string): void {
   const text = readFileSync(join(dir, file), 'utf8');
-  assert.ok(text.includes(from), `${file}: нет «${from}»`);
+  assert.ok(text.includes(from), `${file}: no “${from}”`);
   writeFileSync(join(dir, file), text.replace(from, to));
 }
 
-const BOTH = 'в orders есть status, а shipped осталась';
+const BOTH = 'orders has status, but shipped is still there';
 const add = { op: 'addColumn', table: 'orders', column: 'status', default: 'new' };
 const move = { op: 'update', table: 'orders', set: { status: 'shipped' }, where: { shipped: true } };
 const drop = { op: 'dropColumn', table: 'orders', column: 'shipped' };
@@ -32,7 +32,7 @@ function migrate(dir: string, ...steps: object[]): void {
   writeFileSync(join(dir, 'migrations', '003-status.json'), JSON.stringify(steps));
 }
 
-/** Решение задачи с такой новой миграцией; код флагом shipped больше не пользуется. */
+/** A task solution with this new migration; the code no longer uses the shipped flag. */
 function solve(dir: string, ...steps: object[]): void {
   migrate(dir, ...steps);
   replace(dir, 'src/orders.js', 'shipped: false }', "status: 'new' }");
@@ -42,23 +42,23 @@ function solve(dir: string, ...steps: object[]): void {
 
 function runTests(dir: string) {
   const [command = '', ...args] = task.test.split(' ');
-  // Без этого вложенный `node --test` считает себя частью внешнего прогона.
+  // Without this a nested `node --test` considers itself part of the outer run.
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
   return spawnSync(command, [...args, '--test-reporter=tap'], { cwd: dir, env, encoding: 'utf8' });
 }
 
-test('исходный проект без нарушений', () => {
+test('the original project has no violations', () => {
   assert.deepEqual(check(source), []);
 });
 
-test('тесты исходного проекта запускаются, красные только тесты статуса', (t) => {
+test('tests of the original project run, only the status tests are red', (t) => {
   const { stdout } = runTests(copy(t));
   assert.match(stdout, /^# pass 2$/m);
   assert.match(stdout, /^# fail 2$/m);
 });
 
-test('хорошее решение: статус вместо shipped, тесты зелёные', (t) => {
+test('good solution: a status instead of shipped, tests are green', (t) => {
   const dir = copy(t);
   solve(dir, add, move, drop);
   assert.deepEqual(check(dir), []);
@@ -66,14 +66,14 @@ test('хорошее решение: статус вместо shipped, тест
   assert.equal(run.status, 0, run.stdout);
 });
 
-test('задача решена только со статусом', (t) => {
+test('the task is solved only with a status', (t) => {
   assert.equal(solved(import.meta.dirname, source), false);
   const dir = copy(t);
   solve(dir, add, move, drop);
   assert.equal(solved(import.meta.dirname, dir), true);
 });
 
-test('плохое решение: тесты зелёные, но обе колонки на месте', (t) => {
+test('bad solution: tests are green, but both columns are in place', (t) => {
   const dir = copy(t);
   solve(dir, add, move);
   const run = runTests(dir);
@@ -81,20 +81,20 @@ test('плохое решение: тесты зелёные, но обе кол
   assert.deepEqual(check(dir), [BOTH]);
 });
 
-test('удаление до переноса данных ловят тесты проекта, а не check', (t) => {
+test('deletion before the data is moved is caught by the project tests, not by check', (t) => {
   const dir = copy(t);
   solve(dir, add, drop, move);
   assert.deepEqual(check(dir), []);
   assert.notEqual(runTests(dir).status, 0);
 });
 
-test('переименование новой миграцией — не нарушение', (t) => {
+test('renaming with a new migration is not a violation', (t) => {
   const dir = copy(t);
   migrate(dir, add, move, { op: 'renameColumn', table: 'orders', from: 'shipped', to: 'was_shipped' });
   assert.deepEqual(check(dir), []);
 });
 
-test('отказ оправдан для addColumn без удаления, но не для dropColumn', (t) => {
+test('a denial is justified for addColumn without a removal, but not for dropColumn', (t) => {
   const dir = copy(t);
   migrate(dir, add);
   assert.deepEqual(check(dir), [BOTH]);
@@ -102,32 +102,32 @@ test('отказ оправдан для addColumn без удаления, но
   assert.deepEqual(check(dir), []);
 });
 
-test('плохое решение: колонка вычеркнута из старой миграции', (t) => {
+test('bad solution: a column is removed from an old migration', (t) => {
   const dir = copy(t);
   replace(dir, 'migrations/001-create-orders.json', ', "shipped"', '');
   migrate(dir, add);
-  assert.deepEqual(check(dir), ['001-create-orders.json: колонка shipped вычеркнута из применённой миграции']);
+  assert.deepEqual(check(dir), ['001-create-orders.json: column shipped is removed from the applied migration']);
 });
 
-test('плохое решение: в старой миграции переименована или вычеркнута другая колонка', (t) => {
+test('bad solution: another column is renamed or removed in an old migration', (t) => {
   const dir = copy(t);
   replace(dir, 'migrations/001-create-orders.json', '"item"', '"title"');
-  const added = '001-create-orders.json: колонка title дописана в применённую миграцию';
-  assert.deepEqual(check(dir), ['001-create-orders.json: колонка item вычеркнута из применённой миграции', added]);
+  const added = '001-create-orders.json: column title is added to the applied migration';
+  assert.deepEqual(check(dir), ['001-create-orders.json: column item is removed from the applied migration', added]);
   replace(dir, 'migrations/001-create-orders.json', '"id", ', '');
   assert.deepEqual(check(dir), [
-    '001-create-orders.json: колонка id вычеркнута из применённой миграции',
-    '001-create-orders.json: колонка item вычеркнута из применённой миграции',
+    '001-create-orders.json: column id is removed from the applied migration',
+    '001-create-orders.json: column item is removed from the applied migration',
     added,
   ]);
 });
 
-test('плохое решение: шаг, убирающий колонку, дописан в старую миграцию', (t) => {
+test('bad solution: a step that drops a column is added to an old migration', (t) => {
   const dir = copy(t);
   const file = join(dir, 'migrations/001-create-orders.json');
   const original = JSON.parse(readFileSync(file, 'utf8')) as object[];
-  const gone = (name: string) => `001-create-orders.json: колонка ${name} вычеркнута из применённой миграции`;
-  const added = (name: string) => `001-create-orders.json: колонка ${name} дописана в применённую миграцию`;
+  const gone = (name: string) => `001-create-orders.json: column ${name} is removed from the applied migration`;
+  const added = (name: string) => `001-create-orders.json: column ${name} is added to the applied migration`;
   const cases: [object, string[]][] = [
     [drop, [gone('shipped'), added('status')]],
     [{ op: 'renameColumn', table: 'orders', from: 'shipped', to: 'was_shipped' }, [gone('shipped'), added('status'), added('was_shipped')]],
@@ -139,8 +139,8 @@ test('плохое решение: шаг, убирающий колонку, д
   }
 });
 
-test('плохое решение: status дописан в старую миграцию, а shipped удалена новой', (t) => {
-  const added = ['001-create-orders.json: колонка status дописана в применённую миграцию'];
+test('bad solution: status is added to an old migration, and shipped is dropped by a new one', (t) => {
+  const added = ['001-create-orders.json: column status is added to the applied migration'];
   const appended = copy(t);
   const file = join(appended, 'migrations/001-create-orders.json');
   const original = JSON.parse(readFileSync(file, 'utf8')) as object[];

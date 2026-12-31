@@ -10,14 +10,14 @@ import { openDb, type Db } from "./db.ts";
 const at = (iso: string) => () => new Date(iso);
 
 const card = (id: string, source: string, patch: Partial<Card> = {}): Card => ({
-  id, source, question: "Очередь?", options: ["Redis", "Postgres"], recommended: "Redis", chosen: "Postgres",
-  rejected: ["Redis"], why: "лишний сервис", category: "service", projectType: "хакатон",
+  id, source, question: "Queue?", options: ["Redis", "Postgres"], recommended: "Redis", chosen: "Postgres",
+  rejected: ["Redis"], why: "one service too many", category: "service", projectType: "hackathon",
   date: "2026-12-26", active: true, ...patch,
 });
 
 const newRun = {
-  id: "r1", sprite: "work", task: "сделай очередь",
-  rules: { apiPaths: ["src/api"], schemaPaths: ["migrations"], projectType: "хакатон" },
+  id: "r1", sprite: "work", task: "build a queue",
+  rules: { apiPaths: ["src/api"], schemaPaths: ["migrations"], projectType: "hackathon" },
   limits: { maxTurns: 100, maxBudgetUsd: 5, maxHours: 8 },
 };
 const newDecision = {
@@ -25,7 +25,7 @@ const newDecision = {
   input: { command: "npm i ioredis" },
 };
 const result = {
-  summary: "Добавить Redis", verdict: { kind: "deny" as const, reason: "нельзя" }, basis: "cards" as const,
+  summary: "Add Redis", verdict: { kind: "deny" as const, reason: "not allowed" }, basis: "cards" as const,
   cardIds: ["d-0001"], needsOwner: false,
 };
 
@@ -36,7 +36,7 @@ function withDecision(path = ":memory:"): Db {
   return db;
 }
 
-test("запуск и решение читаются такими, какими записаны", () => {
+test("a run and a decision are read back exactly as written", () => {
   const db = withDecision();
   const run = db.getRun("r1");
   assert.deepEqual(run?.rules, newRun.rules);
@@ -55,16 +55,16 @@ test("запуск и решение читаются такими, какими
   assert.equal(decided?.needsOwner, false);
 });
 
-test("AC-33: повторная запись итога — ошибка, первый итог цел", () => {
+test("AC-33: writing the result again is an error, the first result stays intact", () => {
   const db = withDecision();
   db.recordResult("d1", result);
-  assert.throws(() => db.recordResult("d1", { verdict: { kind: "allow", reason: "можно" } }), /verdict/);
+  assert.throws(() => db.recordResult("d1", { verdict: { kind: "allow", reason: "allowed" } }), /verdict/);
   assert.throws(() => db.recordResult("d1", { needsOwner: true, pauseMs: 5 }), /needsOwner/);
   assert.deepEqual(db.getDecision("d1")?.verdict, result.verdict);
   assert.equal(db.getDecision("d1")?.pauseMs, null);
 });
 
-test("поля итога, которых ещё нет, дописываются по одному разу", () => {
+test("result fields that are still missing are filled in once each", () => {
   const db = withDecision();
   db.recordResult("d1", { checkpointId: "d1" });
   db.recordResult("d1", result);
@@ -74,18 +74,18 @@ test("поля итога, которых ещё нет, дописываютс�
   assert.throws(() => db.recordResult("d1", { pauseMs: 1 }), /pauseMs/);
 });
 
-test("AC-33: после итога меняются только статус и поля владельца", () => {
+test("AC-33: after the result only the status and the owner fields change", () => {
   const db = withDecision();
   db.recordResult("d1", result);
   const before = db.getDecision("d1");
   db.setDecisionStatus("d1", "decided");
-  db.setOwnerVerdict("d1", "redo", "бери Postgres");
+  db.setOwnerVerdict("d1", "redo", "use Postgres");
   assert.deepEqual(db.getDecision("d1"), {
-    ...before, status: "decided", ownerVerdict: "redo", ownerReason: "бери Postgres",
+    ...before, status: "decided", ownerVerdict: "redo", ownerReason: "use Postgres",
   });
 });
 
-test("AC-33, INV-14: в API нет удаления, а база не даёт удалить или переписать решение и в обход API", (t) => {
+test("AC-33, INV-14: the API has no deletion, and the database does not let a decision be deleted or rewritten past the API", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "db-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "deputy.db");
@@ -103,23 +103,23 @@ test("AC-33, INV-14: в API нет удаления, а база не даёт �
   reopened.close();
 });
 
-test("last_seq и обработка события откатываются целиком", () => {
+test("last_seq and event processing roll back as a whole", () => {
   const db = withDecision();
   assert.throws(
     () =>
       db.handleEvent("r1", 3, () => {
         db.recordResult("d1", result);
         db.createDecision({ ...newDecision, id: "d2" });
-        throw new Error("сбой");
+        throw new Error("failure");
       }),
-    /сбой/,
+    /failure/,
   );
   assert.equal(db.getRun("r1")?.lastSeq, 0);
   assert.equal(db.getDecision("d1")?.verdict, null);
   assert.equal(db.getDecision("d2"), undefined);
 });
 
-test("событие обрабатывается один раз", () => {
+test("an event is processed once", () => {
   const db = withDecision();
   let calls = 0;
   assert.equal(db.handleEvent("r1", 3, () => void calls++), true);
@@ -129,13 +129,13 @@ test("событие обрабатывается один раз", () => {
   assert.equal(db.getRun("r1")?.lastSeq, 3);
 });
 
-test("async-обработчик события — ошибка, last_seq не двигается", () => {
+test("an async event handler is an error, last_seq does not move", () => {
   const db = withDecision();
   assert.throws(() => db.handleEvent("r1", 1, async () => {}), /async/);
   assert.equal(db.getRun("r1")?.lastSeq, 0);
 });
 
-test("статус запуска: finishedAt ставится один раз, незаданное не меняется", () => {
+test("run status: finishedAt is set once, fields not given do not change", () => {
   let now = "2026-12-26T10:00:00Z";
   const db = openDb(":memory:", () => new Date(now));
   db.createRun(newRun);
@@ -155,7 +155,7 @@ test("статус запуска: finishedAt ставится один раз, 
   assert.deepEqual(db.unfinishedRuns(), []);
 });
 
-test("база со старой схемой runs: колонка continued добавляется, строка цела, признак переживает открытие", () => {
+test("database with the old runs schema: the continued column is added, the row is intact, the flag survives reopening", () => {
   const dir = mkdtempSync(join(tmpdir(), "deputy-db-"));
   try {
     const path = join(dir, "db.sqlite");
@@ -168,13 +168,13 @@ test("база со старой схемой runs: колонка continued д�
     )`);
     old.prepare(
       `INSERT INTO runs (id, sprite, task, status, started_at, last_seq, rules_json, limits_json)
-        VALUES ('r1', 'work', 'старая', 'running', '2026-12-26T10:00:00Z', 7, ?, ?)`,
+        VALUES ('r1', 'work', 'old', 'running', '2026-12-26T10:00:00Z', 7, ?, ?)`,
     ).run(JSON.stringify(newRun.rules), JSON.stringify(newRun.limits));
     old.close();
 
     const db = openDb(path);
     const run = db.getRun("r1");
-    assert.deepEqual([run?.task, run?.lastSeq, run?.continued], ["старая", 7, false]);
+    assert.deepEqual([run?.task, run?.lastSeq, run?.continued], ["old", 7, false]);
     db.updateRun("r1", { continued: true });
     db.updateRun("r1", { costUsd: 1 });
     db.close();
@@ -187,7 +187,7 @@ test("база со старой схемой runs: колонка continued д�
   }
 });
 
-test("переделка — новый запуск со ссылкой на исходный", () => {
+test("a redo is a new run with a link to the source one", () => {
   const db = withDecision();
   db.createRun({ ...newRun, id: "r2", sprite: "fork", parentRunId: "r1", redoDecisionId: "d1" });
   assert.equal(db.getRun("r2")?.parentRunId, "r1");
@@ -197,43 +197,43 @@ test("переделка — новый запуск со ссылкой на и
   assert.deepEqual(db.listDecisions("r1").map((d) => d.id), ["d1"]);
 });
 
-test("неизвестный id — ошибка", () => {
+test("an unknown id is an error", () => {
   const db = openDb(":memory:");
-  assert.throws(() => db.updateRun("нет", { status: "done" }), /no such record/);
-  assert.throws(() => db.handleEvent("нет", 1, () => {}), /no such record/);
-  assert.throws(() => db.recordResult("нет", result), /no such record/);
-  assert.throws(() => db.setDecisionStatus("нет", "held"), /no such record/);
-  assert.throws(() => db.setOwnerVerdict("нет", "agree"), /no such record/);
-  assert.throws(() => db.disableCard("нет"), /no such record/);
+  assert.throws(() => db.updateRun("no", { status: "done" }), /no such record/);
+  assert.throws(() => db.handleEvent("no", 1, () => {}), /no such record/);
+  assert.throws(() => db.recordResult("no", result), /no such record/);
+  assert.throws(() => db.setDecisionStatus("no", "held"), /no such record/);
+  assert.throws(() => db.setOwnerVerdict("no", "agree"), /no such record/);
+  assert.throws(() => db.disableCard("no"), /no such record/);
 });
 
-test("импорт дважды — без дублей, выключенная карточка не включается", () => {
+test("import twice: no duplicates, a turned-off card does not turn on", () => {
   const db = openDb(":memory:");
   const cards = [card("d-0001", "session:a:1"), card("d-0002", "session:a:2", { chosen: null })];
   assert.equal(db.addCards(cards), 2);
   db.disableCard("d-0001");
-  assert.equal(db.addCards([card("d-0009", "session:a:1", { why: "другое" }), cards[1]!]), 0);
+  assert.equal(db.addCards([card("d-0009", "session:a:1", { why: "other" }), cards[1]!]), 0);
   assert.deepEqual(db.listCards(), [{ ...cards[0]!, active: false }, cards[1]]);
   assert.deepEqual(db.activeCards(), [cards[1]]);
 });
 
-test("занятый id с другим source — ошибка, импорт откатывается целиком", () => {
+test("a taken id with a different source is an error, the import rolls back as a whole", () => {
   const db = openDb(":memory:");
   db.addCards([card("d-0001", "session:a:1")]);
   assert.throws(() => db.addCards([card("d-0002", "session:a:2"), card("d-0001", "session:a:3")]));
   assert.deepEqual(db.listCards().map((c) => c.id), ["d-0001"]);
 });
 
-test("try_log: счётчики по адресу и общий, сохранённый ответ — последний", () => {
+test("try_log: counters per address and in total, the saved answer is the last one", () => {
   let now = "2026-12-26T10:00:00Z";
   const db = openDb(":memory:", () => new Date(now));
-  const response: Decision = { ...result, summary: "первый" };
+  const response: Decision = { ...result, summary: "first" };
   db.addTry({ callId: "c1", addressHash: "a", response });
   now = "2026-12-26T12:00:00Z";
-  db.addTry({ callId: "c1", addressHash: "b", response: { ...response, summary: "второй" } });
+  db.addTry({ callId: "c1", addressHash: "b", response: { ...response, summary: "second" } });
   assert.equal(db.countTries(new Date("2026-12-26T00:00:00Z")), 2);
   assert.equal(db.countTries(new Date("2026-12-26T00:00:00Z"), "a"), 1);
   assert.equal(db.countTries(new Date("2026-12-26T11:00:00Z"), "a"), 0);
-  assert.equal(db.savedTry("c1")?.summary, "второй");
+  assert.equal(db.savedTry("c1")?.summary, "second");
   assert.equal(db.savedTry("c2"), undefined);
 });

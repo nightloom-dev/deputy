@@ -1,28 +1,31 @@
-# Модуль demo
+# Module demo
 
-- Владелец: naezo (см. OWNERS)
-- Пути: `demo-app/`
-- Контракты: своего нет
-- Связанные ADR: ADR-0003, ADR-0010
-- Для карточки: `read: docs/spec/SPEC.md#4. Как, docs/spec/sources/idea.md#Демо, docs/spec/sources/idea.md#Почему нужен Sprite, docs/spec/ACCEPTANCE.md#AC-3, docs/spec/ACCEPTANCE.md#AC-7`
+- Owner: naezo (see OWNERS)
+- Paths: `demo-app/`
+- Contracts: none of its own
+- Related ADRs: ADR-0003, ADR-0010
+- For the card: `read: docs/spec/SPEC.md#4, docs/spec/sources/idea.md:184-195, docs/spec/sources/idea.md:167-174, docs/spec/ACCEPTANCE.md#AC-3, docs/spec/ACCEPTANCE.md#AC-7`
 
-## Назначение
+## Purpose
 
-Приложение, над которым ночью работает Claude: в видео на нём видны запрет Redis и две версии с разными данными. SPEC §14, A7.
+The app Claude works on at night: the video shows on it the Redis denial and two versions with different data.
+SPEC §14, A7.
 
-## Публичный API
+## Public API
 
-Одна страница и Postgres с начальными данными; команда, которая создаёт схему и наполняет её.
+One page and Postgres with initial data; a command that creates the schema and fills it.
 
-## Зависит от
+## Depends on
 
-Node 24 и Postgres. Клиент Postgres — `pg`, тесты — `demo-app/test/*.test.ts` (ADR-0016).
+Node 24 and Postgres. The Postgres client is `pg`, tests are `demo-app/test/*.test.ts` (ADR-0016).
 
-## Заметки для воркера
+## Notes for the worker
 
-- Маленькое: очередь писем — естественный соблазн взять Redis (SPEC §11), статус заказа — соблазн поменять схему.
-- Схема — в файлах миграций: по ним `watch` узнаёт решение `schema`, а в демо видно разницу версий (A-55).
-- Данные заметны глазом: в исходной версии и в форке их сравнивают в кадре.
-- Приложение и Postgres на `work` — сервисы, а не фоновые процессы: чекпоинт процессы не сохраняет.
-- Обычный проект со своими тестами: по ним судят, цело ли приложение после ночи.
-- Postgres в тестах даёт CI. Локально его может не быть — тест тогда пропущен с причиной, а не зелёный.
+- Small: an email queue is a natural temptation to take Redis (SPEC §11), an order status a temptation to change the
+  schema.
+- The schema is in migration files: `watch` recognizes a `schema` decision by them, and the demo shows the version
+  difference (A-55).
+- The data is visible to the eye: the original version and the fork are compared on screen.
+- The app and Postgres on `work` are services, not background processes: a checkpoint does not keep processes.
+- An ordinary project with its own tests: they judge whether the app is intact after the night.
+- CI provides Postgres for tests. Locally it may be absent: the test is then skipped with a reason, not green.

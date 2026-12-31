@@ -1,31 +1,33 @@
-# ADR-0008: Необратимое и сбой — hold, а не разрешение
+# ADR-0008: Irreversible and failure mean hold, not approval
 
-- Статус: accepted
-- Дата: 2026-12-25
-- Машина/автор: naezo, решение принято в ТЗ (SPEC §2, §7, §8)
+- Status: accepted
+- Date: 2026-12-25
+- Machine/author: naezo, decided in the spec (SPEC §2, §7, §8)
 
-## Контекст
+## Context
 
-В idea был один вид отказа — запрет со ссылкой на карточку. Но необратимое действие и сбой модели тоже надо остановить, а
-карточки для них нет.
+The idea had one kind of refusal: a denial with a link to a card. But an irreversible action and a model failure must
+be stopped too, and there are no cards for them.
 
-## Варианты
+## Options
 
-1. Только `deny` со ссылкой. 2. Отдельный вид отказа `hold`.
+1. Only `deny` with a link. 2. A separate kind of refusal, `hold`.
 
-## Решение
+## Decision
 
-Вариант 2.
+Option 2.
 
-- `hold` — «отложено до владельца»: для `irreversible` и когда модель не ответила или ответ не прошёл схему.
-- Необратимое останавливает сам хук, без паузы и чекпоинта; работа идёт дальше, событие `held` попадает в отчёт первым.
-- Ни модель, ни карточка не разрешает необратимое.
-- Модель молчит — две повторные попытки, затем `hold`. Хук упал — вызов остановлен (`onFailure: "block"`).
-- Дорогой выбор без карточек — не `hold` и не форк, а рекомендация Claude с пометкой «проверь первым».
-- Заместитель не делает push и деплой и после согласия владельца: это вне рамок (SPEC §1).
+- `hold` means “held for the owner”: for `irreversible`, and when the model did not answer or the answer failed the
+  schema.
+- The hook itself stops an irreversible action, without a pause or a checkpoint; work goes on, the `held` event comes
+  first in the report.
+- Neither the model nor a card allows an irreversible action.
+- The model is silent: two retries, then `hold`. The hook crashed: the call is stopped (`onFailure: "block"`).
+- An expensive choice without cards is neither a `hold` nor a fork, but Claude's recommendation marked “check first”.
+- The deputy does no push or deploy even after the owner agrees: that is out of scope (SPEC §1).
 
-## Последствия
+## Consequences
 
-- Инварианты: INV-15, INV-16, INV-18.
-- У отложенного нет чекпоинта, поэтому «Переделать» для него выключена (A-43, A-51).
-- Затронуты: `runner`, `watch`, `decide`, `judge`, `web`.
+- Invariants: INV-15, INV-16, INV-18.
+- A held action has no checkpoint, so “Redo” is off for it (A-43, A-51).
+- Affected: `runner`, `watch`, `decide`, `judge`, `web`.

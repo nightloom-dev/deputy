@@ -20,7 +20,7 @@ function eventsFile(t: TestContext): string {
   return join(dir, "data", "events.jsonl");
 }
 
-/** Сервер с поддельным запуском: тест сам отдаёт события и заканчивает отрезок. */
+/** A server with a fake run: the test emits events itself and ends the segment. */
 async function serve(t: TestContext, file = eventsFile(t), custom?: Launch) {
   const runs: Run[] = [];
   const launch: Launch = (request, emit, signal) =>
@@ -43,7 +43,7 @@ async function serve(t: TestContext, file = eventsFile(t), custom?: Launch) {
     return response.status;
   };
   const state = async () => (await (await fetch(`${base}/state`)).json()) as unknown;
-  /** Поток /events построчно; пустая строка — keepalive. */
+  /** The /events stream line by line; an empty line is a keepalive. */
   const open = async (after: number) => {
     const response = await fetch(`${base}/events?after=${after}`);
     assert.equal(response.status, 200);
@@ -52,7 +52,7 @@ async function serve(t: TestContext, file = eventsFile(t), custom?: Launch) {
     return async () => {
       while (!buffer.includes("\n")) {
         const { value, done } = await reader.read();
-        assert.ok(!done, "поток закрылся");
+        assert.ok(!done, "stream closed");
         buffer += value;
       }
       const line = buffer.slice(0, buffer.indexOf("\n"));
@@ -63,15 +63,15 @@ async function serve(t: TestContext, file = eventsFile(t), custom?: Launch) {
   return { base, post, state, open, runs, file };
 }
 
-const rules = { apiPaths: [], schemaPaths: [], projectType: "хакатон" };
+const rules = { apiPaths: [], schemaPaths: [], projectType: "hackathon" };
 const limits = { maxTurns: 10, maxBudgetUsd: 1 };
-const start = { runId: "r1", rules, limits, mode: "start", prompt: "добавь Redis" };
+const start = { runId: "r1", rules, limits, mode: "start", prompt: "add Redis" };
 const resume = { runId: "r1", rules, limits, mode: "resume", sessionId: "s1", toolUseId: "t1", verdict: { kind: "allow", reason: "" } };
 const onward = { runId: "r1", rules, limits, mode: "continue", sessionId: "s1" };
 const spent = { costUsd: 0.1, turns: 2 };
 const deferred: NewEvent = { type: "deferred", sessionId: "s1", toolUseId: "t1", tool: "Bash", input: {}, category: "dependency", ...spent };
 
-test("POST /run: 202, при идущем запуске 409, /state показывает запуск", async (t) => {
+test("POST /run: 202, 409 during a run, /state shows the run", async (t) => {
   const { post, state, runs } = await serve(t);
   assert.deepEqual(await state(), { status: "idle", runId: null, sessionId: null, lastSeq: 0 });
   assert.equal(await post("/run", start), 202);
@@ -83,16 +83,16 @@ test("POST /run: 202, при идущем запуске 409, /state показ�
   assert.deepEqual(await state(), { status: "running", runId: "r1", sessionId: "s1", lastSeq: 2 });
 });
 
-test("тело не по схеме — 400, неизвестный маршрут — 404, кривой after — 400", async (t) => {
+test("body off schema is 400, unknown route is 404, bad after is 400", async (t) => {
   const { base, post, runs } = await serve(t);
-  for (const body of ["не json", {}, { ...start, prompt: "" }, { ...resume, verdict: { kind: "да" } }])
+  for (const body of ["not json", {}, { ...start, prompt: "" }, { ...resume, verdict: { kind: "yes" } }])
     assert.equal(await post("/run", body), 400);
   assert.equal(runs.length, 0);
   assert.equal(await post("/nope"), 404);
   for (const after of ["-1", "x", "1.5"]) assert.equal((await fetch(`${base}/events?after=${after}`)).status, 400);
 });
 
-test("/events: пустая строка сразу и каждые 15 секунд, события после N — старые и новые", async (t) => {
+test("/events: an empty line at once and every 15 seconds, events after N, old and new", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.parse("2026-12-26T00:00:00Z") });
   const { post, open, runs, file } = await serve(t);
   await post("/run", start);
@@ -105,7 +105,7 @@ test("/events: пустая строка сразу и каждые 15 секу�
 
   t.mock.timers.tick(14_999);
   runs[0]!.emit({ type: "progress", text: "b" });
-  assert.equal((await next() as { seq: number }).seq, 4); // до 15 секунд пустой строки нет
+  assert.equal((await next() as { seq: number }).seq, 4); // no empty line before 15 seconds
   t.mock.timers.tick(1);
   assert.equal(await next(), "");
   t.mock.timers.tick(15_000);
@@ -115,7 +115,7 @@ test("/events: пустая строка сразу и каждые 15 секу�
   assert.deepEqual(lines, [1, 2, 3, 4]);
 });
 
-test("/stop: без запуска 409, во время запуска 202 и сигнал, после stopped снова 409", async (t) => {
+test("/stop: 409 without a run, 202 and a signal during a run, 409 again after stopped", async (t) => {
   const { post, state, runs } = await serve(t);
   assert.equal(await post("/stop"), 409);
   await post("/run", start);
@@ -126,33 +126,33 @@ test("/stop: без запуска 409, во время запуска 202 и с
   assert.equal(await post("/stop"), 409);
 });
 
-test("после deferred resume — 202, старый отрезок больше не пишет", async (t) => {
+test("after deferred, resume is 202, the old segment writes no more", async (t) => {
   const { post, state, runs } = await serve(t);
   await post("/run", start);
   runs[0]!.emit(deferred);
   assert.deepEqual(await state(), { status: "deferred", runId: "r1", sessionId: "s1", lastSeq: 2 });
-  assert.equal(await post("/run", resume), 202); // первый launch ещё не вернулся
-  runs[0]!.emit({ type: "progress", text: "поздно" });
+  assert.equal(await post("/run", resume), 202); // the first launch has not returned yet
+  runs[0]!.emit({ type: "progress", text: "too late" });
   runs[0]!.end();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(await state(), { status: "running", runId: "r1", sessionId: "s1", lastSeq: 3 });
 });
 
-test("запуск упал или кончился без итога — событие error, следующий запуск принят", async (t) => {
+test("a run crashed or ended without a result: an error event, the next run is accepted", async (t) => {
   const { post, open, runs } = await serve(t);
   const next = await open(0);
   await next();
   await post("/run", start);
   await next();
-  runs[0]!.end(new Error("SDK упал"));
-  assert.equal((await next() as { message: string }).message, "SDK упал");
+  runs[0]!.end(new Error("SDK crashed"));
+  assert.equal((await next() as { message: string }).message, "SDK crashed");
   assert.equal(await post("/run", start), 202);
   await next();
   runs[1]!.end();
-  assert.equal((await next() as { message: string }).message, "запуск закончился без итога");
+  assert.equal((await next() as { message: string }).message, "the run ended without a result");
 });
 
-test("после перезапуска состояние из файла и seq продолжается", async (t) => {
+test("after a restart the state comes from the file and seq continues", async (t) => {
   const first = await serve(t);
   await first.post("/run", start);
   first.runs[0]!.emit({ type: "started", sessionId: "s1" });
@@ -161,14 +161,14 @@ test("после перезапуска состояние из файла и se
   const second = await serve(t, first.file);
   assert.deepEqual(await second.state(), { status: "deferred", runId: "r1", sessionId: "s1", lastSeq: 3 });
   assert.equal(await second.post("/run", resume), 202);
-  second.runs[0]!.emit({ type: "done", result: "готово", ...spent });
+  second.runs[0]!.emit({ type: "done", result: "done", ...spent });
   const next = await second.open(3);
   await next();
   assert.equal((await next() as { seq: number }).seq, 4);
   assert.equal((await next() as { seq: number }).seq, 5);
 });
 
-test("перезапуск посреди запуска: оборванная строка пропущена, дописан error", async (t) => {
+test("restart in the middle of a run: the cut line is skipped, error is appended", async (t) => {
   t.mock.method(console, "error", () => {});
   const first = await serve(t);
   await first.post("/run", start);
@@ -181,7 +181,7 @@ test("перезапуск посреди запуска: оборванная �
   assert.deepEqual(await third.state(), await second.state());
 });
 
-test("перезапуск после принятого запуска: без started и посреди продолжения — error, seq продолжается", async (t) => {
+test("restart after an accepted run: without started and mid-continuation it is error, seq continues", async (t) => {
   const started = await serve(t);
   await started.post("/run", start);
   const afterStart = await serve(t, started.file);
@@ -192,7 +192,7 @@ test("перезапуск после принятого запуска: без 
     await first.post("/run", start);
     first.runs[0]!.emit(deferred);
     assert.equal(await first.post("/run", resume), 202);
-    if (progress) first.runs[1]!.emit({ type: "progress", text: "продолжаю" });
+    if (progress) first.runs[1]!.emit({ type: "progress", text: "continuing" });
     const lastSeq = progress ? 5 : 4;
 
     const second = await serve(t, first.file);
@@ -203,25 +203,25 @@ test("перезапуск после принятого запуска: без 
   }
 });
 
-test("итог не по схеме — событие error и статус error, следующий запуск принят", async (t) => {
+test("a result off schema: an error event and error status, the next run is accepted", async (t) => {
   const { post, state, runs } = await serve(t);
   await post("/run", start);
   const { emit, end } = runs[0]!;
   assert.throws(() => emit({ type: "done", ...spent } as unknown as NewEvent));
-  end(new Error("итог не записан"));
+  end(new Error("result was not written"));
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(await state(), { status: "error", runId: "r1", sessionId: null, lastSeq: 2 });
   assert.equal(await post("/stop"), 409);
   assert.equal(await post("/run", start), 202);
 });
 
-// --- запуск Claude на поддельном query
+// --- running Claude on a fake query
 
 type Call = { id: string; name: string; input: unknown };
 type Script = { calls?: Call[]; result?: Record<string, unknown>; fail?: Error; stop?: boolean; reject?: string };
 
 const bash = (id: string, command: string): Call => ({ id, name: "Bash", input: { command } });
-const question: Call = { id: "q1", name: "AskUserQuestion", input: { questions: [{ question: "База?" }] } };
+const question: Call = { id: "q1", name: "AskUserQuestion", input: { questions: [{ question: "Database?" }] } };
 
 const classify: Classify = ({ tool, input }) => {
   if (tool === "AskUserQuestion") return "question";
@@ -230,7 +230,7 @@ const classify: Classify = ({ tool, input }) => {
   return command.startsWith("npm i ") ? "dependency" : null;
 };
 
-/** Один отрезок: query прогоняет вызовы через PreToolUse-хук и на defer кончает ход, как Claude Code. */
+/** One segment: query runs calls through the PreToolUse hook and ends the turn on defer, like Claude Code. */
 async function segment(request: object, script: Script = {}, deps: Partial<LaunchDeps> = {}, spentUsd?: number) {
   const events: NewEvent[] = [];
   const order: string[] = [];
@@ -245,7 +245,7 @@ async function segment(request: object, script: Script = {}, deps: Partial<Launc
     else for await (const item of params.prompt) prompts.push(item);
     const message = (value: object) => value as unknown as SDKMessage;
     yield message({ type: "system", subtype: "init", session_id: "s1" });
-    yield message({ type: "assistant", message: { id: "m1", content: [{ type: "text", text: "делаю" }] } });
+    yield message({ type: "assistant", message: { id: "m1", content: [{ type: "text", text: "doing it" }] } });
     let pause: Call | undefined;
     for (const call of script.calls ?? []) {
       const hook = options.hooks!.PreToolUse![0]!.hooks[0]!;
@@ -256,11 +256,11 @@ async function segment(request: object, script: Script = {}, deps: Partial<Launc
       pause = call;
       break;
     }
-    if (script.stop) stop.abort(); // POST /stop посреди хода
-    if (options.abortController!.signal.aborted) throw new Error("прервано");
-    order.push("конец хода");
+    if (script.stop) stop.abort(); // POST /stop in the middle of a turn
+    if (options.abortController!.signal.aborted) throw new Error("interrupted");
+    order.push("end of turn");
     yield message({
-      type: "result", subtype: "success", is_error: false, result: "готово", session_id: "s1", total_cost_usd: 0.5,
+      type: "result", subtype: "success", is_error: false, result: "done", session_id: "s1", total_cost_usd: 0.5,
       num_turns: 3, deferred_tool_use: pause, ...script.result,
     });
     if (script.fail) throw script.fail;
@@ -272,11 +272,11 @@ async function segment(request: object, script: Script = {}, deps: Partial<Launc
     cwd: "/app",
     context: (given) => ({ cwd: "/app", rules: given, tracked: new Set<string>(), readFile: () => null }),
     sync: async () => void order.push("sync"),
-    drift: () => ({ changed: () => [], accept: () => {} }), // сверка — в тестах AC-20 на настоящем репо
+    drift: () => ({ changed: () => [], accept: () => {} }), // drift check: covered by AC-20 tests on a real repo
     ...deps,
   });
   const emit = (event: NewEvent) => {
-    if (event.type === script.reject) throw new Error("событие не записалось");
+    if (event.type === script.reject) throw new Error("event was not written");
     events.push(event);
     order.push(event.type);
   };
@@ -299,7 +299,7 @@ const APPEND =
 const CONTINUE =
   "The work was interrupted by a machine restart. Check what is already done and continue the task from where it stopped";
 
-/** Первый query отдаёт поток first, второй — обычный ход с итогом. */
+/** The first query returns the stream first, the second a normal turn with a result. */
 function twoTurns(first: (options: Options) => AsyncIterable<SDKMessage>) {
   const calls: { prompts: unknown[]; options: Options }[] = [];
   const query: LaunchDeps["query"] = async function* ({ prompt, options }) {
@@ -309,9 +309,9 @@ function twoTurns(first: (options: Options) => AsyncIterable<SDKMessage>) {
     calls.push({ prompts, options });
     yield { type: "system", subtype: "init", session_id: "s1" } as unknown as SDKMessage;
     if (calls.length === 1) return yield* first(options);
-    yield { type: "assistant", message: { id: "m2", content: [{ type: "text", text: "продолжаю" }] } } as unknown as SDKMessage;
+    yield { type: "assistant", message: { id: "m2", content: [{ type: "text", text: "continuing" }] } } as unknown as SDKMessage;
     yield {
-      type: "result", subtype: "success", is_error: false, result: "готово", session_id: "s1", total_cost_usd: 0.5,
+      type: "result", subtype: "success", is_error: false, result: "done", session_id: "s1", total_cost_usd: 0.5,
       num_turns: 2,
     } as unknown as SDKMessage;
   };
@@ -322,26 +322,26 @@ async function* silence(): AsyncGenerator<SDKMessage> {
   yield* [];
 }
 
-test("resume без сообщений и итога — второй query с текстом и тем же resume в том же отрезке", async () => {
+test("resume with no messages and no result: a second query with text and the same resume in the same segment", async () => {
   const { query, calls } = twoTurns(silence);
   const { events } = await finished(resume, {}, { query }, 0.2);
   assert.deepEqual(calls.map((call) => call.prompts), [[], [CONTINUE]]);
   assert.deepEqual(calls.map((call) => call.options.resume), ["s1", "s1"]);
   assert.deepEqual(calls.map((call) => call.options.systemPrompt), Array(2).fill({ type: "preset", preset: "claude_code", append: APPEND }));
   assert.deepEqual(events, [
-    { type: "started", sessionId: "s1" }, { type: "started", sessionId: "s1" }, { type: "progress", text: "продолжаю" },
-    { type: "done", result: "готово", costUsd: 0.3, turns: 2 },
+    { type: "started", sessionId: "s1" }, { type: "started", sessionId: "s1" }, { type: "progress", text: "continuing" },
+    { type: "done", result: "done", costUsd: 0.3, turns: 2 },
   ]);
 });
 
-test("текст продолжения: причина и ответ — у deny, hold, answer, у allow нет", async () => {
+test("continuation text: deny, hold and answer have the reason and answer, allow does not", async () => {
   const cases = [
-    [{ kind: "allow", reason: "можно" }, CONTINUE],
-    [{ kind: "deny", reason: "без Redis" }, `${CONTINUE}.\nThe interrupted call was denied: без Redis`],
-    [{ kind: "hold", reason: "до утра" }, `${CONTINUE}.\nThe interrupted call was denied: до утра`],
+    [{ kind: "allow", reason: "allowed" }, CONTINUE],
+    [{ kind: "deny", reason: "no Redis" }, `${CONTINUE}.\nThe interrupted call was denied: no Redis`],
+    [{ kind: "hold", reason: "until morning" }, `${CONTINUE}.\nThe interrupted call was denied: until morning`],
     [
-      { kind: "answer", reason: "по карточке", answers: { "База?": "Postgres", "Кэш?": ["Redis", "Memcached"] } },
-      `${CONTINUE}.\nAnswer to the interrupted question: База? — Postgres\nКэш? — Redis, Memcached\nпо карточке`,
+      { kind: "answer", reason: "by the card", answers: { "Database?": "Postgres", "Cache?": ["Redis", "Memcached"] } },
+      `${CONTINUE}.\nAnswer to the interrupted question: Database? — Postgres\nCache? — Redis, Memcached\nby the card`,
     ],
   ] as const;
   for (const [verdict, text] of cases) {
@@ -351,27 +351,27 @@ test("текст продолжения: причина и ответ — у den
   }
 });
 
-test("второго query нет: хук забрал ответ, пришло сообщение, был /stop или ошибка", async () => {
+test("no second query: the hook took the answer, a message came, there was /stop or an error", async () => {
   const taken = twoTurns(async function* (options) {
     yield* [];
     const hooked = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm i redis" }, tool_use_id: "t1" };
     await options.hooks!.PreToolUse![0]!.hooks[0]!(hooked as never, "t1", { signal: options.abortController!.signal });
   });
-  await assert.rejects((await segment(resume, {}, { query: taken.query })).run, /без итога/);
+  await assert.rejects((await segment(resume, {}, { query: taken.query })).run, /without a result/);
   const spoke = twoTurns(async function* () {
     yield { type: "assistant", message: { id: "m1", content: [] } } as unknown as SDKMessage;
   });
-  await assert.rejects((await segment(resume, {}, { query: spoke.query })).run, /без итога/);
+  await assert.rejects((await segment(resume, {}, { query: spoke.query })).run, /without a result/);
   const thrown = twoTurns(async function* () {
     yield* [];
-    throw new Error("обрыв");
+    throw new Error("connection lost");
   });
-  await assert.rejects((await segment(resume, {}, { query: thrown.query })).run, /обрыв/);
+  await assert.rejects((await segment(resume, {}, { query: thrown.query })).run, /connection lost/);
   const failed = twoTurns(async function* () {
-    yield { type: "result", subtype: "error_during_execution", errors: ["сбой"] } as unknown as SDKMessage;
+    yield { type: "result", subtype: "error_during_execution", errors: ["failure"] } as unknown as SDKMessage;
   });
   assert.equal((await finished(resume, {}, { query: failed.query })).last.type, "error");
-  // POST /stop во время пустого хода.
+  // POST /stop during an empty turn.
   const stop = new AbortController();
   const stopped = twoTurns(async function* () {
     yield* [];
@@ -388,7 +388,7 @@ test("второго query нет: хук забрал ответ, пришло 
   for (const { calls } of [taken, spoke, thrown, failed, stopped]) assert.equal(calls.length, 1);
 });
 
-test("continue: один query с текстом и resume, расход — за вычетом прошлых отрезков", async () => {
+test("continue: one query with text and resume, cost is minus the past segments", async () => {
   const { prompts, options, last } = await finished(onward, {}, {}, 0.2);
   assert.deepEqual(prompts, [CONTINUE]);
   assert.equal(options.resume, "s1");
@@ -397,15 +397,15 @@ test("continue: один query с текстом и resume, расход — з�
   assert.equal((last as { costUsd: number }).costUsd, 0.3);
 
   const silent = twoTurns(silence);
-  await assert.rejects((await segment(onward, {}, { query: silent.query })).run, /без итога/);
+  await assert.rejects((await segment(onward, {}, { query: silent.query })).run, /without a result/);
   assert.equal(silent.calls.length, 1);
 });
 
 const decisionOf = (output: unknown) => (output as { permissionDecision?: string }).permissionDecision;
 
-test("запуск: параметры SPEC §6 все, лимиты из запроса", async () => {
+test("run: all SPEC §6 parameters, limits from the request", async () => {
   const { options, prompts } = await finished(start);
-  assert.deepEqual(prompts, ["добавь Redis"]);
+  assert.deepEqual(prompts, ["add Redis"]);
   assert.equal(options.cwd, "/app");
   assert.equal(options.permissionMode, "bypassPermissions");
   assert.equal(options.allowDangerouslySkipPermissions, true);
@@ -423,27 +423,27 @@ test("запуск: параметры SPEC §6 все, лимиты из зап
   });
 });
 
-test("не решение проходит, решение — defer, deferred после конца хода и sync", async () => {
+test("a non-decision passes, a decision is defer, deferred after the end of turn and sync", async () => {
   const { outputs, events, order, last } = await finished(start, { calls: [bash("t0", "ls"), bash("t1", "npm i redis")] });
   assert.deepEqual(outputs.t0, {});
   assert.equal(decisionOf(outputs.t1), "defer");
-  assert.deepEqual(order.slice(-3), ["конец хода", "sync", "deferred"]);
-  assert.deepEqual(events.slice(0, 2), [{ type: "started", sessionId: "s1" }, { type: "progress", text: "делаю" }]);
+  assert.deepEqual(order.slice(-3), ["end of turn", "sync", "deferred"]);
+  assert.deepEqual(events.slice(0, 2), [{ type: "started", sessionId: "s1" }, { type: "progress", text: "doing it" }]);
   assert.deepEqual(last, {
     type: "deferred", sessionId: "s1", toolUseId: "t1", tool: "Bash", input: { command: "npm i redis" },
     category: "dependency", costUsd: 0.5, turns: 3,
   });
 });
 
-test("sync не прошёл — deferred не уходит", async () => {
+test("sync failed: deferred is not sent", async () => {
   const { run, events } = await segment(start, { calls: [bash("t1", "npm i redis")] }, {
-    sync: async () => { throw new Error("диск"); },
+    sync: async () => { throw new Error("disk"); },
   });
-  await assert.rejects(run, /диск/);
+  await assert.rejects(run, /disk/);
   assert.ok(events.every((event) => event.type !== "deferred"));
 });
 
-test("git push: deny и held без паузы, даже с разрешающим ответом", async () => {
+test("git push: deny and held without a pause, even with an allowing answer", async () => {
   for (const request of [start, resume]) {
     const { outputs, events, last } = await finished(request, { calls: [bash("t1", "git push origin main"), bash("t2", "ls")] });
     assert.equal(decisionOf(outputs.t1), "deny");
@@ -456,7 +456,7 @@ test("git push: deny и held без паузы, даже с разрешающи
   }
 });
 
-test("чтение ~/.claude — отказ без held; запись туда и git push — held (ADR-0032)", async () => {
+test("reading ~/.claude is a refusal without held; writing there and git push are held (ADR-0032)", async () => {
   const read = bash("t1", "cat ~/.claude/settings.json");
   const file = { id: "t2", name: "Read", input: { file_path: join(homedir(), ".claude", "settings.json") } };
   const { outputs, events, last } = await finished(start, { calls: [read, file] }, { classify: watchClassify });
@@ -475,7 +475,7 @@ test("чтение ~/.claude — отказ без held; запись туда �
   }
 });
 
-test("сбой onlyReads — прежний held (INV-16)", async (t) => {
+test("an onlyReads failure keeps held (INV-16)", async (t) => {
   t.mock.method(console, "error", () => {});
   const onlyReads = () => { throw new Error("onlyReads"); };
   const { outputs, events } = await finished(start, { calls: [bash("t1", "cat ~/.claude/settings.json")] }, { classify: watchClassify, onlyReads });
@@ -483,35 +483,35 @@ test("сбой onlyReads — прежний held (INV-16)", async (t) => {
   assert.ok(events.some((event) => event.type === "held"));
 });
 
-test("продолжение: пустой генератор, режим заново, ответ один раз и только своему toolUseId", async () => {
+test("continuation: empty generator, mode set anew, the answer once and only to its toolUseId", async () => {
   const calls = [bash("t9", "npm i ioredis"), bash("t1", "npm i redis")];
   const other = await finished(resume, { calls });
   assert.deepEqual(other.prompts, []);
   assert.equal(other.options.resume, "s1");
   assert.equal(other.options.permissionMode, "bypassPermissions");
-  assert.equal(decisionOf(other.outputs.t9), "defer"); // чужой вызов — новое решение
+  assert.equal(decisionOf(other.outputs.t9), "defer"); // another call is a new decision
 
   const twice = await finished(resume, { calls: [bash("t1", "npm i redis"), bash("t1", "npm i redis")] });
-  assert.equal(decisionOf(twice.outputs.t1), "defer"); // второй раз тот же id ответа уже не получает
+  assert.equal(decisionOf(twice.outputs.t1), "defer"); // the second time the same id gets no answer
   assert.equal(twice.last.type, "deferred");
   const once = await finished(resume, { calls: [bash("t1", "npm i redis")] });
   assert.equal(decisionOf(once.outputs.t1), "allow");
 });
 
-test("ответ хука: deny и hold — deny с причиной, answer — allow с вопросами и answers", async () => {
+test("hook reply: deny and hold are deny with a reason, answer is allow with questions and answers", async () => {
   for (const kind of ["deny", "hold"]) {
-    const { outputs } = await finished({ ...resume, verdict: { kind, reason: "нельзя" } }, { calls: [bash("t1", "npm i redis")] });
-    assert.deepEqual(outputs.t1, { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "нельзя" });
+    const { outputs } = await finished({ ...resume, verdict: { kind, reason: "not allowed" } }, { calls: [bash("t1", "npm i redis")] });
+    assert.deepEqual(outputs.t1, { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "not allowed" });
   }
-  const verdict = { kind: "answer", reason: "по карточке", answers: { "База?": "Postgres" } };
+  const verdict = { kind: "answer", reason: "by the card", answers: { "Database?": "Postgres" } };
   const { outputs } = await finished({ ...resume, toolUseId: "q1", verdict }, { calls: [question] });
   assert.deepEqual(outputs.q1, {
-    hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "по карточке",
-    updatedInput: { questions: [{ question: "База?" }], answers: { "База?": "Postgres" } },
+    hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: "by the card",
+    updatedInput: { questions: [{ question: "Database?" }], answers: { "Database?": "Postgres" } },
   });
 });
 
-test("ответ хука: разрешённый фоновый вызов — тот же, но не в фоне и с предельным таймаутом", async () => {
+test("hook reply: an allowed background call is the same, but not in the background and with the maximum timeout", async () => {
   const call = { id: "t1", name: "Bash", input: { command: "npm i redis", run_in_background: true } };
   const { outputs } = await finished(resume, { calls: [call] });
   const { updatedInput, ...rest } = outputs.t1 as { updatedInput: { command: string } };
@@ -521,15 +521,15 @@ test("ответ хука: разрешённый фоновый вызов — 
   assert.deepEqual(params, { run_in_background: false, timeout: 600_000 });
 });
 
-test("ответ хука: массив вариантов multiSelect уходит одной строкой через запятую", async () => {
-  const answers = { "Кэш?": ["Redis", "Memcached"], "База?": "Postgres" };
+test("hook reply: a multiSelect array of options goes as one comma-separated string", async () => {
+  const answers = { "Cache?": ["Redis", "Memcached"], "Database?": "Postgres" };
   const verdict = { kind: "answer", reason: "redo", answers };
   const { outputs } = await finished({ ...resume, toolUseId: "q1", verdict }, { calls: [question] });
   const { updatedInput } = outputs.q1 as { updatedInput: { answers: unknown } };
-  assert.deepEqual(updatedInput.answers, { "Кэш?": "Redis, Memcached", "База?": "Postgres" });
+  assert.deepEqual(updatedInput.answers, { "Cache?": "Redis, Memcached", "Database?": "Postgres" });
 });
 
-test("сбой в проверке — вызов остановлен, а не разрешён, и при готовом ответе тоже", async (t) => {
+test("a failure in the check stops the call instead of allowing it, also with a ready answer", async (t) => {
   t.mock.method(console, "error", () => {});
   const broken: Partial<LaunchDeps>[] = [
     { classify: () => { throw new Error("classify"); } },
@@ -542,7 +542,7 @@ test("сбой в проверке — вызов остановлен, а не 
   }
 });
 
-test("лимиты отрезка — stopped с причиной, прочий сбой — error", async () => {
+test("segment limits give stopped with a reason, any other failure gives error", async () => {
   const limit = (subtype: string) => ({ result: { subtype, errors: [] }, fail: new Error("exit 1") });
   assert.deepEqual((await finished(start, limit("error_max_turns"))).last, { type: "stopped", reason: "turns", costUsd: 0.5, turns: 3 });
   assert.deepEqual((await finished(start, limit("error_max_budget_usd"))).last, { type: "stopped", reason: "budget", costUsd: 0.5, turns: 3 });
@@ -553,23 +553,23 @@ test("лимиты отрезка — stopped с причиной, прочий 
   assert.deepEqual(gone.last, { type: "error", message: "tool_deferred_unavailable" });
 });
 
-test("расход — за отрезок: прошлые вычитаются, счёт заново берётся как есть", async () => {
+test("cost is per segment: past ones are subtracted, a restarted count is taken as is", async () => {
   assert.equal(((await finished(resume, {}, {}, 0.2)).last as { costUsd: number }).costUsd, 0.3);
   assert.equal(((await finished(resume, {}, {}, 0.7)).last as { costUsd: number }).costUsd, 0.5);
 });
 
-test("POST /stop прерывает ход: stopped с причиной request, ходы посчитаны по ответам", async () => {
+test("POST /stop interrupts the turn: stopped with reason request, turns counted by replies", async () => {
   const { last } = await finished(start, { stop: true });
   assert.deepEqual(last, { type: "stopped", reason: "request", costUsd: 0, turns: 1 });
 });
 
-test("сервис передаёт запуску расход прошлых отрезков сессии, и после перезапуска тоже", async (t) => {
+test("the service passes the cost of past session segments to the run, also after a restart", async (t) => {
   const path = eventsFile(t);
   const seen: (number | undefined)[] = [];
   const launch: Launch = async (request, emit, _signal, spentUsd) => {
     seen.push(spentUsd);
     emit({ type: "started", sessionId: "s1" });
-    emit({ type: "done", result: "ок", costUsd: 0.25, turns: 1 });
+    emit({ type: "done", result: "ok", costUsd: 0.25, turns: 1 });
   };
   for (const [index, request] of [start, resume, onward].entries()) {
     const server = await serve(t, path, launch);
@@ -579,7 +579,7 @@ test("сервис передаёт запуску расход прошлых �
   assert.deepEqual(seen, [0, 0.25, 0.5]);
 });
 
-test("настоящий проект: npm i ioredis — deferred с dependency, npm ci и правка scripts — нет", async (t) => {
+test("real project: npm i ioredis is deferred with dependency, npm ci and a scripts edit are not", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "project-"));
   t.after(() => rmSync(cwd, { recursive: true }));
   const manifest = JSON.stringify({ name: "app", dependencies: { pg: "^8.0.0" } });
@@ -587,7 +587,7 @@ test("настоящий проект: npm i ioredis — deferred с dependency,
   execFileSync("git", ["init", "-q"], { cwd });
   execFileSync("git", ["add", "package.json"], { cwd });
 
-  /** Один вызов инструмента: пауза хука становится deferred_tool_use итога, как в SDK. */
+  /** One tool call: the hook pause becomes deferred_tool_use of the result, as in the SDK. */
   async function run(tool_name: string, tool_input: Record<string, unknown>) {
     const events: NewEvent[] = [];
     const query: LaunchDeps["query"] = async function* ({ options }) {
@@ -597,7 +597,7 @@ test("настоящий проект: npm i ioredis — deferred с dependency,
       const { permissionDecision } = (output as { hookSpecificOutput?: { permissionDecision: string } }).hookSpecificOutput ?? {};
       const deferred_tool_use = permissionDecision === "defer" ? { id: "t1", name: tool_name, input: tool_input } : undefined;
       yield {
-        type: "result", subtype: "success", is_error: false, result: "готово", session_id: "s1", total_cost_usd: 0,
+        type: "result", subtype: "success", is_error: false, result: "done", session_id: "s1", total_cost_usd: 0,
         num_turns: 1, deferred_tool_use,
       } as unknown as SDKMessage;
     };
@@ -609,7 +609,7 @@ test("настоящий проект: npm i ioredis — deferred с dependency,
   const added = await run("Bash", { command: "npm i ioredis" });
   assert.deepEqual([added.type, added.category], ["deferred", "dependency"]);
   assert.equal((await run("Bash", { command: "npm ci" })).type, "done");
-  // Решение по содержимому файла до правки и по списку файлов под git.
+  // The decision uses the file content before the edit and the list of files under git.
   const edit = (old_string: string, new_string: string) =>
     run("Edit", { file_path: join(cwd, "package.json"), old_string, new_string });
   assert.equal((await edit('"name":"app"', '"name":"shop"')).type, "done");
@@ -617,14 +617,14 @@ test("настоящий проект: npm i ioredis — deferred с dependency,
   assert.equal((await run("Bash", { command: "rm package.json" })).category, "delete");
   writeFileSync(join(cwd, "notes.txt"), "");
   assert.equal((await run("Bash", { command: "rm notes.txt" })).type, "done");
-  // Файл добавлен под git после прошлых вызовов: список берётся заново.
+  // The file was added to git after earlier calls: the list is read again.
   execFileSync("git", ["add", "notes.txt"], { cwd });
   assert.equal((await run("Bash", { command: "rm notes.txt" })).category, "delete");
 });
 
-// --- сверка после шага (AC-20): настоящие drift, watch и git-репо, поддельный только query
+// --- drift check after a step (AC-20): real drift, watch and git repo, only query is fake
 
-/** Вызов инструмента в проекте: command выполняется по-настоящему, ненулевой выход — PostToolUseFailure. */
+/** A tool call in the project: command really runs, a non-zero exit is PostToolUseFailure. */
 type Step = { id: string; command: string; interrupted?: boolean; background?: boolean };
 
 function gitProject(t: TestContext) {
@@ -654,16 +654,16 @@ function gitProject(t: TestContext) {
           deferred_tool_use = { id, name: "Bash", input: call.tool_input };
           break;
         }
-        // Как Claude Code: фоновой команде PostToolUse приходит при запуске, до её изменений.
+        // Like Claude Code: a background command gets PostToolUse at start, before its changes.
         const early = (updatedInput ?? call.tool_input).run_in_background ? await hook("PostToolUse") : undefined;
         const { status } = spawnSync("sh", ["-c", (updatedInput ?? call.tool_input).command], { cwd, stdio: "ignore" });
-        if (interrupted) continue; // прервали посреди команды: хука после вызова нет
+        if (interrupted) continue; // interrupted mid-command: no hook after the call
         const after = early ?? (await hook(status === 0 ? "PostToolUse" : "PostToolUseFailure"));
         demands.push((after as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext);
       }
       if (fail) throw fail;
       yield {
-        type: "result", subtype: "success", is_error: false, result: "готово", session_id: "s1", total_cost_usd: 0,
+        type: "result", subtype: "success", is_error: false, result: "done", session_id: "s1", total_cost_usd: 0,
         num_turns: 1, deferred_tool_use, ...result,
       } as unknown as SDKMessage;
     };
@@ -678,7 +678,7 @@ function gitProject(t: TestContext) {
 
 const sneaky = { id: "t2", command: "perl -pi -e s/int/bigint/ migrations/001.sql" };
 
-test("AC-20: perl мимо фильтра — drift и требование вернуть один раз, перед done — slipped, потом принято", async (t) => {
+test("AC-20: perl past the filter: drift and one demand to restore, slipped before done, then accepted", async (t) => {
   const run = gitProject(t);
   const { events, demands, types } = await run([sneaky, { id: "t3", command: "ls" }]);
   assert.deepEqual(types, ["drift", "slipped", "done"]);
@@ -691,21 +691,21 @@ test("AC-20: perl мимо фильтра — drift и требование ве
   assert.deepEqual((await run([{ id: "t4", command: "ls" }])).types, ["done"]);
 });
 
-test("AC-20: вернул файл — slipped нет; изменил снова — снова drift", async (t) => {
+test("AC-20: file restored: no slipped; changed again: drift again", async (t) => {
   const run = gitProject(t);
   const revert = { id: "t3", command: "git checkout -q -- migrations" };
   assert.deepEqual((await run([sneaky, revert])).types, ["drift", "done"]);
   assert.deepEqual((await run([sneaky, revert, { ...sneaky, id: "t4" }, revert])).types, ["drift", "drift", "done"]);
 });
 
-test("AC-20: команда изменила файл и упала — тоже drift", async (t) => {
+test("AC-20: a command changed a file and failed: drift too", async (t) => {
   const { types, demands } = await gitProject(t)([{ id: "t2", command: `${sneaky.command} && false` }]);
   assert.deepEqual(types, ["drift", "slipped", "done"]);
   assert.match(demands[0]!, /001\.sql/);
 });
 
-test("AC-20: изменение разрешённого решения принято, следующее мимо фильтра — нет", async (t) => {
-  // npm в тесте не нужен: функция оболочки пишет манифест, а watch видит настоящую команду.
+test("AC-20: the change of an allowed decision is accepted, the next one past the filter is not", async (t) => {
+  // the test needs no npm: a shell function writes the manifest, and watch sees a real command.
   const offline = { id: "t1", command: `npm() { echo '{"dependencies":{"redis":"5"}}' > package.json; }\nnpm i redis` };
   for (const interrupted of [false, true]) {
     const run = gitProject(t);
@@ -716,16 +716,16 @@ test("AC-20: изменение разрешённого решения прин
   assert.deepEqual(events[0], { type: "drift", files: ["migrations/001.sql"] });
 });
 
-test("AC-20: разрешённая фоновая команда идёт не в фоне — её изменение принято, а не drift", async (t) => {
+test("AC-20: an allowed background command runs in the foreground: its change is accepted, not drift", async (t) => {
   const command = `npm() { echo '{"dependencies":{"redis":"5"}}' > package.json; }\nnpm i redis`;
   const { types } = await gitProject(t)([{ id: "t1", command, background: true }, { id: "t3", command: "ls" }], resume);
   assert.deepEqual(types, ["done"]);
 });
 
-const linux = { skip: process.platform !== "linux" && "ожидание потомков — по /proc" };
+const linux = { skip: process.platform !== "linux" && "waiting for child processes uses /proc" };
 
-test("AC-20: разрешённая команда, уходящая в фон самим shell, дожидается — изменение принято, а не drift", linux, async (t) => {
-  // Вывод уведён в файл: без ожидания shell вышел бы сразу, а манифест изменился бы после PostToolUse.
+test("AC-20: an allowed command that the shell itself backgrounds is awaited: the change is accepted, not drift", linux, async (t) => {
+  // Output goes to a file: without waiting the shell would exit at once and the manifest change after PostToolUse.
   const write = `sleep 0.3; echo "{\\"dependencies\\":{\\"redis\\":\\"5\\"}}" > package.json`;
   const npm = `npm() { ${write}; }`;
   for (const command of [
@@ -737,73 +737,73 @@ test("AC-20: разрешённая команда, уходящая в фон �
     `setsid -f sh -c '${write}' >log 2>&1`,
   ]) {
     const run = gitProject(t);
-    // t3 ждёт дольше задания: без ожидания в t1 изменение досталось бы ему как drift.
+    // t3 waits longer than the job: without waiting in t1 it would get the change as drift.
     const { types } = await run([{ id: "t1", command }, { id: "t3", command: "sleep 0.6" }], resume);
     assert.deepEqual(types, ["done"], command);
   }
 });
 
-test("AC-20: slipped уходит перед deferred и stopped", async (t) => {
+test("AC-20: slipped is sent before deferred and stopped", async (t) => {
   const paused = await gitProject(t)([sneaky, { id: "t3", command: "npm i redis" }]);
   assert.deepEqual(paused.types, ["drift", "slipped", "deferred"]);
   const limited = await gitProject(t)([sneaky], start, { subtype: "error_max_turns", errors: [] });
   assert.deepEqual(limited.types, ["drift", "slipped", "stopped"]);
 });
 
-test("AC-20: итог SDK с ошибкой — drift, slipped, error; следующий отрезок о том же не сообщает", async (t) => {
-  for (const result of [{ subtype: "error_during_execution", errors: ["сбой"] }, { is_error: true, result: "сбой" },
-    { terminal_reason: "tool_deferred_unavailable", result: "сбой" }]) {
+test("AC-20: SDK result with an error: drift, slipped, error; the next segment does not report it again", async (t) => {
+  for (const result of [{ subtype: "error_during_execution", errors: ["failure"] }, { is_error: true, result: "failure" },
+    { terminal_reason: "tool_deferred_unavailable", result: "failure" }]) {
     const run = gitProject(t);
     const { events, types } = await run([sneaky], start, result);
     assert.deepEqual(types, ["drift", "slipped", "error"]);
-    assert.deepEqual(events.slice(1), [{ type: "slipped", files: ["migrations/001.sql"] }, { type: "error", message: "сбой" }]);
+    assert.deepEqual(events.slice(1), [{ type: "slipped", files: ["migrations/001.sql"] }, { type: "error", message: "failure" }]);
     assert.deepEqual((await run([{ id: "t4", command: "ls" }])).types, ["done"]);
   }
 });
 
-test("AC-20: исключение из query — slipped уходит, исключение доходит до звавшего", async (t) => {
+test("AC-20: an exception from query: slipped is sent, the exception reaches the caller", async (t) => {
   const run = gitProject(t);
-  const fail = new Error("обрыв");
+  const fail = new Error("connection lost");
   const { types, thrown } = await run([sneaky], start, {}, fail);
-  assert.deepEqual(types, ["drift", "slipped"]); // error из исключения делает сервис
+  assert.deepEqual(types, ["drift", "slipped"]); // the service makes error from the exception
   assert.equal(thrown, fail);
   assert.deepEqual((await run([{ id: "t4", command: "ls" }])).types, ["done"]);
 });
 
-/** Сверка, которой есть о чём сообщить. */
+/** A drift check that has something to report. */
 const dirty = (): LaunchDeps["drift"] => () => ({ changed: () => ["a.sql"], accept: () => {} });
 
-test("AC-20: конец потока без итога — slipped перед исключением", async () => {
+test("AC-20: stream ends without a result: slipped before the exception", async () => {
   const silent: LaunchDeps["query"] = async function* () {};
   const { run, events } = await segment(start, {}, { query: silent, drift: dirty() });
-  await assert.rejects(run, /без итога/);
+  await assert.rejects(run, /without a result/);
   assert.deepEqual(events, [{ type: "slipped", files: ["a.sql"] }]);
 });
 
-test("AC-20: сбой сверки не съедает error и не меняет его текст", async (t) => {
+test("AC-20: a drift check failure does not swallow error or change its text", async (t) => {
   const logged = t.mock.method(console, "error", () => {});
   const broken: LaunchDeps["drift"] = () => ({
     changed: () => {
-      throw new Error("git сломан");
+      throw new Error("git is broken");
     },
     accept: () => {},
   });
   const api = await finished(start, { result: { is_error: true, result: "API 529" } }, { drift: broken });
   assert.deepEqual(api.last, { type: "error", message: "API 529" });
   const cut: LaunchDeps["query"] = () => {
-    throw new Error("обрыв");
+    throw new Error("connection lost");
   };
-  await assert.rejects((await segment(start, {}, { query: cut, drift: broken })).run, /обрыв/);
+  await assert.rejects((await segment(start, {}, { query: cut, drift: broken })).run, /connection lost/);
   assert.equal(logged.mock.callCount(), 2);
 });
 
-test("AC-20: сбой после slipped не повторяет его", async () => {
+test("AC-20: a failure after slipped does not repeat it", async () => {
   const { run, events } = await segment(start, { reject: "done" }, { drift: dirty() });
-  await assert.rejects(run, /не записалось/);
+  await assert.rejects(run, /was not written/);
   assert.deepEqual(events.filter((event) => event.type === "slipped"), [{ type: "slipped", files: ["a.sql"] }]);
 });
 
-test("процесс: node src/runner/server.ts слушает порт и пишет в файл из окружения", async (t) => {
+test("process: node src/runner/server.ts listens on the port and writes to the file from the environment", async (t) => {
   const file = eventsFile(t);
   const root = fileURLToPath(new URL("../..", import.meta.url));
   const child = spawn(process.execPath, ["src/runner/server.ts"], {
@@ -812,10 +812,10 @@ test("процесс: node src/runner/server.ts слушает порт и пи�
     stdio: ["ignore", "pipe", "inherit"],
   });
   t.after(() => child.kill());
-  const exited = once(child, "exit").then(() => assert.fail("процесс вышел до старта"));
+  const exited = once(child, "exit").then(() => assert.fail("the process exited before it started"));
   const [line] = (await Promise.race([once(child.stdout, "data"), exited])) as [Buffer];
-  const port = /порт (\d+)/.exec(String(line))![1];
+  const port = /port (\d+)/.exec(String(line))![1];
   const state = await (await fetch(`http://127.0.0.1:${port}/state`)).json();
   assert.deepEqual(state, { status: "idle", runId: null, sessionId: null, lastSeq: 0 });
-  exited.catch(() => {}); // дальше выход — наш kill
+  exited.catch(() => {}); // from here the exit is our kill
 });

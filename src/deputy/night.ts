@@ -1,7 +1,8 @@
-// Цикл ночи (SPEC §4, §7). Порядок шага неизменен: pending → чекпоинт → решение → итог → resume.
-// Сбои — таблица SPEC §7. Сбой никогда не превращается в разрешение.
-// Лимиты ночи — остаток на каждый отрезок, часы считаются здесь (A-25).
-// Переделка — форк с чекпоинта решения и та же сессия на нём с ответом владельца, без decide (ADR-0010, A-43).
+// Night loop (SPEC §4, §7). The order of a step is fixed: pending → checkpoint → decision → result → resume.
+// Failures: the SPEC §7 table. A failure never turns into permission.
+// Night limits are the remainder for each segment, hours are counted here (A-25).
+// A redo is a fork from the decision checkpoint and the same session on it with the owner's answer, without decide
+// (ADR-0010, A-43).
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
@@ -14,34 +15,34 @@ import { PlatformError } from "./sprites.ts";
 
 const AWAKE_MINUTES = 15;
 const RENEW_MS = 10 * 60_000;
-const SILENCE_MS = 60_000; // runner шлёт пустую строку каждые 15 с (contracts/runner.md): четыре пропущены — соединения нет
-const REQUEST_TIMEOUT_MS = 30_000; // POST /run, POST /stop и GET /state: ответ целиком, вместе с телом
-const LEASE_TIMEOUT_MS = 30_000; // зависшая команда не должна держать очередь вызовов
-const ATTEMPTS = 8; // подряд без толку: с паузами это около двух минут
+const SILENCE_MS = 60_000; // runner sends an empty line every 15 s (contracts/runner.md): 4 missed = no link
+const REQUEST_TIMEOUT_MS = 30_000; // POST /run, POST /stop and GET /state: the whole answer, with the body
+const LEASE_TIMEOUT_MS = 30_000; // a hung command must not hold the queue of calls
+const ATTEMPTS = 8; // in a row without progress: with the pauses that is about two minutes
 const backoff = (attempt: number) => Math.min(1000 * 2 ** (attempt - 1), 30_000);
 const STOP_RETRY_MS = 30_000;
-const SLOT_RETRY_MS = 5_000; // платформа держит место удалённого Sprite около 30 с (H-11)
+const SLOT_RETRY_MS = 5_000; // the platform holds the slot of a deleted Sprite for about 30 s (H-11)
 const SLOT_RETRIES = 90_000 / SLOT_RETRY_MS;
-const MAX_TIMER_MS = 2 ** 31 - 1; // дольше setTimeout не умеет
-// после голого отказа Claude заканчивает вопросом владельцу (H-3): ночью отвечать некому
+const MAX_TIMER_MS = 2 ** 31 - 1; // setTimeout cannot go longer
+// after a bare refusal Claude ends with a question to the owner (H-3): at night there is no one to answer
 const CARRY_ON = "Pick another way yourself and continue the task";
 
-/** Лимит всей ночи вышел: новый отрезок не начинаем. message — stop_reason. */
+/** The limit of the whole night ran out: do not start a new segment. message: stop_reason. */
 class LimitReached extends Error {}
 
-/** HTTP-клиент runner одного Sprite (contracts/runner.md). */
+/** HTTP client of the runner of one Sprite (contracts/runner.md). */
 export type Runner = {
   run: (request: RunRequest) => Promise<void>;
-  /** События после номера after; соединение держится, пока потребитель не выйдет из цикла или не сработает signal. */
+  /** Events after number after; the connection stays until the consumer leaves the loop or signal fires. */
   events: (after: number, signal?: AbortSignal) => AsyncIterable<RunnerEvent>;
   state: () => Promise<RunnerState>;
-  /** Прервать идущий ход: придёт stopped. */
+  /** Interrupt the current turn: stopped arrives. */
   stop: () => Promise<void>;
 };
 
 export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runner {
   const base = `http://runner--${sprite}.sprite.internal`;
-  /** Запрос с коротким ответом: при полуоткрытом соединении не ждём дефолтного таймаута fetch. */
+  /** Request with a short answer: on a half-open connection do not wait for the default fetch timeout. */
   async function ask<T>(method: string, path: string, init: RequestInit, read: (response: Response) => T | Promise<T>) {
     const late = new AbortController();
     const reason = new Error(`runner: ${method} ${path} did not respond`);
@@ -59,7 +60,7 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
       }),
     events: async function* (after, signal) {
       const silent = new AbortController();
-      /** Ждём только сеть: пока потребитель занят событием, тишина не считается. */
+      /** We wait only for the network: while the consumer is busy with an event, silence does not count. */
       const heard = async <T>(pending: Promise<T>) => {
         const timer = setTimeout(() => silent.abort(new Error("runner: GET /events went silent")), SILENCE_MS);
         try {
@@ -79,11 +80,11 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
           if (done) return;
           const lines = (rest + value).split("\n");
           rest = lines.pop() ?? "";
-          // пустая строка — сигнал, что соединение живо
+          // an empty line is a signal that the connection is alive
           for (const line of lines) if (line.trim()) yield RunnerEventSchema.parse(JSON.parse(line));
         }
       } finally {
-        await reader.cancel().catch(() => {}); // после обрыва поток уже с ошибкой
+        await reader.cancel().catch(() => {}); // after a break the stream is already errored
       }
     },
     state: () =>
@@ -99,7 +100,7 @@ export function makeRunner(sprite: string, fetcher: typeof fetch = fetch): Runne
 }
 
 type KeepAwake = {
-  /** Взять или продлить аренду с именем name на minutes минут. */
+  /** Take or extend the lease named name for minutes minutes. */
   hold: (name: string, minutes: number) => Promise<void>;
   release: (name: string) => Promise<void>;
 };
@@ -107,15 +108,15 @@ type KeepAwake = {
 const spriteEnv = (args: string[]) => promisify(execFile)("sprite-env", args, { timeout: LEASE_TIMEOUT_MS });
 
 /**
- * Keep-awake своего Sprite (на Sprites 2 — `sprite-env keep-awake`). Аренда на машину одна и имени не имеет:
- * отпускаем, когда не осталось ни одного имени. Команды идут по очереди — продление не обгонит отпускание.
+ * Keep-awake of the own Sprite (on Sprites it is `sprite-env keep-awake`). There is one nameless lease per machine:
+ * release it when no name is left. Commands go in a queue: an extension does not overtake the release.
  */
 export function makeKeepAwake(exec: (args: string[]) => Promise<unknown> = spriteEnv): KeepAwake {
   const held = new Set<string>();
   let last: Promise<unknown> = Promise.resolve();
   const queue = async (args: string[]) => {
     const next = last.then(() => exec(["keep-awake", ...args]));
-    last = next.catch(() => {}); // ошибку получает вызвавший, очередь идёт дальше
+    last = next.catch(() => {}); // the caller gets the error, the queue goes on
     await next;
   };
   return {
@@ -134,20 +135,20 @@ export type NightDeps = {
   db: Db;
   decide: Decide;
   sprites: Sprites;
-  sprite: string; // где работает Claude
+  sprite: string; // where Claude works
   runner: (sprite: string) => Runner;
   keepAwake: KeepAwake;
   now: () => Date;
   newId?: () => string;
-  /** Адрес приложения на Sprite, для отчёта (A-63); не задан — runs.app_url пуст. */
+  /** Address of the app on the Sprite, for the report (A-63); not set: runs.app_url is empty. */
   appUrl?: (sprite: string) => string;
-  /** Пауза перед повтором. */
+  /** Pause before a retry. */
   pause?: (ms: number) => Promise<void>;
 };
 
 type Asked = { question: string; options: { label: string }[] };
 
-/** Ответ владельца на решение (A-43): разрешённое — запрет, запрещённое и отложенное — разрешение. */
+/** The owner's answer to a decision (A-43): allowed becomes a denial, denied and held become permission. */
 function ownerVerdict(decision: DecisionRecord, previous: Verdict, reason: string, answers?: Verdict["answers"]): Verdict {
   if (decision.category !== "question") {
     return { kind: previous.kind === "allow" ? "deny" : "allow", reason };
@@ -164,7 +165,7 @@ function ownerVerdict(decision: DecisionRecord, previous: Verdict, reason: strin
   return { kind: "answer", reason, answers: { ...previous.answers, ...answers } };
 }
 
-/** Что именно владелец выбрал или отверг — поля карточки redo:<id решения>:<id запуска> (contracts/cards.md). */
+/** What exactly the owner chose or rejected: fields of the card redo:<decision id>:<run id> (contracts/cards.md). */
 function redoChoice(decision: DecisionRecord, verdict: Verdict, answers: Verdict["answers"]) {
   if (verdict.kind !== "answer") {
     const allowed = verdict.kind === "allow";
@@ -176,7 +177,7 @@ function redoChoice(decision: DecisionRecord, verdict: Verdict, answers: Verdict
       rejected: allowed ? [] : [ACTION_OPTION],
     };
   }
-  // вызов с несколькими вопросами даёт одну карточку: про первый из переделанных
+  // a call with several questions gives one card: about the first of the redone ones
   const { question, options } = (decision.input as { questions: Asked[] }).questions.find((q) => answers?.[q.question])!;
   const chosen = [answers![question]!].flat();
   const labels = options.map((o) => o.label);
@@ -189,16 +190,16 @@ function redoChoice(decision: DecisionRecord, verdict: Verdict, answers: Verdict
   };
 }
 
-/** Ночь в памяти: всё остальное берётся из базы, поэтому переживает перезапуск. */
+/** The night in memory: all else is taken from the database, so it survives a restart. */
 type Watch = { runId: string; runner: Runner; turns?: number; expired: AbortController };
 
-/** settled — дождаться конца всех начатых ночей. */
+/** settled: wait for the end of all started nights. */
 export function makeNight(deps: NightDeps): Night & { settled: () => Promise<void> } {
   const { db, sprites, keepAwake, now, newId = randomUUID } = deps;
   const pause = deps.pause ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const running = new Set<Promise<void>>();
 
-  /** Сколько миллисекунд ночи осталось: от started_at, поэтому переживает перезапуск. */
+  /** How many milliseconds of the night are left: from started_at, so it survives a restart. */
   const timeLeft = (runId: string) => {
     const { startedAt, limits } = load(runId);
     return Date.parse(startedAt) + limits.maxHours * 3_600_000 - now().getTime();
@@ -207,7 +208,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
   const addCost = (runId: string, costUsd: number) =>
     db.updateRun(runId, { costUsd: (db.getRun(runId)?.costUsd ?? 0) + costUsd });
 
-  /** Всё, что пишется вместе с last_seq. Возвращает ID решения, если на событие надо ответить или (held) его описать. */
+  /** All that is written with last_seq. Returns the decision ID if the event needs an answer or (held) a summary. */
   function record(runId: string, event: RunnerEvent): string | undefined {
     switch (event.type) {
       case "started":
@@ -239,13 +240,13 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
         return;
       case "stopped":
         addCost(runId, event.costUsd);
-        // /stop шлёт только night и только по времени
+        // only night sends /stop, and only because of time
         db.updateRun(runId, {
           status: "stopped",
           stopReason: event.reason === "request" && timeLeft(runId) <= 0 ? "time" : event.reason,
         });
         return;
-      // progress и drift ничего не меняют; после error ночь может продолжиться (contracts/runner.md)
+      // progress and drift change nothing; after error the night can go on (contracts/runner.md)
     }
   }
 
@@ -256,8 +257,8 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
   }
 
   /**
-   * Номера событий на work только растут. Меньше прочитанного — файл потерян или откатан: новые события
-   * придут под уже прочитанными номерами, дочитать запуск нечем.
+   * Event numbers on work only grow. Lower than what was read: the file is lost or rolled back: new events
+   * come under numbers already read, so the run cannot be read to the end.
    */
   async function checkLog({ runId, runner }: Watch, state: RunnerState) {
     const { lastSeq } = load(runId);
@@ -267,15 +268,15 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
   }
 
   /**
-   * Ходы прошлых отрезков. В базе их нет, поэтому после перезапуска считаются по событиям runner
-   * до last_seq; дальше их прибавляет follow.
+   * Turns of past segments. The database does not have them, so after a restart they are counted from the runner
+   * events up to last_seq; follow adds the rest.
    */
   async function countTurns(night: Watch) {
     const { runId, runner, expired } = night;
     const { lastSeq } = load(runId);
     if (!lastSeq) return 0;
     for (let attempt = 1; ; attempt++) {
-      // runner не отвечает — поток ниже оборвётся сам
+      // runner does not answer: the stream below breaks by itself
       const state = await runner.state().catch(() => null);
       if (state) await checkLog(night, state);
       let turns = 0;
@@ -289,12 +290,12 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     }
   }
 
-  /** Общая часть запроса с остатком лимитов на отрезок. С нулевым остатком отрезок не начинается. */
+  /** Common part of a request with the remaining limits for a segment. With a zero remainder no segment starts. */
   async function segment(night: Watch) {
     night.turns ??= await countTurns(night);
     const { rules, limits, costUsd } = load(night.runId);
     const maxTurns = limits.maxTurns - night.turns;
-    // округление убирает хвосты сложения дробей: 1e-16 доллара — это не остаток
+    // rounding removes the tails of adding fractions: 1e-16 of a dollar is not a remainder
     const maxBudgetUsd = Math.round((limits.maxBudgetUsd - costUsd) * 1e6) / 1e6;
     if (maxTurns <= 0) throw new LimitReached("turns");
     if (maxBudgetUsd <= 0) throw new LimitReached("budget");
@@ -311,20 +312,20 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     if (!sessionId || !decision?.toolUseId || !decision.verdict) throw new Error(`nothing to resume with: ${decisionId}`);
     const { toolUseId } = decision;
     let { verdict } = decision;
-    // запрет владельца при переделке: указание Claude добавляется при отправке — в базе и на странице только его слова
+    // the owner's ban on a redo: the instruction to Claude is added on sending; database and page hold only their words
     if (verdict.kind === "deny" && redoDecisionId && db.getDecision(redoDecisionId)?.toolUseId === toolUseId) {
       verdict = { ...verdict, reason: `${verdict.reason}\n${CARRY_ON}` };
     }
     return { ...(await segment(night)), mode: "resume", sessionId, toolUseId, verdict };
   }
 
-  /** Последний ответ, который эта ночь отдаёт в сессию. */
+  /** The last answer that this night gives to the session. */
   const lastAnswered = (runId: string) =>
     db.listDecisions(runId).filter((d) => d.toolUseId && d.status === "decided").at(-1);
 
   /**
-   * Время ночи вышло — прерываем идущий ход, и повторяем, пока ночь не кончится. Хода нет и с прошлой проверки
-   * ничего не прочитано — ждать нечего: обрываем чтение, запуск завершается по времени. Возвращает отмену.
+   * Night time ran out: interrupt the current turn, and repeat until the night ends. No turn and nothing read since
+   * the last check: nothing to wait for: cut the read, the run ends because of time. Returns a cancel.
    */
   function watchClock({ runId, runner, expired }: Watch) {
     let idleSeq: number | undefined;
@@ -332,7 +333,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     let over = false;
     const stop = async () => {
       const state = await runner.state();
-      // чужой ход на том же Sprite не трогаем
+      // do not touch a foreign turn on the same Sprite
       if (state.runId === runId && state.status === "running") {
         idleSeq = undefined;
         return runner.stop();
@@ -345,7 +346,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       timer = setTimeout(() => {
         const left = timeLeft(runId);
         if (left > 0) return tick(left);
-        // не вышло — повторит следующий тик
+        // failed: the next tick retries
         void stop().catch(() => {}).finally(() => {
           if (!over) tick(STOP_RETRY_MS);
         });
@@ -359,8 +360,8 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
   }
 
   /**
-   * Время вышло и чтение уже оборвано: POST /run мог дойти после этого, поэтому свой идущий ход прерываем
-   * перед завершением запуска. Не вышло за все попытки — запуск всё равно завершается.
+   * Time ran out and the read is already cut: POST /run could arrive after that, so interrupt the own current turn
+   * before finishing the run. If all attempts fail, the run is finished anyway.
    */
   async function stopOwnTurn({ runId, runner }: Watch) {
     for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
@@ -374,7 +375,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     }
   }
 
-  /** POST /run с повторами. Отказ (и 409) — не приговор: по /state видно, не принят ли запрос раньше. */
+  /** POST /run with retries. A refusal (and 409) is not final: /state shows whether the request was accepted before. */
   async function deliver({ runId, runner }: Watch, request: RunRequest) {
     for (let attempt = 1; ; attempt++) {
       try {
@@ -388,7 +389,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     }
   }
 
-  /** Решение pending: чекпоинт, решение, итог, resume. После перезапуска уже записанное не повторяется. */
+  /** A pending decision: checkpoint, decision, result, resume. What is recorded is not repeated after a restart. */
   async function answer(night: Watch, id: string) {
     const since = now().getTime();
     const found = db.getDecision(id);
@@ -399,7 +400,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
         await sprites.checkpoint(run.sprite, id);
         db.recordResult(id, { checkpointId: id });
       } catch (error) {
-        // без чекпоинта решение принимается, но «Переделать» выключена (SPEC §7)
+        // without a checkpoint the decision is taken, but “Redo” is disabled (SPEC §7)
         db.recordResult(id, { checkpointError: message(error) });
       }
     }
@@ -413,14 +414,14 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
   }
 
   /**
-   * Отложенное словами (ADR-0031): от decide берётся только summary, hold уже записан. Ночь его не ждёт;
-   * без описания отчёт живёт, поэтому сбой глотается.
+   * A held call in words (ADR-0031): only summary is taken from decide, hold is already recorded. The night does not
+   * wait for it; the report lives without a description, so a failure is swallowed.
    */
   function describeHeld(id: string, projectType: string) {
     const call: Promise<void> = (async () => {
       const { tool, input } = db.getDecision(id)!;
       const { summary } = await deps.decide({ tool, input, category: "irreversible", projectType });
-      // без ответа модели decide собирает summary из команды (A-50) — это не описание
+      // without a model answer decide builds summary from the command (A-50): that is not a description
       if (summary && summary !== tool && !summary.startsWith(`${tool}: `)) db.recordResult(id, { summary });
     })()
       .catch(() => {})
@@ -428,74 +429,74 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     running.add(call);
   }
 
-  /** Сверка с /state после обрыва, сбоя или перезапуска: чего runner ждёт от deputy. */
+  /** Reconciliation with /state after a break, failure or restart: what runner waits for from deputy. */
   async function reconcile(night: Watch, state: RunnerState) {
     await checkLog(night, state);
     const run = load(night.runId);
     const ours = state.runId === run.id;
-    // форк ещё с событиями исходной ночи: ответ владельца до runner не дошёл, это не продолжение
+    // the fork still has the source night's events: the owner's answer did not reach runner, this is not a continuation
     if (!ours && run.parentRunId) return deliver(night, await resumeRequest(night, lastAnswered(run.id)!.id));
-    // есть непрочитанные события или ход идёт — достаточно читать дальше
+    // there are unread events or a turn is going: reading on is enough
     if (ours && (state.lastSeq > run.lastSeq || ["running", "done", "stopped"].includes(state.status))) return;
-    // признак пишется до POST /run: лучше остановить ночь, чем продолжить её дважды (ADR-0019)
+    // the flag is written before POST /run: better to stop the night than to continue it twice (ADR-0019)
     const once = () => {
       if (run.continued) throw new Error("work restarted again");
       db.updateRun(run.id, { continued: true });
     };
     if (!run.sessionId) {
-      // runner уже принимал запуск и потерял его до started: повторный start — то самое единственное продолжение
+      // runner had accepted the run and lost it before started: the repeated start is that single continuation
       if (ours) once();
       return deliver(night, await startRequest(night));
     }
     const last = lastAnswered(run.id);
-    // deferred — runner ждёт ответ, который не дошёл; иначе work потерял ход: продолжаем один раз
+    // deferred: runner waits for an answer that did not arrive; otherwise work lost the turn: continue once
     if (!ours || state.status !== "deferred") {
       once();
-      // отвечать ещё не на что (ADR-0025)
+      // there is nothing to answer yet (ADR-0025)
       if (!last) return deliver(night, { ...(await segment(night)), mode: "continue", sessionId: run.sessionId });
     }
     if (last) await deliver(night, await resumeRequest(night, last.id));
   }
 
-  /** Обрыв соединения — не ошибка: поток просто кончается. Ошибки обработки сюда не попадают. */
+  /** A broken connection is not an error: the stream just ends. Processing errors do not get here. */
   async function* untilBroken(events: AsyncIterable<RunnerEvent>) {
     try {
       yield* events;
     } catch {
-      // переподключимся с последнего номера
+      // reconnect from the last number
     }
   }
 
-  /** Читает события до конца ночи, переподключаясь с последнего номера. */
+  /** Reads events until the end of the night, reconnecting from the last number. */
   async function follow(night: Watch, lost: boolean) {
     const { runId, runner, expired } = night;
     let failures = 0;
     for (;;) {
-      // null — runner не отвечает: ждём и спрашиваем снова
+      // null: runner does not answer: wait and ask again
       const state = lost ? await runner.state().catch(() => null) : undefined;
       if (state !== null) {
         if (state) await reconcile(night, state);
         if (state?.runId === runId && state.status === "running") failures = 0;
-        // файл событий на work общий для всех ночей: чужие runId пропускаем
+        // the events file on work is shared by all nights: skip foreign runId
         for await (const event of untilBroken(runner.events(load(runId).lastSeq, expired.signal))) {
           if (event.runId !== runId) continue;
           let decisionId: string | undefined;
-          // повтор уже обработанного события ничего не пишет и ответа не требует
+          // a repeat of a processed event writes nothing and needs no answer
           const fresh = db.handleEvent(runId, event.seq, () => {
             decisionId = record(runId, event);
           });
           if (fresh) failures = 0;
-          // ещё не посчитанные ходы countTurns возьмёт из этого же потока
+          // countTurns takes the turns not counted yet from this same stream
           if (fresh && "turns" in event && night.turns !== undefined) night.turns += event.turns;
           if (decisionId) {
             if (event.type === "held") describeHeld(decisionId, load(runId).rules.projectType);
             else await answer(night, decisionId);
           }
           if (event.type === "done" || event.type === "stopped") return;
-          // ход мог оборваться без обрыва соединения
+          // a turn could break off without a broken connection
           if (fresh && event.type === "error") {
             const after = await runner.state().catch(() => null);
-            // без /state сверку не пропускаем: поток может молчать вечно — выходим и переподключаемся
+            // do not skip reconciliation without /state: the stream may stay silent forever, so leave and reconnect
             if (!after) break;
             await reconcile(night, after);
           }
@@ -509,7 +510,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
   }
 
   async function drive(runId: string, recovering: boolean) {
-    // неудачное продление или отпускание не роняет ночь: следующее повторит, а аренда истечёт сама
+    // a failed extension or release does not bring the night down: the next retries, the lease expires by itself
     const hold = () => keepAwake.hold(runId, AWAKE_MINUTES).catch(() => {});
     const renew = setInterval(hold, RENEW_MS);
     let stopClock: (() => void) | undefined;
@@ -517,13 +518,13 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     try {
       await hold();
       night = { runId, runner: deps.runner(load(runId).sprite), expired: new AbortController() };
-      // новый запуск: событий ещё нет, считать нечего
+      // new run: there are no events yet, nothing to count
       if (!recovering) night.turns = 0;
       stopClock = watchClock(night);
       const pending = db.listDecisions(runId).find((d) => d.status === "pending");
       if (pending) await answer(night, pending.id);
       else if (!recovering) {
-        // переделка начинается с записанного ответа владельца, обычная ночь — с задачи
+        // a redo starts from the recorded owner answer, a normal night from the task
         const redone = lastAnswered(runId);
         await deliver(night, redone ? await resumeRequest(night, redone.id) : await startRequest(night));
       }
@@ -544,12 +545,12 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     running.add(night);
   }
 
-  /** Номер последнего события в форке — это deferred решения: с него читаем новую ночь (A-41). */
+  /** The number of the last event in the fork is the decision's deferred: the new night is read from it (A-41). */
   async function forkSeq(sprite: string) {
     const runner = deps.runner(sprite);
     for (let attempt = 1; ; attempt++) {
       try {
-        return (await runner.state()).lastSeq; // первый запрос будит форк
+        return (await runner.state()).lastSeq; // the first request wakes the fork
       } catch (error) {
         if (attempt === ATTEMPTS) throw error;
         await pause(backoff(attempt));
@@ -557,7 +558,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     }
   }
 
-  /** Сразу после удаления прошлого форка его место ещё занято: free_plan_limit тогда повторяем. */
+  /** Right after the previous fork is deleted its slot is still taken: free_plan_limit is then retried. */
   async function forkIntoFreed(...args: Parameters<Sprites["fork"]>) {
     for (let retry = 0; ; retry++) {
       try {
@@ -570,12 +571,12 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     }
   }
 
-  /** Форк с чекпоинта решения. Прошлый форк сначала удаляется: на Free три Sprite. */
+  /** Fork from the decision checkpoint. The previous fork is deleted first: Free has three Sprites. */
   async function makeFork(checkpointId: string, source: string, name: string, replaceFork: boolean) {
     const previous = db.listRuns().find((run) => run.parentRunId);
     if (previous) {
       if (!replaceFork) throw new Error(`a fork already exists (${previous.sprite}): confirm deleting it`);
-      // 404 — его уже нет (прошлая попытка удалила и не создала новый); иначе Sprite остался бы навсегда
+      // 404: it is gone (a past attempt deleted it and created no new one); otherwise the Sprite would stay forever
       await sprites.destroy(previous.sprite).catch((error: unknown) => {
         if (error instanceof PlatformError && error.status === 404) return;
         throw new Error(`previous fork ${previous.sprite} was not deleted: ${message(error)}`, { cause: error });
@@ -585,7 +586,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
       await (previous ? forkIntoFreed : sprites.fork)(source, checkpointId, name);
       return await forkSeq(name);
     } catch (error) {
-      await sprites.destroy(name).catch(() => {}); // недоделанный форк не должен занимать место
+      await sprites.destroy(name).catch(() => {}); // an unfinished fork must not take a slot
       throw new Error(`fork was not created: ${message(error)}`, { cause: error });
     }
   }
@@ -596,7 +597,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     const words = reason.trim();
     if (!words) throw new Error("redo: write a reason");
     const parent = load(decision.runId);
-    // единственное место для форка занято им самим
+    // the only slot for a fork is taken by itself
     if (parent.parentRunId) throw new Error("this is already a redo: redo the decision in the original night");
     if (!decision.checkpointId) {
       throw new Error(`no checkpoint: ${decision.checkpointError ?? "the action was held without a pause"}`);
@@ -610,7 +611,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
 
     const runId = newId();
     const sprite = `redo-${runId}`;
-    // карточка собирается до форка: после него отказать нечем, строки runs ещё нет
+    // the card is built before the fork: after it there is no way to refuse, there is no runs row yet
     const card: Card = {
       ...redoChoice(decision, verdict, answers),
       id: `redo-${decision.id}-${runId}`,
@@ -625,11 +626,11 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     const { task, rules, limits } = parent;
     db.createRun({ id: runId, sprite, task, rules, limits, parentRunId: parent.id, redoDecisionId: decision.id });
     db.updateRun(runId, { appUrl: deps.appUrl?.(sprite) });
-    // ответ владельца записан решением новой ночи: после перезапуска deputy отправит его же
+    // the owner's answer is recorded as a decision of the new night: after a restart deputy sends that same one
     db.handleEvent(runId, seq, () => {
       const id = newId();
       const { category, tool, input, summary } = decision;
-      // в одной транзакции с решением: после сбоя не останутся две включённые карточки (ADR-0026)
+      // in one transaction with the decision: a failure does not leave two cards on (ADR-0026)
       for (const old of db.activeCards()) {
         if (old.source.startsWith(`redo:${decision.id}:`)) db.disableCard(old.id);
       }
@@ -647,7 +648,7 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     return runId;
   }
 
-  // переделки по очереди: две сразу не увидели бы форк друг друга
+  // redos go one by one: two at once would not see each other's fork
   let redoing: Promise<unknown> = Promise.resolve();
 
   return {
@@ -663,11 +664,11 @@ export function makeNight(deps: NightDeps): Night & { settled: () => Promise<voi
     },
     redo: (args) => {
       const next = redoing.then(() => redo(args));
-      redoing = next.catch(() => {}); // отказ получает вызвавший
+      redoing = next.catch(() => {}); // the caller gets the refusal
       return next;
     },
     settled: async () => {
-      // ночь добавляет описания отложенного, пока идёт
+      // the night adds descriptions of held calls while it is going
       while (running.size) await Promise.all(running);
     },
   };

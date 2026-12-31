@@ -1,13 +1,13 @@
-// Один запрос к модели: что за решение и на какие карточки оно похоже (SPEC §8, contracts/judge.md).
-// Модель ничего не разрешает и не запрещает (ADR-0007): итог считает decide.
+// One request to the model: what kind of decision it is and which cards it resembles (SPEC §8, contracts/judge.md).
+// The model allows and denies nothing (ADR-0007): decide computes the result.
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { ACTION_OPTION, JudgementSchema } from "../contract.ts";
 import type { Card, DecisionInput, Judge, Judgement } from "../contract.ts";
 
-const PAUSES_MS = [0, 1_000, 4_000]; // перед первым запросом и двумя повторными (SPEC §7): короткий сбой шлюза успевает пройти
-// Заглушка вместо ключа на спрайте: tools/provision.sh ставит ANTHROPIC_API_KEY=sprites (ADR-0011).
+const PAUSES_MS = [0, 1_000, 4_000]; // before the 1st request and 2 retries (SPEC §7): a short gateway failure passes
+// Placeholder instead of the key on the sprite: tools/provision.sh sets ANTHROPIC_API_KEY=sprites (ADR-0011).
 const KEY_PLACEHOLDER = "sprites";
 
 const SYSTEM = `You match a decision of a coding agent against cards with past decisions of the project owner.
@@ -27,7 +27,7 @@ const QuestionSchema = z.object({
 
 const unmarked = (text: string): string => text.replace(/\s*\(recommended\)/gi, "");
 
-/** Из входа берём только суть вызова: без доводов Claude. null — вопрос не той формы. */
+/** Take only the gist of the call from the input: no Claude arguments. null: a question of the wrong shape. */
 function describe({ tool, input, category }: DecisionInput) {
   if (category === "question") {
     const parsed = QuestionSchema.safeParse(input);
@@ -42,7 +42,7 @@ function describe({ tool, input, category }: DecisionInput) {
   return { tool, input: args, stoppedFor: category, options: [ACTION_OPTION] };
 }
 
-// Карточки всех категорий (ADR-0027): `npm install ioredis` — dependency, а отказ от Redis — service.
+// Cards of all categories (ADR-0027): `npm install ioredis` is dependency, while a refusal of Redis is service.
 const relevant = (cards: Card[]) =>
   cards
     .filter((c) => c.active)
@@ -70,19 +70,19 @@ export function makeJudge(client: Anthropic = new Anthropic(), pause: (ms: numbe
       output_config: { effort: "medium" as const, format: zodOutputFormat(JudgementSchema) },
     };
     const options = {
-      maxRetries: 0, // повторы считаем сами, иначе SDK умножит их на три
+      maxRetries: 0, // we count retries ourselves, otherwise the SDK multiplies them by three
       timeout: 60_000,
-      // Ключ подставляет шлюз коннектора: заглушку не отправляем (A-18). Настоящий ключ SDK шлёт сам.
+      // The connector gateway fills in the key: do not send the placeholder (A-18). The SDK sends a real key itself.
       headers: client.apiKey === KEY_PLACEHOLDER ? { "x-api-key": null, authorization: null } : {},
     };
     for (const ms of PAUSES_MS) {
       if (ms > 0) await pause(ms);
       try {
         const message = await client.messages.parse(params, options);
-        // refusal, max_tokens и прочее — не ответ, даже если текст разобрался.
+        // refusal, max_tokens and the like are not an answer, even if the text parsed.
         if (message.stop_reason === "end_turn" && message.parsed_output) return message.parsed_output;
       } catch {
-        // Ошибка сети, отказ шлюза и ответ не по схеме равнозначны: повтор, потом null.
+        // A network error, a gateway refusal and an answer off the schema are equal: retry, then null.
       }
     }
     return null;

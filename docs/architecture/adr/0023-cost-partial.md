@@ -1,43 +1,46 @@
-# ADR-0023: неполный расход запуска помечает поле `costPartial`
+# ADR-0023: The field `costPartial` marks an incomplete run cost
 
-- Статус: accepted
-- Дата: 2026-12-26
-- Машина/автор: naezo (лид)
-- Задача: deputy-wi9
+- Status: accepted
+- Date: 2026-12-26
+- Machine/author: naezo (lead)
+- Task: deputy-wi9
 
-## Контекст
+## Context
 
-Отрезок, оборванный без итога SDK (например, по `maxMinutes`), приходит от runner с `costUsd: 0`: сколько он стоил, никто
-не знает. Если это единственный отрезок, в `results.json` стоит 0. Если обрыв случился после паузы, там сумма только
-законченных отрезков, и по файлу её не отличить от полной. Паузы бывают только в режиме `deputy`, поэтому средняя занижена
-именно в нашу пользу. Таблица README и публичная страница об этом молчат (AC-8), пометка есть только в строке лога.
+A segment cut off without an SDK result (for example, by `maxMinutes`) comes from the runner with `costUsd: 0`: nobody
+knows what it cost. If it is the only segment, `results.json` has 0. If the cut happened after a pause, it has the sum
+of the finished segments only, and by the file it cannot be told from a full one. Pauses happen only in `deputy` mode,
+so the average is understated exactly in our favor. The README table and the public page say nothing about it (AC-8),
+there is only a note in a log line.
 
-## Варианты
+## Options
 
-1. Необязательное поле `costPartial` в записи запуска. Известная часть расхода сохраняется, занижение видно всем читателям.
-2. Писать такому запуску `costUsd: 0` и считать ноль неизвестным. Схема прежняя, но известная часть расхода теряется, а
-   средняя занижается ещё сильнее.
-3. Не писать запуск и повторять. Противоречит ADR-0018: остановка по лимиту — результат режима. Повтор снова стоит денег.
+1. An optional field `costPartial` in the run record. The known part of the cost is kept, all readers see the
+   understatement.
+2. Write `costUsd: 0` for such a run and treat zero as unknown. The schema stays, but the known part of the cost is
+   lost, and the average is understated even more.
+3. Do not write the run and repeat it. Contradicts ADR-0018: a stop by a limit is a result of the mode. A repeat costs
+   money again.
 
-## Решение
+## Decision
 
-Вариант 1.
+Option 1.
 
-- `costPartial: true` — в `costUsd` нет хотя бы одного отрезка: настоящий расход больше записанного. Поле стоит и тогда,
-  когда известная часть равна нулю. Расход полный — поля нет; `false` схема не принимает.
-- Признак один: читатели смотрят на `costPartial`, а не на `costUsd === 0`.
-- `modeTotals` отдаёт по режиму `costPartial` — число таких запусков. `avgCostUsd` считается как раньше, по всем запускам:
-  при `costPartial > 0` это нижняя граница. Исключать такие запуски из средней нельзя: остановленные по лимиту обычно
-  самые дорогие, и средняя без них занижена незаметно.
-- Таблица `eval/run.ts` и публичная страница при `costPartial > 0` пишут под таблицей режим, число запусков и то, что
-  средняя занижена.
-- Оценка полного объёма в `eval/run.ts` берёт среднюю по запускам с полным расходом; нет таких — «расход неизвестен».
+- `costPartial: true`: at least one segment is missing from `costUsd`: the real cost is higher than recorded. The field
+  is there even when the known part is zero. The cost is full: no field; the schema does not accept `false`.
+- There is one sign: readers look at `costPartial`, not at `costUsd === 0`.
+- `modeTotals` returns `costPartial` by mode: the number of such runs. `avgCostUsd` is computed as before, over all
+  runs: with `costPartial > 0` it is a lower bound. Such runs must not be excluded from the average: those stopped by a
+  limit are usually the most expensive, and an average without them is understated unnoticeably.
+- With `costPartial > 0` the `eval/run.ts` table and the public page write under the table the mode, the number of runs
+  and that the average is understated.
+- The estimate of the full volume in `eval/run.ts` takes the average over runs with a full cost; none: “cost unknown”.
 
-## Последствия
+## Consequences
 
-- Инварианты: нет новых, поведение закрывают тесты `eval` и `web`.
-- Зависимости: нет новых.
-- Затронутые модули и контракты: `src/contract.ts`, `contracts/eval.md`; `eval` и `web` — задача deputy-2l5.20, после
-  deputy-2l5.21. `runner` и `contracts/runner.md` не меняются.
-- `results.json` ещё не записан (H-12 впереди), переносить нечего.
-- ADR-0018 действует, к записи запуска и к сводке добавлено по одному полю.
+- Invariants: no new ones, the `eval` and `web` tests cover the behavior.
+- Dependencies: no new ones.
+- Modules and contracts: `src/contract.ts`, `contracts/eval.md`; `eval` and `web`: task deputy-2l5.20, after
+  deputy-2l5.21. `runner` and `contracts/runner.md` do not change.
+- `results.json` is not written yet (H-12 is ahead), nothing to migrate.
+- ADR-0018 is in force, one field each is added to the run record and to the summary.

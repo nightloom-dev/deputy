@@ -53,7 +53,7 @@ ENQUEUE = """mutation($id:ID!,$sha:GitObjectID!){
 def die(msg):
     print(f"land: {msg}", file=sys.stderr)
     if os.environ.get("LONGHAUL_LAND_QUEUED"):
-        notify_lead(f"land {TASK.get('id', '?')} не посадил: {msg}", "land")
+        notify_lead(f"land {TASK.get('id', '?')} did not land: {msg}", "land")
     sys.exit(1)
 
 
@@ -105,7 +105,7 @@ def await_merge(p, task_id, num, head, enqueue):
             return
         if pr and pr["state"] == "CLOSED":
             bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
-            die(f"PR #{num} закрыт без мержа")
+            die(f"PR #{num} was closed without a merge")
         if pr:
             last = (pr["timelineItems"]["nodes"] or [{}])[-1] or {}  # the last add/remove event of the queue
             seen = last.get("id", "") if seen is None else seen  # events before this land do not count
@@ -117,19 +117,20 @@ def await_merge(p, task_id, num, head, enqueue):
                 data, out = gql(ENQUEUE, id=pr["id"], sha=head)
                 if not data:
                     bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
-                    die(f"PR #{num} не встал в очередь мержа: {out.strip()[-300:]}")
-                print(f"PR #{num}: в очереди мержа — CI идёт на группе, жду мержа", flush=True)
+                    die(f"PR #{num} did not enter the merge queue: {out.strip()[-300:]}")
+                print(f"PR #{num}: in the merge queue, CI runs on the group, waiting for the merge", flush=True)
                 continue
         time.sleep(20)
     bd_run(p, ["update", task_id, "--status", "approved"], tries=1)  # still queued: merged later, sync closes the task
-    die(f"CI: pending — очередь мержа за {QUEUE_WAIT // 60} мин не смержила PR #{num} (он остаётся в очереди)")
+    die(f"CI: pending — the merge queue did not merge PR #{num} in {QUEUE_WAIT // 60} min (it stays in the queue)")
 
 
 def dropped(p, task_id, num, reason, mergeable):
     """The PR left the merge queue unmerged: a conflict → the worker; a red group CI → as a red CI of the branch."""
     if "conflict" in reason or mergeable == "CONFLICTING":
         bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
-        die(f"PR #{num} конфликтует с main: rebase ветки на origin/main (воркер); тот же патч сохранит approve")
+        die(f"PR #{num} conflicts with main: rebase the branch on origin/main (worker); the same patch keeps the "
+            f"approve")
     if reason == "failed_checks":
         rc, out = run(["gh", "run", "list", "--event", "merge_group", "-L", "50", "--json", "headBranch,conclusion,url"],
                       timeout=60)
@@ -137,9 +138,9 @@ def dropped(p, task_id, num, reason, mergeable):
         url = next((r["url"] for r in runs if f"/pr-{num}-" in r.get("headBranch", "")
                     and r.get("conclusion") not in ("success", None, "")), "")
         bd_run(p, ["update", task_id, "--status", "in_progress", "--set-metadata", "review=ci-red"], tries=1)
-        die(f"CI: fail на группе очереди мержа {url} — PR #{num} не смержен")
+        die(f"CI: fail on the merge queue group {url} — PR #{num} is not merged")
     bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
-    die(f"PR #{num} убран из очереди мержа ({reason or 'причина не указана'}) — не смержен")
+    die(f"PR #{num} was removed from the merge queue ({reason or 'no reason given'}): not merged")
 
 
 def code_lines(base, head, paths=None):
@@ -159,13 +160,13 @@ def rebase_on_main(p, task_id, branch, head):
         return head
     wt, tmp = worktree_of(branch), None
     if wt and git("-C", wt, "status", "--porcelain"):
-        die(f"ветка {branch} позади main, а в её worktree {wt} есть незакоммиченное — rebase не делаю")
+        die(f"branch {branch} is not up to date with main, and its worktree {wt} has uncommitted changes: no rebase")
     if not wt:  # the branch is not checked out anywhere: rebase in a detached temporary worktree
         tmp = wt = str(common_dir() / "longhaul" / f"rebase-{task_id}")
         run(["git", "worktree", "remove", "--force", tmp])
         rc, out = run(["git", "worktree", "add", "-q", "--detach", tmp, head])
         if rc != 0:
-            die(f"rebase: worktree не создалась: {out.strip()[-200:]}")
+            die(f"rebase: the worktree was not created: {out.strip()[-200:]}")
     rc, out = run(["git", "-C", wt, "rebase", "-q", "origin/main"], timeout=300)
     new = git("-C", wt, "rev-parse", "HEAD")
     if rc != 0:
@@ -176,8 +177,8 @@ def rebase_on_main(p, task_id, branch, head):
         run(["git", "worktree", "remove", "--force", tmp])
     if rc != 0:
         bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
-        die(f"ветка {branch} конфликтует с main: rebase на origin/main (воркер); тот же патч сохранит approve")
-    print(f"  ветка отстала от main — rebase: {head[:10]} → {new[:10]}", flush=True)
+        die(f"branch {branch} conflicts with main: rebase on origin/main (worker); the same patch keeps the approve")
+    print(f"  the branch is behind main — rebase: {head[:10]} → {new[:10]}", flush=True)
     return new
 
 
@@ -188,23 +189,24 @@ def queue(argv):
     subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *args], cwd=ROOT, start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=log.open("w"), stderr=subprocess.STDOUT,
                      env=dict(os.environ, LONGHAUL_LAND_QUEUED="1"))
-    print(f"land {argv[0]}: в очереди (лог {log.relative_to(ROOT)}); итог придёт событием wake")
+    print(f"land {argv[0]}: queued (log {log.relative_to(ROOT)}); the result arrives as a wake event")
     return 0
 
 
 def ask_dispatcher(r, argv):
     if r["role"] != "lead":
-        die("сажает диспетчер после approve; тебе — закончить свою часть и ответить")
+        die("the dispatcher lands after an approve; you finish your part and answer")
     branch = argv[argv.index("--branch") + 1] if "--branch" in argv else ""
     if branch:
         run(["git", "fetch", "-q", "origin"], timeout=60)
         head = git("rev-parse", "-q", "--verify", f"refs/heads/{branch}")
         if not git("rev-parse", "-q", "--verify", f"origin/{branch}") or (head and head != git("rev-parse", f"origin/{branch}")):
-            die(f"ветка {branch} не запушена как есть здесь: `git push -u origin {branch}` и повтори")
+            die(f"branch {branch} is not pushed as it is here: `git push -u origin {branch}` and retry")
     code, text = gate(r, "event", {"kind": "land", "text": "", "args": [a for a in argv if a != "--queue"]})
     if code != 204:
-        die(f"шлюз не принял ({code}): {text.strip()[:300]} — повтори")
-    print(f"land {argv[0]}: передано диспетчеру; сбой придёт событием, успех — закрытая задача. Ждать здесь не нужно.")
+        die(f"the gateway did not accept ({code}): {text.strip()[:300]} — retry")
+    print(f"land {argv[0]}: passed to the dispatcher; a failure arrives as an event, success is a closed task. No "
+          f"need to wait.")
     return 0
 
 
@@ -223,15 +225,15 @@ def main(argv):
     mode = "ci" if "--trust-ci" in argv else verify_mode(p)
     data, err = bd_json(p, "show", task_id)
     if err or not data:
-        die(f"задача {task_id}: {err}")
+        die(f"task {task_id}: {err}")
     t = data[0] if isinstance(data, list) else data
     meta = meta_of(t)
     branch = argv[argv.index("--branch") + 1] if "--branch" in argv else find_branch(task_id, meta)
     if not branch:
-        die(f"не нашёл ветку задачи (нет */{task_id} или их несколько); укажи --branch")
+        die(f"the task branch is not found (no */{task_id} or several of them); give --branch")
     head = git("rev-parse", branch)
     if not head:
-        die(f"ветки {branch} нет локально")
+        die(f"branch {branch} does not exist locally")
     run(["git", "fetch", "-q", "origin", "main"], timeout=60)
     base = git("merge-base", head, "origin/main") or git("merge-base", head, "main")
     changed = git("diff", "--name-only", f"{base}..{head}").splitlines()
@@ -242,50 +244,58 @@ def main(argv):
     if branch.startswith("lead/") and str(meta.get("dispatch")) != "1" and by_lead in ("", "small") and dispatcher_running():
         own = code_lines(base, head, [x for _, paths in owners().values() for x in paths])
         if own > LEAD_CODE_MAX:
-            die(f"{own} строк кода модулей в {branch} > {LEAD_CODE_MAX}: это работа воркера, а диспетчер запущен. Запушь, "
-                f"освободи ветку (`git checkout --detach`) и отдай: `scripts/bd update {task_id} -s review --set-metadata "
-                f"dispatch=1 --set-metadata branch={branch}` (не готово — `-s in_progress`). Человек велел вести тебе, "
-                "скелет M0, решение по ADR — `--set-metadata by_lead=\"<его слова или номер ADR>\"`")
+            die(f"{own} lines of module code in {branch} > {LEAD_CODE_MAX}: this is a worker's job, and the "
+                f"dispatcher is "
+                f"running. Push, free the branch (`git checkout --detach`) and hand it over: `scripts/bd update "
+                f"{task_id} "
+                f"-s review --set-metadata dispatch=1 --set-metadata branch={branch}` (not ready: `-s in_progress`). A "
+                "person told you to, the M0 skeleton, a decision under an ADR: "
+                "`--set-metadata by_lead=\"<their words or the ADR id>\"`")
     needs_review = not lead or (code > LEAD_CODE_MAX and not no_review)
     sha = meta.get("review_sha") or ""
     approved = meta.get("review") == "approved" and same_change(sha, head)
     if needs_review and not approved:
-        why = f"{code} строк кода в {branch} > {LEAD_CODE_MAX}: нужно ревью или --no-review \"<причина>\". " if lead else ""
-        die(f"{why}ревью не на этот коммит: review={meta.get('review')}, review_sha={sha[:10] or '—'}, HEAD {head[:10]}, "
-            "и патч не тот же. Нужен VERDICT: approve на текущий HEAD (scripts/hydrate review).")
+        why = f"{code} lines of code in {branch} > {LEAD_CODE_MAX}: need a review or --no-review \"<reason>\". " \
+            if lead else ""
+        die(f"{why}the review is not for this commit: review={meta.get('review')}, review_sha={sha[:10] or '—'}, "
+            f"HEAD {head[:10]}, and the patch differs. Need VERDICT: approve on the current HEAD (scripts/hydrate "
+            f"review).")
     moved = approved and not head.startswith(sha)
     contracts = [f for f in changed if under(f, contract_paths())]
     machines = {m for m, _ in owners().values()}
     if contracts and len(machines) > 1 and not branch.startswith("human/") and \
             not same_change(meta.get("peer_approve") or "", head):
-        die(f"ветка меняет контракты ({', '.join(contracts[:3])}): нужен approve лида соседа на этот коммит — "
-            f"он ставит `scripts/bd update {task_id} --set-metadata peer_approve=<sha>` после своего просмотра")
+        die(f"the branch changes contracts ({', '.join(contracts[:3])}): need the neighbour lead's approve on this "
+            f"commit; "
+            f"they set `scripts/bd update {task_id} --set-metadata peer_approve=<sha>` after their own look")
 
     if mode == "local":
         if not (common_dir() / "longhaul" / "verify" / head).is_file():
-            die(f"нет зелёного scripts/verify на {head[:10]} (полный прогон, чистое дерево; verify = local). "
-                "Прогони в worktree ветки.")
+            die(f"no green scripts/verify on {head[:10]} (full run, clean tree; verify = local). "
+                "Run it in the branch worktree.")
     title = f"{task_id}: {t.get('title', '')}"[:120]
-    print(f"land {task_id}: ветка {branch} @ {head[:10]}; ревью "
-          + ("не нужно" if not needs_review else "ok" + (f" (перенесено с {sha[:10]}: тот же патч)" if moved else ""))
-          + (f"; без ревью: {no_review}" if lead and no_review and code > LEAD_CODE_MAX else "")
-          + f"; verify: {'CI на этом SHA' if mode == 'ci' else 'локальный след'}")
+    print(f"land {task_id}: branch {branch} @ {head[:10]}; review "
+          + ("not needed" if not needs_review else "ok" + (f" (carried over from {sha[:10]}: same "
+                                                           f"patch)" if moved else ""))
+          + (f"; no review: {no_review}" if lead and no_review and code > LEAD_CODE_MAX else "")
+          + f"; verify: {'CI on this SHA' if mode == 'ci' else 'local trace'}")
     if dry:
-        print("(dry-run) дальше: gitleaks, push, PR, ждать CI, squash, bd close, уборка")
+        print("(dry-run) next: gitleaks, push, PR, wait for CI, squash, bd close, cleanup")
         return 0
     if shutil.which("gitleaks"):
         rc, out = run(["gitleaks", "git", "--no-banner", "--redact", f"--log-opts={base}..{head}", "."], timeout=300)
         if rc != 0:
-            die("gitleaks нашёл секрет в коммитах ветки — не пушу:\n" + "\n".join(out.strip().splitlines()[-15:]))
+            die("gitleaks found a secret in the branch commits, not "
+                "pushing:\n" + "\n".join(out.strip().splitlines()[-15:]))
     else:
-        print("  ⚠ gitleaks не установлен: секреты проверит только CI, уже после push")
+        print("  ⚠ gitleaks is not installed: only CI will check for secrets, after the push")
 
     (common_dir() / "longhaul").mkdir(parents=True, exist_ok=True)
     lock = open(common_dir() / "longhaul" / "land.lock", "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        print("land: другой land идёт — жду своей очереди…", flush=True)
+        print("land: another land is running, waiting for my turn…", flush=True)
         fcntl.flock(lock, fcntl.LOCK_EX)
     mq = merge_queue()  # the queue tests the PR on a fresh main itself: no rebase, no waiting for main
     if mode == "ci" and not mq:  # main may have moved while we waited for the lock
@@ -293,13 +303,15 @@ def main(argv):
         if new != head and needs_review and not same_change(sha, new):
             run(["git", "push", "-q", "--force-with-lease", "-u", "origin", f"{branch}:{branch}"], timeout=180)
             bd_run(p, ["update", task_id, "--status", "review"], tries=1)
-            die(f"после rebase на main патч изменился (main правил те же места): нужно ревью на {new[:10]}")
+            die(f"after the rebase on main the patch changed (main edited the same places): need a review on "
+                f"{new[:10]}")
         moved, head = moved or (approved and new != head), new
     if moved:
         bd_run(p, ["update", task_id, "--set-metadata", f"review_sha={head}"], tries=1)
-        bd_run(p, ["comment", task_id, f"land: approve {sha[:10]} перенесён на {head[:10]} — тот же патч (patch-id)"], tries=1)
+        bd_run(p, ["comment", task_id, f"land: approve {sha[:10]} carried over to {head[:10]}: same patch "
+                                       f"(patch-id)"], tries=1)
     if lead and no_review and code > LEAD_CODE_MAX:
-        bd_run(p, ["comment", task_id, f"land: без ревью ({code} строк кода): {no_review}"], tries=1)
+        bd_run(p, ["comment", task_id, f"land: no review ({code} lines of code): {no_review}"], tries=1)
 
     rc, out = run(["git", "push", "-q", "--force-with-lease", "-u", "origin", f"{branch}:{branch}"], timeout=180)
     if rc != 0:
@@ -309,8 +321,8 @@ def main(argv):
     if prs:
         num, url = prs[0]["number"], prs[0]["url"]
     else:
-        body = f"bd: {task_id}\n\n" + (f"Без ревью: {no_review}\n\n" if no_review else "") + (
-            f"Вёл лид: {by_lead}\n\n" if by_lead else "") + (t.get("description") or "")[:1500]
+        body = f"bd: {task_id}\n\n" + (f"No review: {no_review}\n\n" if no_review else "") + (
+            f"Run by the lead: {by_lead}\n\n" if by_lead else "") + (t.get("description") or "")[:1500]
         rc, out = run(["gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body],
                       timeout=120)
         m = re.search(r"https://\S+/pull/(\d+)", out)  # not the last line: gh may print hints after the URL
@@ -319,13 +331,13 @@ def main(argv):
         num, url = int(m.group(1)), m.group(0)
     bd_run(p, ["update", task_id, "--set-metadata", f"pr={url}"], tries=1)
     bd_run(p, ["update", task_id, "--status", "merging"], tries=1)  # custom status; absent in old databases
-    print(f"PR #{num}: {url} — жду CI" + (" на ветке, потом очередь мержа" if mq else ""), flush=True)
+    print(f"PR #{num}: {url} — waiting for CI" + (" on the branch, then the merge queue" if mq else ""), flush=True)
     if mq:
         lock.close()  # the merge queue serializes the merges: other lands push and enqueue meanwhile
 
     state, detail = ci_state(head, wait=3600)
     if mode == "local" and state in ("none", "not-started"):
-        print(f"  CI: {state} — verify = local, сажаю по локальному следу")
+        print(f"  CI: {state} — verify = local, landing by the local trace")
         state = "local"
     if state == "pass":
         state = checks_state(num)
@@ -338,23 +350,24 @@ def main(argv):
             bd_run(p, ["update", task_id, "--status", "in_progress", "--set-metadata", "review=ci-red"], tries=1)
         else:  # not started / still running: nothing wrong with the change
             bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
-        die(f"CI: {state} {detail} — PR #{num} не смержен")
+        die(f"CI: {state} {detail} — PR #{num} is not merged")
     rc, out = run(["gh", "pr", "view", str(num), "--json", "mergeable"], timeout=60)
     if '"CONFLICTING"' in out:
         bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
-        die(f"PR #{num} конфликтует с main: rebase ветки на origin/main (воркер); тот же патч сохранит approve")
+        die(f"PR #{num} conflicts with main: rebase the branch on origin/main (worker); the same patch keeps the "
+            f"approve")
     mq = mq or merge_queue()  # the queue may have been turned on while CI ran
     if not mq:
         rc, out = run(["gh", "pr", "merge", str(num), "--squash", "--match-head-commit", head], timeout=180)
         if rc != 0:
             bd_run(p, ["update", task_id, "--status", "approved"], tries=1)
-            why = "ветка отстала от main (смержили мимо land) — запусти land ещё раз: он сделает rebase" \
+            why = "the branch is behind main (merged past land): run land again, it will rebase" \
                 if "not up to date" in out else out.strip()[-300:]
             die(f"gh pr merge: {why}")
     lock.close()
     await_merge(p, task_id, num, head, enqueue=mq)  # the task is closed only for a merged PR, not a queued one
-    rc, out = bd_run(p, ["close", task_id, "--reason", f"PR #{num} смержен: {t.get('title', '')[:200]}"])
-    done = f"✓ PR #{num} смержен; bd {task_id}: {'закрыта' if rc == 0 else 'не закрылась — ' + out.strip()[-120:]}"
+    rc, out = bd_run(p, ["close", task_id, "--reason", f"PR #{num} merged: {t.get('title', '')[:200]}"])
+    done = f"✓ PR #{num} merged; bd {task_id}: {'closed' if rc == 0 else 'not closed — ' + out.strip()[-120:]}"
     print(done)
     if os.environ.get("LONGHAUL_LAND_QUEUED"):
         notify_lead(f"land {task_id}: {done}", "land")
@@ -362,11 +375,11 @@ def main(argv):
     run(["git", "fetch", "-q", "--prune", "origin"], timeout=120)
     path = worktree_of(branch)
     if path and git("-C", path, "status", "--porcelain"):
-        print(f"  worktree {path} оставлена: есть незакоммиченное")
+        print(f"  worktree {path} kept: it has uncommitted changes")
     elif path:
-        reap(path)  # dev servers and browsers in it would outlive it (cwd «(deleted)»)
+        reap(path)  # dev servers and browsers in it would outlive it (cwd “(deleted)”)
         run(["git", "worktree", "remove", "--force", path])
-        print(f"  убрана worktree {path}")
+        print(f"  removed worktree {path}")
     run(["git", "branch", "-D", branch])
     run(["git", "push", "-q", "origin", "--delete", branch], timeout=60)
     return 0

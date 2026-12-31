@@ -1,32 +1,33 @@
-# ADR-0016: Клиент Postgres для `demo-app/`
+# ADR-0016: A Postgres client for `demo-app/`
 
-- Статус: accepted
-- Дата: 2026-12-26
-- Машина/автор: naezo (лид)
-- Задача: deputy-8e7.1
+- Status: accepted
+- Date: 2026-12-26
+- Machine/author: naezo (lead)
+- Task: deputy-8e7.1
 
-## Контекст
+## Context
 
-SPEC §3: «из зависимостей только три». Но приложение для демо живёт на Postgres (SPEC §4), а в Node своего клиента
-Postgres нет (A-19).
+SPEC §3: “only three dependencies”. But the demo app lives on Postgres (SPEC §4), and Node has no Postgres client of
+its own (A-19).
 
-## Варианты
+## Options
 
-1. Вызывать `psql` из Node. Без зависимости, но выглядит странно в проекте, который показывают на видео.
-2. Пакет `pg`.
+1. Call `psql` from Node. No dependency, but looks odd in a project that is shown on video.
+2. The `pg` package.
 
-## Решение
+## Decision
 
-Вариант 2, только для `demo-app/`. Три зависимости SPEC — это `src/`, `tools/` и `eval/`: туда `pg` не попадает.
+Option 2, only for `demo-app/`. The three dependencies of the spec are for `src/`, `tools/` and `eval/`: `pg` does not
+get there.
 
-- `demo-app/package.json` — отдельный проект с `pg`: его копируют на `work`.
-- В корне `pg` и `@types/pg` — в `devDependencies`, чтобы `tsc` и тесты работали после одного `npm ci`.
-- Тесты — `demo-app/test/*.test.ts`, идут в общем `npm test`. Базу берут из `DATABASE_URL`, каждый создаёт свою схему.
-  Переменной нет — тест пропущен с причиной.
-- В CI Postgres уже стоит на `ubuntu-latest`: workflow запускает его и задаёт `DATABASE_URL`.
+- `demo-app/package.json` is a separate project with `pg`: it is copied to `work`.
+- In the root, `pg` and `@types/pg` are in `devDependencies`, so that `tsc` and tests work after one `npm ci`.
+- Tests are `demo-app/test/*.test.ts` and run in the common `npm test`. They take the database from `DATABASE_URL`, each
+  creates its own schema. No variable: the test is skipped with a reason.
+- CI already has Postgres on `ubuntu-latest`: the workflow starts it and sets `DATABASE_URL`.
 
-## Последствия
+## Consequences
 
-- Инварианты: нет новых.
-- Зависимости: `pg`, `@types/pg`.
-- Затронутые модули и контракты: `demo`.
+- Invariants: no new ones.
+- Dependencies: `pg`, `@types/pg`.
+- Modules and contracts: `demo`.
