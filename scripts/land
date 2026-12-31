@@ -160,7 +160,7 @@ def rebase_on_main(p, task_id, branch, head):
         return head
     wt, tmp = worktree_of(branch), None
     if wt and git("-C", wt, "status", "--porcelain"):
-        die(f"branch {branch} is behind main, and its worktree {wt} has uncommitted changes: no rebase")
+        die(f"branch {branch} is not up to date with main, and its worktree {wt} has uncommitted changes: no rebase")
     if not wt:  # the branch is not checked out anywhere: rebase in a detached temporary worktree
         tmp = wt = str(common_dir() / "longhaul" / f"rebase-{task_id}")
         run(["git", "worktree", "remove", "--force", tmp])
