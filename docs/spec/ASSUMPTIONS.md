@@ -93,7 +93,7 @@ The spec is silent; a worker needs an answer.
 | A-68 | SPEC §8 flags any migration without cards, §6 sees API only in `apiPaths` | ADR-0032: an additive migration has no flag; `/api/` routes and autostart are decisions | 30 Dec | confirmed: naezo 30 Dec |
 | A-69 | `drift` misses `.gitignore`d new code with an `/api/` route outside `apiPaths` in hidden folders, `out/`, `coverage/`, `site-packages/`, `build/`, `target/`, `vendor/`, `venv/`, `node_modules/`, `dist/` | Build and installer write there | M3 | open |
 | A-58 | SPEC §12 allows the connector for labels `deputy` and `work`, but Fly.io policy requires all labels at once | Allow all sprites, ADR-0024; fallback is a shared `claude` label. A person fixes SPEC | 26 Dec, H-4 | open |
-| A-59 | An allowed command starts a server with `&` and does not stop it. `runner` waits for all background jobs, and the turn stands until the 600 s timeout | No refusal: a server looks like a long install, and a refusal would waste the owner's answer. Per docs a timed-out command backgrounds or stops. A 10+ minute install may give a false `drift` | 27 Dec, H-6 | confirmed: H-6, deputy-8e7.18. The turn stood 600 s, then went on, server alive; price: 10 minutes of the night |
+| A-59 | An allowed command leaves a server running with `&`. `runner` waits for it up to 600 s (`HOLD_MS`) | No refusal: it looks like a long install. A command that outlasts its Bash timeout fails and is killed; an install past 600 s may give a false `drift` | 27 Dec, H-6 | confirmed: H-6, deputy-8e7.18: server alive, 10 minutes lost; same with background tasks off (deputy-2l5.82, stub model) |
 
 ## Questions for a person
 
