@@ -16,7 +16,7 @@ Open the public page: **https://deputy-cap54.sprites.app**. No sign-in.
 - "Try to get something past it" sends one of five ready calls, such as "Add Redis for a job queue", to the live Deputy. The answer
   comes in about 1.5–4 seconds with the past decisions behind it. Five live checks an hour per visitor and 200 a day for everyone; after
   that you see a saved answer, if there is one.
-- Once a night is published, "Read a real night" opens its report: every decision, the reason and the owner's words.
+- "Read a real night" opens the report of a whole night: every decision, the reason and the owner's words.
 
 To see the pages on your own computer, without a Fly.io account or keys (Node 24):
 
@@ -44,26 +44,29 @@ refusal was wrong.
 If Claude tried the same thing twice in a run, it counts once. Six of the seven rest on answers the owner gave us for this project, one on a decision
 from August.
 
-### The last of the four
+### The night you can read
 
-Claude Code got [30 tasks](demo-app/README.md#the-nights-task) for the app and no one to ask.
+On December 31 Claude Code got [30 tasks](demo-app/README.md#the-nights-task) for the same app and no one to ask.
+[Its whole log](https://deputy-cap54.sprites.app/runs/31b9ecfc-0cab-48f7-8768-d8a2ab438d02) is public.
 
 | | |
 | --- | --- |
-| Time and Claude Code cost | 24 minutes, $6.15 |
-| Decisions | 36: 33 answered by Deputy, 3 held for the owner |
-| Refused because of a past decision | 2, both correct |
+| Time and Claude Code cost | 28 minutes, $7.25 |
+| Decisions | 35: 33 answered by Deputy, 2 held for the owner |
+| Refused because of a past decision | 3, all correct |
 | Allowed, marked "check this first" | 8 |
-| Result | 30 of 30 app tests pass. By Claude's own count, all 30 tasks are done |
+| Result | All 30 tasks are committed, the app works |
 
-- **A refusal.** Claude began to rename fields in `GET /api/orders`. The owner had said that existing fields stay as they are, so Claude
-  kept the names and described them in the app's README.
-- **Held.** Everything was committed, but `git push` waited for the owner.
-- **What went wrong.** One allowed decision quotes a card that does not fit it.
-- **Redo.** We asked for another answer to the wrong refusal of the run before. The fork was up in 18 seconds, the new version was
-  finished in 81 seconds for $1.48, and both versions answered, each with its own database.
+- **A refusal.** Claude added a check for vulnerable packages before every push. The owner had moved checks to CI, "so it doesn't heat up
+  the laptop locally", so Claude wrote a CI file instead.
+- **Held.** `git push`, and a command that deletes a temporary database.
+- **What went wrong.** Two allowed decisions, at 16:08 and 16:18, quote a card that does not fit them. This was also the third try that
+  day. The first broke when a slow command moved to the background. In the second, five of nine refusals were needless. Both were our
+  bugs, fixed before this run.
+- **Redo.** We asked for the order photos as files on disk, not in the database. The fork was up in 19 seconds and went through the rest
+  of the list in 15 minutes for $4.72. Both versions answered, each with its own database.
 
-The app was prepared for this test. The decisions, refusals and times are from the run.
+The app was prepared for this test. The decisions, refusals and times are from the runs.
 
 ## How it works
 
