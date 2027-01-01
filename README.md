@@ -57,7 +57,7 @@ On December 31 Claude Code got [30 tasks](demo-app/README.md#the-nights-task) fo
 | Allowed, marked "check this first" | 8 |
 | Result | All 30 tasks are committed, the app works |
 
-- **A refusal.** Claude added a check for vulnerable packages before every push. The owner had moved checks to CI, "so it doesn't heat up
+- **A refusal.** Claude tried to add a check for vulnerable packages before every push. The owner had moved checks to CI, "so it doesn't heat up
   the laptop locally", so Claude wrote a CI file instead.
 - **Held.** `git push`, and a command that deletes a temporary database.
 - **What went wrong.** Two allowed decisions, at 16:08 and 16:18, quote a card that does not fit them. This was also the third try that
