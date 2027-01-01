@@ -1,52 +1,44 @@
-# Video: 20 seconds and one minute
+# The video
 
-For H-16. Titles, voice, pages and cards are in English (ADR-0036). Fill in the text in `[brackets]` from the stand.
+For H-16. One film, 70 seconds, in English (ADR-0036). The same file goes to YouTube, into the post and onto the public page.
 
-## Before shooting
+Link: https://youtu.be/IF3tBgk-sGs
 
-1. A night on `demo-app/` has passed, the task is from `demo-app/README.md`. The report has a denial of a library for
-   phone numbers (fourth night, 30 Dec: `npm install libphonenumber-js`, card d-b0de61bb802d).
-2. The denial has a card (A-27: one is enough). It is from 27 Dec, so we do not present it as old history and do not say
-   “twice”. If we shoot another night without this denial, take another real denial and change its name in the titles.
-3. The fork is ready (H-13): the schema decision of this same night is redone, both versions open, their data differs
-   noticeably (A-55).
-4. The app addresses of both versions open in the browser being recorded (A-52).
-5. No email, organization name, `connection_id`, keys, other projects or personal tabs on screen.
+## What is shown
 
-Shoot only a real night. `tools/demo-server.ts` is fine for rehearsal: its cards are invented.
+Every screen between 0:10 and 1:05 is the product itself, recorded from one real night: 31 December 2026, 15:53 to 16:21 in Kyiv,
+30 tasks, 33 decisions, 3 refusals, 2 actions held for the morning, $7.25. The night is public:
+https://deputy-cap54.sprites.app/runs/31b9ecfc-0cab-48f7-8768-d8a2ab438d02. Only the first 10 and the last 5 seconds are drawn.
 
-## 20 seconds
-
-| Seconds | On screen | Title |
+| Seconds | On screen | Voice |
 | --- | --- | --- |
-| 0–3 | Form or log: the night task, start time | `It's night. Claude Code is working. We're asleep.` |
-| 3–7 | Claude's call: `npm install libphonenumber-js` | `Claude adds a phone-number library. It didn't ask.` |
-| 7–13 | Close-up of the denial in the report: reason and dated card | `Our deputy stops it: "Write it yourself, no dependency."` |
-| 13–17 | Claude's edit: its own `phone.ts` | `Claude reads why and writes it itself.` |
-| 17–20 | The app is open, an order with a phone number is placed | `Deputy. Runs on a Fly.io Sprite.` |
+| 0:00 | Drawn opening | You're away. Claude Code keeps working. And deciding. Deputy sits next to it, and says no when you would. |
+| 0:10 | The form with the task list, then the night as it runs | Thirty tasks, nobody to ask. |
+| 0:22 | Claude's terminal: it writes `.githooks/pre-push` | Claude adds a check before every push. |
+| 0:28 | The refusal in the report, with the card of 19 December | Deputy says no. You answered this twelve days ago: move verify to CI, entirely. |
+| 0:33 | The terminal again: Claude reads the refusal and edits `package.json` | Claude reads why, drops the hook, and puts the check in CI. |
+| 0:38 | The report, then the held `git push`, then the decision of 16:05 and "Redo" | When you're back, you get one page: every decision, and why. The push itself waited for you. One you don't like? Photos inside the database. Say why, press Redo, and Deputy forks the Sprite from that very decision. |
+| 0:59 | Both versions of the shop side by side, with a row of each database | Two running apps. Two databases. Two answers. |
+| 1:06 | Drawn ending with the address | Deputy. It says no when you would. |
 
-We cut the pauses between steps. A small title over the whole video: `Real run, cut for length`.
+## What the film says about itself
 
-## One minute
+- "Real run, cut for length" stays on screen over every recording.
+- "This fork was prepared in advance" is on screen for 10 seconds, from the end of the redo to the end of the two apps, and is repeated in
+  the caption of the video (AC-43). Without it we do not publish.
+- The quotes in the refusal are the owner's own answers from real sessions, cards d-10cc604eb520 and d-3c54602b0c01.
 
-The first 20 seconds are the same, but the last title is `The app works.` Then:
+## Caption
 
-| Seconds | On screen | Voice or title |
-| --- | --- | --- |
-| 20–28 | The report on a phone: total, “Check first” | `In the morning we get one page: every decision, and why.` |
-| 28–33 | A held `git push` at the top of the report | `Anything it can't undo waits for us.` |
-| 33–41 | The schema decision, “Redo”, we type a reason | `We disagree with this one. We say why and press Redo.` |
-| 41–44 | Title card | `This fork was prepared in advance.` |
-| 44–54 | Two versions side by side: the orders page, then the schema and table rows of each | `Same night, forked at that decision. Two running apps, two databases.` |
-| 54–60 | Public page, address | `Memory tells Claude what we like. Our deputy stops it from doing anything else.` |
+```
+Deputy answers Claude Code while you are away, with your own past decisions, and says no when you would.
+Everything between 0:10 and 1:05 is a real run, cut for length. This fork was prepared in advance.
+The night from the film: https://deputy-cap54.sprites.app/runs/31b9ecfc-0cab-48f7-8768-d8a2ab438d02
+Code: https://github.com/nightloom-dev/deputy
+```
 
-The title about the prepared fork stays at least three seconds and is repeated in the video caption. Without it we do
-not
-publish the video (AC-43).
+## Before publishing
 
-## After shooting
-
-- Watch without sound: the meaning is clear from the titles.
-- Watch frame by frame: nothing from item 5.
-- Every title matches what is visible. If not, change the title.
-- The video link opens in incognito. It goes into the post and onto the public page.
+- Watch it once without sound: the meaning is clear from the picture.
+- No email, organization name, `connection_id`, keys, other projects or personal tabs in any frame.
+- The link opens in a private window.
